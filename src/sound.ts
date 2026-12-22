@@ -128,14 +128,15 @@ class SoundEngine{
   sync(dt:number, opts:{running:boolean; pace:number; walking:boolean}){
     if(!this.unlocked || !this.ctx || !this.ready || !this.ambient || !this.rumble || !this.rumbleGain || !this.windGain || !this.windFilter) return;
     const t = this.ctx.currentTime;
-    const p = opts.running ? Math.min(1.35, Math.max(0.18, opts.pace/0.16)) : 0;
+    const halted = opts.running && opts.pace < 0.004; // throttle STOP: wheels still, no clacks
+    const p = opts.running && !halted ? Math.min(1.35, Math.max(0.18, opts.pace/0.16)) : 0;
     this.ambient.gain.setTargetAtTime(opts.running ? 1 : 0, t, 0.25);
     this.rumble.frequency.setTargetAtTime(40 + p*26, t, 0.25);
     this.rumbleGain.gain.setTargetAtTime(opts.running ? 0.05 + p*0.07 : 0, t, 0.25);
     this.windFilter.frequency.setTargetAtTime(640 + p*1100, t, 0.4);
     this.windGain.gain.setTargetAtTime(opts.running ? 0.015 + p*0.028 : 0, t, 0.35);
 
-    if(opts.running){
+    if(opts.running && !halted){
       const interval = Math.max(0.26, 0.58 - p*0.24);
       this.clackAcc += dt;
       if(this.clackAcc >= interval){

@@ -4,7 +4,7 @@ import {
   Play, Pause, ChevronLeft, ChevronRight, Hand, Gauge, TrainFront,
   Snowflake, Flame, Package, RotateCcw, Radio, Landmark, Cog,
   MessageCircle, ArrowUp, ArrowDown, Check, Lock, ScrollText, Wind, CloudSnow, Sun,
-  Volume2, VolumeX, PanelRight,
+  Volume2, VolumeX, PanelRight, Infinity as InfinityIcon,
 } from "lucide-react";
 // @ts-ignore
 import trainImg from "./assets/train-ref.png";
@@ -207,6 +207,7 @@ interface GState{
   chapterIdx:number; phase:"intro"|"objectives"|"climax"|"done";
   flags:Record<string,boolean>; policies:Record<PolicyKey,string>; policyCd:number;
   weather:Weather; weatherT:number; nextEventIn:number; log:string[]; time:number;
+  throttle:number; throttleCur:number; resumeThrottle:number; stopLeft:number; steamT:number;
   counters:{actions:number;repairs:number;upgrades:number;talks:number};
 }
 function freshState():GState{
@@ -224,10 +225,50 @@ function freshState():GState{
     policies:{ration:"standard",movement:"passes",labour:"standard"},policyCd:0,
     weather:"snow",weatherT:40,nextEventIn:55,
     log:["Day 1 — You take command of the Meridian."],time:0,
+    throttle:1,throttleCur:1,resumeThrottle:1,stopLeft:0,steamT:0,
     counters:{actions:0,repairs:0,upgrades:0,talks:0},
   };
 }
 const clamp=(v:number,a=0,b=100)=>Math.max(a,Math.min(b,v));
+
+/* ================= sandbox mode =================
+   Sandbox keeps the journey continuous: resources and carriage condition are eased
+   toward healthy levels, random crises / faction demands are skipped, and no
+   failure or ending screen can stop the train. Normal play is untouched when off. */
+const SANDBOX_KEY="meridian-sandbox";
+const SANDBOX_RES_FLOOR=90, SANDBOX_COND_FLOOR=92, SANDBOX_POP_FLOOR=7800, SANDBOX_FACTION_FLOOR=45;
+function readSandboxPref():boolean{
+  try{ return localStorage.getItem(SANDBOX_KEY)==="1"; }catch{ return false; }
+}
+function writeSandboxPref(on:boolean){
+  try{ localStorage.setItem(SANDBOX_KEY,on?"1":"0"); }catch{ /* storage unavailable */ }
+}
+/* ================= train throttle ================= */
+const THROTTLES:{v:number;label:string;name:string}[]=[
+  {v:0,label:"STOP",name:"Stop the train"},
+  {v:0.45,label:"SLOW",name:"Slow"},
+  {v:1,label:"1×",name:"Normal cruise"},
+  {v:1.65,label:"FAST",name:"Fast"},
+];
+const STOP_AUTO_RESUME=300; // seconds
+const fmtClock=(sec:number)=>{ const t=Math.max(0,Math.ceil(sec)); return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`; };
+
+function applySandboxSustain(s:GState,dt:number,snap=false){
+  const k=snap?1:Math.min(1,dt*1.4);
+  for(const key in s.res){
+    const kk=key as ResKey;
+    if(s.res[kk]<SANDBOX_RES_FLOOR) s.res[kk]=clamp(s.res[kk]+(SANDBOX_RES_FLOOR-s.res[kk])*k+dt*2);
+    if(s.res[kk]<SANDBOX_RES_FLOOR-8) s.res[kk]=SANDBOX_RES_FLOOR-8; // hard floor, never a red warning
+  }
+  for(const c of s.carriages){
+    if(c.condition<SANDBOX_COND_FLOOR) c.condition=clamp(c.condition+(SANDBOX_COND_FLOOR-c.condition)*k+dt*2);
+  }
+  for(const key in s.factions){
+    const kk=key as FactionKey;
+    if(s.factions[kk]<SANDBOX_FACTION_FLOOR) s.factions[kk]=clamp(s.factions[kk]+(SANDBOX_FACTION_FLOOR-s.factions[kk])*k);
+  }
+  if(s.pop<SANDBOX_POP_FLOOR) s.pop=SANDBOX_POP_FLOOR;
+}
 const ladderFx=(i:number)=>i%2===0?0.84:0.16;
 
 /* ================= story: five chapters ================= */
@@ -409,6 +450,8 @@ export default function App(){
   const [autoToast,setAutoToast]=useState("");
   const [vol,setVol]=useState(sound.volume);
   const [muted,setMuted]=useState(sound.muted);
+  const [sandbox,setSandbox]=useState<boolean>(()=>readSandboxPref());
+  const sandboxRef=useRef(sandbox); sandboxRef.current=sandbox;
   const eventRef=useRef(event); eventRef.current=event;
   const dialogueRef=useRef(dialogue); dialogueRef.current=dialogue;
   const eventDeadlineRef=useRef<number|null>(null);
@@ -454,7 +497,10 @@ export default function App(){
       let ending=c.ending||"The Eternal Journey";
       if(ending==="The Eternal Journey" && s.res.order>=68 && s.factions.directorate>=62) ending="The Iron Order";
       if(ending==="The People's Train" && s.factions.rear<30) ending="The Broken Meridian";
-      s.ending=ending; s.over="ending"; s.phase="done"; setEvent(null);
+      if(sandboxRef.current){
+        s.phase="done"; setEvent(null);
+        say("The decision is made — but in Sandbox the Meridian keeps rolling.");
+      } else { s.ending=ending; s.over="ending"; s.phase="done"; setEvent(null); }
     } else if(cur.kind==="intro"){
       s.phase="objectives"; setEvent(null);
       say(`${CHAPTERS[s.chapterIdx].title} — objectives in the Story tab.`);
@@ -537,13 +583,25 @@ export default function App(){
         /* systems */
         const car=(id:string)=>s.carriages.find(c=>c.id===id)!;
         const totalPower=s.carriages.reduce((a,c)=>a+c.power,0);
-        const brownout=totalPower>16;
+        const brownout=totalPower>16 && !sandboxRef.current;
         const labourMult=s.policies.labour==="conscription"?1.16:s.policies.labour==="rest"?0.88:1;
         const eff=(c:Carriage)=>(c.power===0?0.15:c.power===1?0.6:c.power===2?1:1.35)*(0.35+c.condition/130)*(brownout?0.65:1)*labourMult;
         const up=(id:string,i:number)=>car(id).upgrades[i].bought&&car(id).power>0?1:0;
         const loco=car("loco");
         const weatherSpeed=s.weather==="whiteout"?0.55:s.weather==="coldsnap"?0.85:1;
-        const speed=(0.075+0.115*eff(loco))*(s.speedBoost>0?1.7:1)*weatherSpeed*(1+0.12*up("loco",1));
+        /* throttle: smooth ease toward the target multiplier */
+        if(s.throttle===0 && s.stopLeft>0){
+          s.stopLeft-=dt;
+          if(s.stopLeft<=0){
+            s.stopLeft=0; s.throttle=s.resumeThrottle>0?s.resumeThrottle:1;
+            say(`Auto-resume — the Meridian rolls again at ${s.throttle===1?"cruise":s.throttle<1?"slow":"fast"}.`);
+          }
+        }
+        const gap=s.throttle-s.throttleCur;
+        s.throttleCur+=gap*(1-Math.exp(-dt*0.9));
+        if(Math.abs(s.throttle-s.throttleCur)<0.004) s.throttleCur=s.throttle;
+        s.steamT+=dt*s.throttleCur;
+        const speed=(0.075+0.115*eff(loco))*(s.speedBoost>0?1.7:1)*weatherSpeed*(1+0.12*up("loco",1))*s.throttleCur;
         s.pace=speed; paceNow=speed;
         s.distance+=speed*dt;
         s.day=1+Math.floor(s.distance/6);
@@ -580,7 +638,8 @@ export default function App(){
         s.carriages.forEach(c=>{ c.condition=clamp(c.condition-dt*(0.025+c.power*0.013)*wearMult*(c.id==="loco"&&c.upgrades[1].bought?0.6:1)); });
         if(s.res.food<=1||s.res.water<=1||s.res.heat<=1) s.pop=Math.max(0,s.pop-dt*14);
         else if(s.res.morale>55&&s.res.food>40) s.pop=Math.min(8600,s.pop+dt*1.2);
-        if(loco.condition<=1) s.over="The reactor failed. The Meridian slowed, shuddered, and stopped — and the cold came in through every seam.";
+        if(sandboxRef.current){ applySandboxSustain(s,dt); s.over=null; }
+        else if(loco.condition<=1) s.over="The reactor failed. The Meridian slowed, shuddered, and stopped — and the cold came in through every seam.";
         else if(s.pop<5200) s.over="Too many bunks stand empty. There are no longer enough hands to run a civilisation, only enough to mourn one.";
         else if(s.res.order<=1) s.over="The couplings were cut in the night. By dawn the Meridian was three trains, then none.";
         else if(s.res.morale<=1) s.over="No one reported for their shift. Then no one reported for anything. A train of 8,000 people, silent.";
@@ -597,7 +656,7 @@ export default function App(){
           }
         }
         /* random / demand events */
-        if(!s.over && !eventRef.current && s.phase==="objectives"){
+        if(!s.over && !eventRef.current && s.phase==="objectives" && !sandboxRef.current){
           s.nextEventIn-=dt;
           if(s.nextEventIn<=0){
             s.nextEventIn=55+Math.random()*35;
@@ -674,6 +733,7 @@ export default function App(){
   const objectivesDone=chapter.objectives.filter(o=>o.check(s)).length;
 
   function canAfford(cost:Partial<Record<ResKey,number>>){
+    if(sandboxRef.current) return true;
     return Object.entries(cost).every(([k,v])=>s.res[k as ResKey]>=(v||0));
   }
   function tryClimb(to:0|1){
@@ -702,7 +762,7 @@ export default function App(){
   function runAction(c:Carriage){
     const st=g.current; const a=c.action;
     if(!canAfford(a.cost)){ say(`Not enough supplies for: ${a.label}.`); setTick(t=>t+1); return; }
-    for(const k in a.cost) st.res[k as ResKey]=clamp(st.res[k as ResKey]-(a.cost[k as ResKey]||0));
+    if(!sandboxRef.current) for(const k in a.cost) st.res[k as ResKey]=clamp(st.res[k as ResKey]-(a.cost[k as ResKey]||0));
     applyRes(st,a.gain); applyFaction(st,a.faction);
     if(a.cond) c.condition=clamp(c.condition+a.cond);
     if(c.id==="engineering") st.carriages.forEach(x=>x.condition=clamp(x.condition+4));
@@ -714,8 +774,8 @@ export default function App(){
   }
   function repair(c:Carriage){
     const st=g.current;
-    if(st.res.parts<8){ say("Repair needs 8 parts. Forge more in Industrial."); setTick(t=>t+1); return; }
-    st.res.parts-=8; c.condition=clamp(c.condition+20);
+    if(st.res.parts<8 && !sandboxRef.current){ say("Repair needs 8 parts. Forge more in Industrial."); setTick(t=>t+1); return; }
+    if(!sandboxRef.current) st.res.parts-=8; c.condition=clamp(c.condition+20);
     st.factions.guild=clamp(st.factions.guild+2);
     st.flags[`repair_${c.id}`]=true; st.counters.repairs++;
     sound.play("repair");
@@ -724,8 +784,8 @@ export default function App(){
   function buyUpgrade(c:Carriage,i:number){
     const st=g.current; const u=c.upgrades[i];
     if(u.bought) return;
-    if(st.res.parts<u.cost){ say(`${u.name} needs ${u.cost} parts.`); setTick(t=>t+1); return; }
-    st.res.parts-=u.cost; u.bought=true; st.counters.upgrades++;
+    if(st.res.parts<u.cost && !sandboxRef.current){ say(`${u.name} needs ${u.cost} parts.`); setTick(t=>t+1); return; }
+    if(!sandboxRef.current) st.res.parts-=u.cost; u.bought=true; st.counters.upgrades++;
     st.flags.upgrade_bought=true;
     if(c.id==="rear") st.factions.rear=clamp(st.factions.rear+6);
     if(c.id==="residential") st.factions.commons=clamp(st.factions.commons+5);
@@ -743,15 +803,42 @@ export default function App(){
     say(`Decree — ${pol.name}: ${pol.options.find(o=>o.id===id)!.label}.`);
     setTick(t=>t+1);
   }
+  function toggleSandbox(on:boolean= !sandboxRef.current){
+    sandboxRef.current=on; setSandbox(on); writeSandboxPref(on);
+    const st=g.current;
+    if(on){
+      applySandboxSustain(st,1,true);
+      if(st.over){ st.over=null; st.ending=null; if(st.phase==="done") st.phase="objectives"; }
+      const ev=eventRef.current;
+      if(ev && (ev.kind==="random"||ev.kind==="demand")){ setEvent(null); eventDeadlineRef.current=null; }
+      st.nextEventIn=Math.max(st.nextEventIn,45);
+    }
+    sound.play("confirm");
+    if(st.started) say(on?"Sandbox on — continuous journey, unlimited resources.":"Sandbox off — survival rules restored.");
+    setTick(t=>t+1);
+  }
   function startGame(){
     const st=g.current; st.started=true;
+    if(sandboxRef.current) applySandboxSustain(st,1,true);
     say("Day 1 — You take command of the Meridian.");
     openChapterEvent(0,"intro"); setTick(t=>t+1);
   }
   function restart(){
     g.current=freshState(); g.current.started=true;
+    if(sandboxRef.current) applySandboxSustain(g.current,1,true);
     setDialogue(null); setFlash(""); setAutoToast(""); setTab("car"); setDrawer(false);
     openChapterEvent(0,"intro"); setTick(t=>t+1);
+  }
+  function setThrottle(v:number){
+    const st=g.current;
+    if(v===0){
+      if(st.throttle!==0){ st.resumeThrottle=st.throttle>0?st.throttle:1; st.stopLeft=STOP_AUTO_RESUME; }
+      st.throttle=0;
+      say("Brakes applied — the Meridian glides to a halt. Auto-resume in 5:00.");
+    } else {
+      st.throttle=v; st.resumeThrottle=v; st.stopLeft=0;
+    }
+    sound.play("power"); setTick(t=>t+1);
   }
   function walkToCarriage(i:number){
     const st=g.current; st.targetX=i*CAR_W+CAR_W/2; setTick(t=>t+1);
@@ -985,7 +1072,7 @@ export default function App(){
         ctx.fillStyle="#12181f";ctx.fillRect(stackX-12,y-50,24,34);
         ctx.fillStyle="#2c353e";ctx.fillRect(stackX-15,y-54,30,7);
         for(let p=0;p<8;p++){
-          const ph=(t*0.5+p/8)%1;
+          const ph=((st.started?st.steamT:t)*0.5+p/8)%1;
           ctx.fillStyle=`rgba(222,230,234,${0.34*(1-ph)})`;
           ctx.beginPath();ctx.arc(stackX-ph*130,y-58-ph*36,9+ph*28,0,Math.PI*2);ctx.fill();
         }
@@ -1405,6 +1492,21 @@ export default function App(){
                       className="mt-4 w-full bg-[var(--amber)] hover:bg-[var(--amber2)] text-black font-cond font-bold tracking-[0.15em] text-xl rounded py-3 flex items-center justify-center gap-2">
                       <Play size={20}/> TAKE COMMAND
                     </button>
+                    <button type="button" role="switch" aria-checked={sandbox} data-testid="title-sandbox"
+                      onClick={()=>toggleSandbox()}
+                      className={`mt-3 flex w-full items-center gap-3 rounded border px-3 py-2.5 text-left transition-colors ${sandbox?"border-emerald-300/80 bg-emerald-500/15 shadow-[0_0_14px_rgba(52,211,153,0.35)]":"border-[var(--line)] hover:border-emerald-300/60"}`}>
+                      <InfinityIcon size={20} className={`shrink-0 ${sandbox?"text-emerald-300":"text-[var(--muted)]"}`}/>
+                      <span className="min-w-0 flex-1">
+                        <span className={`block font-cond text-lg font-bold tracking-[0.14em] ${sandbox?"text-emerald-200":""}`}>SANDBOX MODE</span>
+                        <span className="block text-xs text-[var(--muted)] [overflow-wrap:anywhere]">Continuous journey · Unlimited resources · No game over</span>
+                      </span>
+                      <span aria-hidden="true" className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${sandbox?"bg-emerald-400":"bg-white/15"}`}>
+                        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-[left] ${sandbox?"left-[22px]":"left-0.5"}`}/>
+                      </span>
+                    </button>
+                    {sandbox&&(
+                      <p className="mt-1.5 text-center font-mono2 text-[10px] tracking-wider text-emerald-300">SANDBOX ON — TAKE COMMAND starts a stress-free journey</p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1655,7 +1757,7 @@ export default function App(){
             <div className="truncate font-cond text-[13px] font-bold tracking-wide">CH {Math.min(s.chapterIdx,4)+1} · DAY {s.day}</div>
             <div className="truncate font-mono2 text-[10px] text-[var(--muted)]">
               {s.distance.toFixed(1)} km · {s.started&&s.pace>0?`${paceKmh} km/h`:"pace —"} · <WeatherIcon size={10} className="inline"/> {weatherInfo.temp}
-              {totalPower>16?" · BROWNOUT":""}
+              {totalPower>16&&!sandbox?" · BROWNOUT":""}
             </div>
           </div>
           <button aria-label={s.paused?"Resume":"Pause"} onClick={()=>{s.paused=!s.paused;setTick(t=>t+1);}}
@@ -1672,6 +1774,28 @@ export default function App(){
           <input className="hud-vol w-14" type="range" min={0} max={1} step={0.01} aria-label="Volume"
             value={muted?0:vol}
             onChange={e=>{const v=Number(e.target.value); setVol(v); setMuted(false); sound.setMuted(false); sound.setVolume(v); sound.unlock();}}/>
+          <button type="button" role="switch" aria-checked={sandbox} aria-label="Sandbox mode" data-testid="hud-sandbox"
+            title={sandbox?"Sandbox mode ON — continuous journey, unlimited resources, no game over":"Turn on Sandbox mode"}
+            onClick={()=>toggleSandbox()}
+            className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono2 text-[10px] font-semibold tracking-wider transition-colors ${sandbox?"border-emerald-300/80 bg-emerald-500/25 text-emerald-200 shadow-[0_0_10px_rgba(52,211,153,0.55)]":"border-white/15 text-[var(--muted)] hover:border-emerald-300/60 hover:text-emerald-200"}`}>
+            <InfinityIcon size={12}/>
+            <span className="hidden sm:inline">SANDBOX</span>
+            <span className={`rounded-full px-1 text-[9px] ${sandbox?"bg-emerald-400 text-black":"bg-white/10"}`}>{sandbox?"ON":"OFF"}</span>
+          </button>
+          <div className="flex shrink-0 items-center gap-px rounded-full border border-white/15 bg-black/30 p-px" role="group" aria-label="Train throttle" data-testid="hud-throttle">
+            {THROTTLES.map(th=>{
+              const active=s.throttle===th.v;
+              const stopped=th.v===0&&active;
+              return (
+                <button key={th.label} type="button" aria-pressed={active} aria-label={th.name} title={th.name}
+                  data-testid={`throttle-${th.label}`}
+                  onClick={()=>setThrottle(th.v)}
+                  className={`rounded-full px-1.5 py-0.5 font-mono2 text-[10px] font-semibold tracking-wide tabular-nums transition-colors ${active?(th.v===0?"bg-[var(--red)] text-white":"bg-[var(--amber)] text-black"):"text-[var(--muted)] hover:text-[var(--paper)]"}`}>
+                  {stopped?`STOP · ${fmtClock(s.stopLeft)}`:th.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
         <div className="pointer-events-auto flex max-w-full items-center justify-end gap-1">
           <div className="flex max-w-[70vw] items-center gap-1 overflow-x-auto">
@@ -1773,7 +1897,7 @@ export default function App(){
                 <button
                   disabled={dlgNpc.helpedCh===s.chapterIdx||!canAfford(dlgNpc.helpCost)}
                   onClick={()=>{
-                    for(const k in dlgNpc.helpCost) s.res[k as ResKey]=clamp(s.res[k as ResKey]-(dlgNpc.helpCost[k as ResKey]||0));
+                    if(!sandboxRef.current) for(const k in dlgNpc.helpCost) s.res[k as ResKey]=clamp(s.res[k as ResKey]-(dlgNpc.helpCost[k as ResKey]||0));
                     applyRes(s,dlgNpc.helpGain);
                     s.factions[dlgNpc.faction]=clamp(s.factions[dlgNpc.faction]+4);
                     dlgNpc.helpedCh=s.chapterIdx;
