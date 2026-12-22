@@ -1,1336 +1,693 @@
-"""Rear-half carriages for The Last Meridian. Blender 5.3.1, self-contained.
+"""Rear-half Meridian carriages: water, industrial, engineering, residential, rear.
 
-Side cutaway, open on -Y. Train travels +X (right of frame). Orthographic
-camera is locked so X[-4, +4] and Z[0, 4.75] fill a 960x570 frame with no
-margin. Nothing extends below Z = 0 or above Z = 4.75.
+Self-contained Blender 5.3.1 script. Builds a side cutaway (open -Y wall),
+exports a GLB, and renders a 640x380 orthographic PNG for each carriage.
 
-    blender --background --python gen_carriages_rear.py
-    blender --background --python gen_carriages_rear.py -- water
+Camera sits on -Y looking toward +Y, so +X is right and +Z is up.
 """
 import math
 import os
-import random
-import struct
-import sys
 
-import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Euler, Vector
 
-ROOT = "/home/xhacker/revolution-car"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GLB_DIR = os.path.join(ROOT, "public", "models", "carriages")
 PNG_DIR = os.path.join(ROOT, "public", "assets", "carriages")
 
-X_MIN, X_MAX = -4.0, 4.0
-Y_MIN, Y_MAX = -1.25, 1.25
-Z_MIN, Z_MAX = 0.0, 4.75
-FLOOR_Z = 0.22
-DECK_Z = 2.28
-DECK_BOT = 2.08
-CEIL_Z = 4.52
-INNER_L, INNER_R = -3.82, 3.82
-BACK_IN, BACK_OUT = 1.15, 1.25
-
-# Game ladderFx: even carriage index -> 0.84, odd -> 0.16 of the hull width.
-LADDER_X = {
-    "rear": -4.0 + 0.84 * 8.0,
-    "residential": -4.0 + 0.16 * 8.0,
-    "engineering": -4.0 + 0.84 * 8.0,
-    "industrial": -4.0 + 0.16 * 8.0,
-    "water": -4.0 + 0.84 * 8.0,
-}
-LADDER_GAP = 0.38
-
-Y_HERO = -0.42
-Y_MID = 0.05
-Y_BACK = 0.78
-Y_WALL = 1.08
-
-UNIT = {}
-
-
-def log(msg):
-    print(msg, flush=True)
+# Carriage envelope. Orthographic side view: compose in X (length) and Z (height).
+# Smaller Y is closer to the camera.
+LEN = 12.0
+DEP = 2.30
+HT = 4.55
+DECK_Z = 2.18
 
 
 def reset_scene():
-    global UNIT
-    UNIT = {}
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def enabled_input(node, name):
-    for sock in node.inputs:
-        if sock.name == name and sock.enabled:
-            return sock
-    raise KeyError("%s input %s" % (node.bl_idname, name))
-
-
-def enabled_output(node, name):
-    for sock in node.outputs:
-        if sock.name == name and sock.enabled:
-            return sock
-    raise KeyError("%s output %s" % (node.bl_idname, name))
-
-
-def set_sock(node, name, value):
-    try:
-        enabled_input(node, name).default_value = value
-        return True
-    except KeyError:
-        return False
-
-
-class Kit:
-    def __init__(self, prefix):
-        self.prefix = prefix
-        self.n = 0
-        self.col = bpy.context.scene.collection
-
-    def _mesh(self, kind, segs):
-        key = (kind, segs)
-        if key in UNIT:
-            return UNIT[key]
-        me = bpy.data.meshes.new("unit_%s_%s" % (kind, segs))
-        bm = bmesh.new()
-        if kind == "cube":
-            bmesh.ops.create_cube(bm, size=1.0)
-        elif kind == "cyl":
-            bmesh.ops.create_cone(
-                bm, cap_ends=True, segments=segs, radius1=0.5, radius2=0.5, depth=1.0
-            )
-            for face in bm.faces:
-                face.smooth = True
-        elif kind == "sph":
-            bmesh.ops.create_uvsphere(bm, u_segments=segs, v_segments=max(8, segs // 2), radius=0.5)
-            for face in bm.faces:
-                face.smooth = True
-        elif kind == "cone":
-            bmesh.ops.create_cone(
-                bm, cap_ends=True, segments=segs, radius1=0.5, radius2=0.0, depth=1.0
-            )
-        else:
-            raise RuntimeError(kind)
-        bm.to_mesh(me)
-        bm.free()
-        UNIT[key] = me
-        return me
-
-    def _spawn(self, kind, loc, scale, mat, rot, segs):
-        self.n += 1
-        me = self._mesh(kind, segs).copy()
-        if mat is not None:
-            me.materials.append(mat)
-        ob = bpy.data.objects.new("%s_%d" % (self.prefix, self.n), me)
-        ob.location = loc
-        ob.scale = scale
-        ob.rotation_euler = rot
-        self.col.objects.link(ob)
-        return ob
-
-    def box(self, loc, size, mat, rot=(0.0, 0.0, 0.0)):
-        return self._spawn("cube", loc, size, mat, rot, 0)
-
-    def cyl(self, loc, diameter, length, mat, rot=(0.0, 0.0, 0.0), segs=16):
-        return self._spawn("cyl", loc, (diameter, diameter, length), mat, rot, segs)
-
-    def sph(self, loc, diameter, mat, segs=14):
-        return self._spawn("sph", loc, (diameter, diameter, diameter), mat, (0.0, 0.0, 0.0), segs)
-
-    def cone(self, loc, diameter, height, mat, rot=(0.0, 0.0, 0.0), segs=12):
-        return self._spawn("cone", loc, (diameter, diameter, height), mat, rot, segs)
-
-    def torus(self, loc, major, minor, mat, rot=(0.0, 0.0, 0.0), major_seg=14, minor_seg=6):
-        self.n += 1
-        me = bpy.data.meshes.new("%s_torus_%d" % (self.prefix, self.n))
-        bm = bmesh.new()
-        bmesh.ops.create_circle(bm, cap_ends=False, segments=minor_seg, radius=minor)
-        for vert in bm.verts:
-            vert.co.x += major
-        bmesh.ops.spin(
-            bm,
-            geom=list(bm.verts) + list(bm.edges),
-            angle=math.tau,
-            steps=major_seg,
-            axis=Vector((0.0, 0.0, 1.0)),
-            cent=Vector((0.0, 0.0, 0.0)),
-        )
-        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-5)
-        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-        for face in bm.faces:
-            face.smooth = True
-        bm.to_mesh(me)
-        bm.free()
-        if mat is not None:
-            me.materials.append(mat)
-        ob = bpy.data.objects.new("%s_%d" % (self.prefix, self.n), me)
-        ob.location = loc
-        ob.rotation_euler = rot
-        self.col.objects.link(ob)
-        return ob
-
-    def pipe(self, a, b, radius, mat, segs=10):
-        a = Vector(a)
-        b = Vector(b)
-        d = b - a
-        length = d.length
-        if length < 1e-5:
-            return None
-        quat = d.to_track_quat("Z", "Y")
-        return self.cyl((a + b) * 0.5, radius * 2.0, length, mat, rot=quat.to_euler(), segs=segs)
-
-
-def pbr(
-    name,
-    color,
-    metallic=0.0,
-    roughness=0.45,
-    bump=0.04,
-    noise_scale=5.0,
-    rough_jitter=0.12,
-    color_jitter=0.55,
-    emit=None,
-    emit_strength=0.0,
-    alpha=1.0,
-    transmission=0.0,
-    ior=1.5,
-    wave_scale=0.0,
-    sheen=0.0,
-    coat=0.0,
-    thin=False,
-):
-    """Weathered Principled material. Noise (and optional wave) drives roughness, color, and bump."""
+def make_mat(name, color, metallic=0.0, roughness=0.5, emission=None, em_str=0.0, alpha=1.0):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    nt = mat.node_tree
-    nodes = nt.nodes
-    links = nt.links
     bsdf = None
-    for node in nodes:
+    for node in mat.node_tree.nodes:
         if node.type == "BSDF_PRINCIPLED":
             bsdf = node
             break
     if bsdf is None:
-        return mat
-
-    geo = nodes.new("ShaderNodeNewGeometry")
-    pos = enabled_output(geo, "Position")
-
-    noise = nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = noise_scale
-    noise.inputs["Detail"].default_value = 2.0
-    noise.inputs["Roughness"].default_value = 0.55
-    noise.inputs["Distortion"].default_value = 0.18
-    links.new(pos, enabled_input(noise, "Vector"))
-
-    rough_map = nodes.new("ShaderNodeMapRange")
-    set_sock(rough_map, "From Min", 0.32)
-    set_sock(rough_map, "From Max", 0.74)
-    set_sock(rough_map, "To Min", max(0.02, roughness - rough_jitter))
-    set_sock(rough_map, "To Max", min(0.98, roughness + rough_jitter))
-    links.new(enabled_output(noise, "Factor"), enabled_input(rough_map, "Value"))
-    links.new(enabled_output(rough_map, "Result"), enabled_input(bsdf, "Roughness"))
-
-    mix = nodes.new("ShaderNodeMix")
-    mix.data_type = "RGBA"
-    dark = tuple(max(0.0, min(1.0, c * color_jitter)) for c in color)
-    mix.inputs[6].default_value = (color[0], color[1], color[2], 1.0)
-    mix.inputs[7].default_value = (dark[0], dark[1], dark[2], 1.0)
-    tint = noise
-    if wave_scale > 0.0:
-        wave = nodes.new("ShaderNodeTexWave")
-        wave.wave_type = "BANDS"
-        wave.inputs["Scale"].default_value = wave_scale
-        wave.inputs["Distortion"].default_value = 2.2
-        wave.inputs["Detail"].default_value = 2.0
-        wave.inputs["Detail Scale"].default_value = 1.1
-        links.new(pos, enabled_input(wave, "Vector"))
-        tint = wave
-    mix_map = nodes.new("ShaderNodeMapRange")
-    set_sock(mix_map, "From Min", 0.30)
-    set_sock(mix_map, "From Max", 0.72)
-    set_sock(mix_map, "To Min", 0.0)
-    set_sock(mix_map, "To Max", 1.0)
-    links.new(enabled_output(tint, "Factor"), enabled_input(mix_map, "Value"))
-    links.new(enabled_output(mix_map, "Result"), mix.inputs[0])
-    links.new(mix.outputs[2], enabled_input(bsdf, "Base Color"))
-
-    bump_node = nodes.new("ShaderNodeBump")
-    bump_node.inputs["Strength"].default_value = 0.55
-    bump_node.inputs["Distance"].default_value = bump
-    links.new(enabled_output(tint, "Factor"), enabled_input(bump_node, "Height"))
-    links.new(enabled_output(bump_node, "Normal"), enabled_input(bsdf, "Normal"))
-
-    set_sock(bsdf, "Metallic", metallic)
-    set_sock(bsdf, "Specular IOR Level", 0.45 if metallic > 0.35 else 0.28)
-    set_sock(bsdf, "IOR", ior)
-    set_sock(bsdf, "Alpha", alpha)
-    if coat > 0.0:
-        set_sock(bsdf, "Coat Weight", coat)
-        set_sock(bsdf, "Coat Roughness", 0.28)
-    if sheen > 0.0:
-        set_sock(bsdf, "Sheen Weight", sheen)
-        set_sock(bsdf, "Sheen Roughness", 0.55)
-    if transmission > 0.0:
-        set_sock(bsdf, "Transmission Weight", transmission)
-        if thin:
-            set_sock(bsdf, "Thin Wall", True)
-    if emit is not None and emit_strength > 0.0:
-        emit_v = (emit[0], emit[1], emit[2], 1.0)
-        if not set_sock(bsdf, "Emission Color", emit_v):
-            set_sock(bsdf, "Emission", emit_v)
-        set_sock(bsdf, "Emission Strength", emit_strength)
-    if alpha < 0.999 or transmission > 0.0:
-        if hasattr(mat, "surface_render_method"):
-            try:
-                mat.surface_render_method = "BLENDED"
-            except Exception:
-                pass
+        bsdf = mat.node_tree.nodes.new("ShaderNodeBsdfPrincipled")
+        out = None
+        for node in mat.node_tree.nodes:
+            if node.type == "OUTPUT_MATERIAL":
+                out = node
+                break
+        if out:
+            mat.node_tree.links.new(bsdf.outputs[0], out.inputs[0])
+    spec = {
+        "Base Color": (*color, 1.0),
+        "Metallic": metallic,
+        "Roughness": roughness,
+        "Alpha": alpha,
+    }
+    if emission is not None and em_str > 0.0:
+        spec["Emission Color"] = (*emission, 1.0)
+        spec["Emission Strength"] = em_str
+    for key, val in spec.items():
+        if key in bsdf.inputs:
+            bsdf.inputs[key].default_value = val
+    if alpha < 0.999:
         if hasattr(mat, "blend_method"):
             try:
                 mat.blend_method = "BLEND"
             except Exception:
                 pass
+        if hasattr(mat, "surface_render_method"):
+            try:
+                mat.surface_render_method = "BLENDED"
+            except Exception:
+                pass
     return mat
 
 
-def add_light(name, kind, loc, energy, color, size=1.0, size_y=None, rot=(0.0, 0.0, 0.0)):
-    data = bpy.data.lights.new(name, kind)
-    data.energy = energy
-    data.color = color
-    if kind == "AREA":
-        data.shape = "RECTANGLE"
-        data.size = size
-        data.size_y = size if size_y is None else size_y
-    elif kind == "POINT":
-        data.shadow_soft_size = size
-    ob = bpy.data.objects.new(name, data)
-    ob.location = loc
-    ob.rotation_euler = rot
-    bpy.context.scene.collection.objects.link(ob)
+def _link_mat(ob, mat):
+    if mat is None:
+        return ob
+    if ob.data.materials:
+        ob.data.materials[0] = mat
+    else:
+        ob.data.materials.append(mat)
     return ob
 
 
-def sit(base, height):
-    return base + height * 0.5
+def add_box(name, loc, size, mat, rot=(0.0, 0.0, 0.0)):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc, rotation=rot)
+    ob = bpy.context.active_object
+    ob.name = name
+    ob.scale = (size[0], size[1], size[2])
+    return _link_mat(ob, mat)
 
 
-def deck_spans(ladder_x):
-    g0 = ladder_x - LADDER_GAP
-    g1 = ladder_x + LADDER_GAP
-    return [(INNER_L, g0), (g1, INNER_R)]
+def add_cyl(name, loc, radius, depth, mat, rot=(0.0, 0.0, 0.0), verts=16):
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=verts, radius=radius, depth=depth, location=loc, rotation=rot
+    )
+    ob = bpy.context.active_object
+    ob.name = name
+    return _link_mat(ob, mat)
 
 
-def avoid(x, ladder_x, pad=0.46):
-    return abs(x - ladder_x) > pad
+def add_cone(name, loc, r1, r2, depth, mat, rot=(0.0, 0.0, 0.0), verts=12):
+    bpy.ops.mesh.primitive_cone_add(
+        vertices=verts, radius1=r1, radius2=r2, depth=depth, location=loc, rotation=rot
+    )
+    ob = bpy.context.active_object
+    ob.name = name
+    return _link_mat(ob, mat)
+
+
+def add_uv(name, loc, radius, mat, rot=(0.0, 0.0, 0.0)):
+    bpy.ops.mesh.primitive_uv_sphere_add(
+        segments=10, ring_count=6, radius=radius, location=loc, rotation=rot
+    )
+    ob = bpy.context.active_object
+    ob.name = name
+    return _link_mat(ob, mat)
+
+
+def add_torus(name, loc, major, minor, mat, rot=(0.0, 0.0, 0.0)):
+    bpy.ops.mesh.primitive_torus_add(
+        major_segments=20,
+        minor_segments=6,
+        major_radius=major,
+        minor_radius=minor,
+        location=loc,
+        rotation=rot,
+    )
+    ob = bpy.context.active_object
+    ob.name = name
+    return _link_mat(ob, mat)
+
+
+def pipe(name, a, b, radius, mat, verts=8):
+    a = Vector(a)
+    b = Vector(b)
+    d = b - a
+    length = d.length
+    if length < 1e-4:
+        return None
+    mid = (a + b) / 2.0
+    quat = d.to_track_quat("Z", "Y")
+    return add_cyl(name, mid, radius, length, mat, rot=quat.to_euler(), verts=verts)
+
+
+def lamp(name, loc, mat, hanger_mat):
+    x, y, z = loc
+    add_box(name + "_stem", (x, y, z + 0.10), (0.03, 0.03, 0.16), hanger_mat)
+    add_uv(name, (x, y - 0.02, z), 0.07, mat)
 
 
 # ---------------------------------------------------------------------------
-# Shared shell
+# Shared shell: open -Y wall, far wall, decks, roof, bogies, couplings
 # ---------------------------------------------------------------------------
 
-def rivet_row(k, x0, x1, y, z, mat, step=0.34, diameter=0.028):
-    x = x0
-    while x <= x1 + 1e-6:
-        k.cyl((x, y, z), diameter, 0.016, mat, rot=(math.pi / 2, 0.0, 0.0), segs=8)
-        x += step
-
-
-def build_shell(k, m, ladder_x, fascia="steel", stripe=False):
-    """Hull, decks, bulkheads, ribs, windows, ladder, conduits, strip lights.
-
-    fascia: material key for the mezzanine walking surface.
-    stripe: yellow/black hazard fascia and wall bands (industrial).
-    """
-    # Solid bands that close the ortho frame: floor Z 0..0.22, roof Z 4.52..4.75,
-    # end bulkheads X ±3.82..±4.0. Near face is inset so detail plates can sit in front.
-    k.box((0.0, 0.05, 0.11), (8.0, 2.30, 0.22), m["floor_body"])
-    k.box((0.0, 0.05, 4.635), (8.0, 2.30, 0.23), m["roof"])
-    k.box((-3.91, 0.05, sit(FLOOR_Z, CEIL_Z - FLOOR_Z)), (0.18, 2.30, CEIL_Z - FLOOR_Z), m["hull"])
-    k.box((3.91, 0.05, sit(FLOOR_Z, CEIL_Z - FLOOR_Z)), (0.18, 2.30, CEIL_Z - FLOOR_Z), m["hull"])
-
-    # Near elevation of the floor: bottom chord, web, top plate, rivets. Stays inside Z 0..0.22.
-    k.box((0.0, -1.16, 0.03), (8.0, 0.08, 0.06), m["girder"])
-    k.box((0.0, -1.18, 0.105), (8.0, 0.045, 0.09), m["web"])
-    k.box((0.0, -1.155, 0.19), (8.0, 0.09, 0.06), m["floor_top"])
-    rivet_row(k, -3.85, 3.85, -1.205, 0.185, m["rivet"], step=0.36)
-    x = -3.55
-    while x <= 3.55:
-        k.box((x, -1.195, 0.09), (0.045, 0.05, 0.14), m["girder"])
-        x += 0.72
-
-    # Roof fascia, panel seams, rivets. Outer skin tops out at Z = 4.75.
-    k.box((0.0, -1.16, 4.70), (8.0, 0.08, 0.10), m["roof_trim"])
-    k.box((0.0, -1.175, 4.60), (8.0, 0.04, 0.08), m["web"])
-    k.box((0.0, -1.15, 4.545), (8.0, 0.10, 0.05), m["roof"])
-    seam = -3.2
-    while seam <= 3.2:
-        k.box((seam, -1.20, 4.635), (0.03, 0.04, 0.20), m["rivet"])
-        seam += 1.05
-    rivet_row(k, -3.85, 3.85, -1.205, 4.68, m["rivet"], step=0.40, diameter=0.026)
-
-    # Far wall, interior liner, vertical ribs.
-    k.box((0.0, 1.20, sit(FLOOR_Z, CEIL_Z - FLOOR_Z)), (INNER_R - INNER_L + 0.02, 0.10, CEIL_Z - FLOOR_Z), m["wall"])
-    k.box((0.0, 1.135, 2.40), (7.45, 0.025, 4.05), m["liner"])
-    for sx in (-3.25, -2.15, -1.05, 0.05, 1.15, 2.25, 3.30):
-        k.box((sx, Y_WALL, 2.40), (0.055, 0.045, 4.05), m["strut"])
-        rivet_row(k, sx, sx, Y_WALL - 0.03, 0.55, m["rivet"], step=10.0)
-        for zz in (0.7, 1.5, 2.7, 3.5, 4.2):
-            k.cyl((sx, Y_WALL - 0.035, zz), 0.03, 0.012, m["rivet"], rot=(math.pi / 2, 0.0, 0.0), segs=8)
-
-    # End bulkhead inner plates + rivets, proud of the wall so the car reads as a closed steel body.
-    for sign in (-1.0, 1.0):
-        px = sign * 3.72
-        k.box((px, 0.15, 2.40), (0.10, 2.05, 4.15), m["bulk"])
-        k.box((px - sign * 0.04, -0.55, 2.40), (0.045, 0.10, 4.20), m["frame"])
-        for zz in (0.55, 1.25, 1.95, 2.65, 3.35, 4.05):
-            k.cyl((px - sign * 0.02, -0.15, zz), 0.04, 0.016, m["rivet"], rot=(0.0, math.pi / 2, 0.0), segs=8)
-            k.cyl((px - sign * 0.02, 0.55, zz), 0.04, 0.016, m["rivet"], rot=(0.0, math.pi / 2, 0.0), segs=8)
-
-    # Cutaway frame on the open side, inside the aperture so it does not hide the roof or floor bands.
-    k.box((0.0, -1.16, 4.44), (7.35, 0.05, 0.055), m["frame"])
-    k.box((0.0, -1.17, 0.30), (7.35, 0.045, 0.045), m["frame"])
-    for px in (-3.58, 3.58):
-        k.box((px, -1.175, 2.38), (0.07, 0.05, 4.10), m["frame"])
-
-    # Mezzanine: I-beam sandwich, surface exactly at Z = 2.28, recess for the ladder.
-    spans = deck_spans(ladder_x)
-    for x0, x1 in spans:
-        cx = (x0 + x1) * 0.5
-        w = x1 - x0
-        k.box((cx, 0.42, 2.18), (w, 1.35, 0.20), m["deck_body"])
-        k.box((cx, -0.72, 2.255), (w, 0.85, 0.05), m[fascia])
-        k.box((cx, -0.78, 2.11), (w, 0.55, 0.06), m["girder"])
-        k.box((cx, -0.95, 2.175), (w, 0.08, 0.09), m["web"])
-        rivet_row(k, x0 + 0.12, x1 - 0.12, -1.12, 2.25, m["rivet"], step=0.32, diameter=0.024)
-        # Back handrail, kept off the open face so the upper room stays readable.
-        posts = int(max(2, w / 0.85))
-        for i in range(posts):
-            px = x0 + (i + 0.5) * w / posts
-            k.box((px, 0.98, sit(DECK_Z, 0.72)), (0.03, 0.03, 0.72), m["rail"])
-        k.cyl((cx, 0.98, DECK_Z + 0.70), 0.028, w * 0.96, m["rail"], rot=(0.0, math.pi / 2, 0.0), segs=8)
-        k.cyl((cx, 0.98, DECK_Z + 0.38), 0.02, w * 0.96, m["rail"], rot=(0.0, math.pi / 2, 0.0), segs=8)
-        # Side stanchions at the span ends.
-        for px in (x0 + 0.04, x1 - 0.04):
-            k.box((px, 0.15, sit(DECK_Z, 0.62)), (0.03, 0.03, 0.62), m["rail"])
-        # Recessed strip under the slab, centered on Z = 2.05.
-        k.box((cx, -0.15, 2.05), (max(0.4, w * 0.62), 0.10, 0.025), m["strip"])
-        k.box((cx, 0.55, 2.05), (max(0.3, w * 0.40), 0.06, 0.02), m["strip"])
-
-    if stripe:
-        for x0, x1 in spans:
-            paint_stripes(k, x0, x1, -1.02, 2.175, 0.20, 0.02, m["hazard"], m["hazard_k"])
-        paint_stripes(k, INNER_L + 0.05, INNER_R - 0.05, Y_WALL - 0.02, 0.52, 0.16, 0.02, m["hazard"], m["hazard_k"])
-        paint_stripes(k, INNER_L + 0.05, INNER_R - 0.05, Y_WALL - 0.02, 2.55, 0.14, 0.02, m["hazard"], m["hazard_k"])
-
-    # Ladder, lower tread at the floor surface, top tread at the mezzanine.
-    lx = ladder_x
-    ly = 0.02
-    k.box((lx - 0.15, ly, sit(FLOOR_Z, DECK_Z - FLOOR_Z)), (0.035, 0.04, DECK_Z - FLOOR_Z), m["rail"])
-    k.box((lx + 0.15, ly, sit(FLOOR_Z, DECK_Z - FLOOR_Z)), (0.035, 0.04, DECK_Z - FLOOR_Z), m["rail"])
-    z = FLOOR_Z + 0.22
-    while z < DECK_Z - 0.06:
-        k.box((lx, ly, z), (0.30, 0.03, 0.022), m["rail"])
-        z += 0.26
-    k.box((lx, ly + 0.15, DECK_Z + 0.01), (0.42, 0.28, 0.02), m["girder"])
-
-    # Overhead conduit, both rooms. Drops stop above head height.
-    k.pipe((-3.65, 0.92, 4.34), (3.65, 0.92, 4.34), 0.035, m["copper"])
-    k.pipe((-3.65, 0.62, 4.26), (3.55, 0.62, 4.26), 0.022, m["iron"])
-    k.pipe((-3.6, 0.35, 1.98), (lx - 0.55, 0.35, 1.98), 0.028, m["iron"])
-    k.pipe((lx + 0.55, 0.35, 1.98), (3.6, 0.35, 1.98), 0.028, m["iron"])
-    for dx in (-2.4, 0.4, 2.6):
-        if not avoid(dx, ladder_x, 0.35):
-            continue
-        k.pipe((dx, 0.92, 4.34), (dx, 0.92, 3.55), 0.018, m["copper"])
-        k.box((dx, 0.55, 4.40), (0.55, 0.08, 0.025), m["strip_cool"])
-
-    windows_for(k, m)
-
-    # Practical strip lights under the mezzanine and a cool wash from the open side.
-    for x0, x1 in spans:
-        cx = (x0 + x1) * 0.5
-        add_light(
-            k.prefix + "_strip_%d" % int(cx * 10),
-            "AREA",
-            (cx, -0.20, 2.02),
-            55.0,
-            m["strip_color"],
-            size=max(0.8, (x1 - x0) * 0.55),
-            size_y=0.18,
-            rot=(0.0, 0.0, 0.0),
-        )
-    add_light(
-        k.prefix + "_fill",
-        "AREA",
-        (0.0, -3.6, 2.35),
-        28.0,
-        (0.55, 0.68, 0.88),
-        size=7.5,
-        size_y=3.6,
-        rot=(math.pi / 2, 0.0, 0.0),
-    )
-    add_light(
-        k.prefix + "_upper",
-        "AREA",
-        (0.2, -0.15, 4.42),
-        22.0,
-        (0.85, 0.88, 1.0),
-        size=5.5,
-        size_y=0.35,
-        rot=(0.0, 0.0, 0.0),
-    )
-
-
-def paint_stripes(k, x0, x1, y, z, height, depth, yellow, black, step=0.16):
-    x = x0
-    i = 0
-    while x < x1 - 1e-4:
-        w = min(step, x1 - x)
-        k.box((x + w * 0.5, y, z), (w, depth, height), yellow if i % 2 == 0 else black)
-        x += w
-        i += 1
-
-
-def windows_for(k, m):
-    """Frost-rimmed glazing on the far wall. Portholes or panoramic bars."""
-    kind = m.get("window_kind", "panorama")
-    if kind == "porthole":
-        centers = [(-2.4, 3.85), (-0.8, 3.95), (0.85, 3.85), (2.45, 3.70), (-2.4, 1.35), (1.15, 1.25)]
-        for x, z in centers:
-            porthole(k, x, z, 0.30, m)
-    else:
-        uppers = [(-2.45, 3.95), (-0.55, 4.00), (1.35, 3.95)]
-        lowers = [(-3.05, 1.40), (0.15, 1.30), (2.55, 1.35)]
-        for x, z in uppers:
-            pane(k, x, z, 1.15, 0.42, m)
-        for x, z in lowers:
-            pane(k, x, z, 0.85, 0.48, m)
-
-
-def pane(k, x, z, w, h, m):
-    y = 1.125
-    k.box((x, y, z), (w + 0.08, 0.03, h + 0.08), m["frost"])
-    k.box((x, y - 0.02, z), (w, 0.02, h), m["glass"])
-    k.box((x, y - 0.035, z), (w * 0.92, 0.012, h * 0.88), m["twilight"])
-
-
-def porthole(k, x, z, radius, m):
-    y = 1.12
-    k.torus((x, y, z), radius + 0.02, 0.028, m["frost"], rot=(math.pi / 2, 0.0, 0.0))
-    k.cyl((x, y - 0.02, z), radius * 1.85, 0.025, m["glass"], rot=(math.pi / 2, 0.0, 0.0), segs=20)
-    k.cyl((x, y - 0.04, z), radius * 1.55, 0.012, m["twilight"], rot=(math.pi / 2, 0.0, 0.0), segs=20)
-
-
-def dial(k, x, y, z, radius, m, needle=0.4):
-    k.cyl((x, y, z), radius * 2.0, 0.03, m["dial"], rot=(math.pi / 2, 0.0, 0.0), segs=16)
-    k.torus((x, y - 0.02, z), radius, 0.012, m["brass"], rot=(math.pi / 2, 0.0, 0.0))
-    k.box((x, y - 0.04, z), (radius * 1.3, 0.008, 0.012), m["needle"], rot=(0.0, needle, 0.0))
-    k.cyl((x, y - 0.045, z), radius * 0.18, 0.012, m["brass"], rot=(math.pi / 2, 0.0, 0.0), segs=8)
-
-
-def valve(k, x, y, z, m, wheel=0.10):
-    k.box((x, y, z), (0.10, 0.08, 0.10), m["brass"])
-    k.torus((x, y - 0.07, z), wheel, 0.012, m["brass"], rot=(math.pi / 2, 0.0, 0.0))
-    k.cyl((x, y - 0.04, z), 0.016, 0.06, m["iron"], rot=(math.pi / 2, 0.0, 0.0), segs=8)
-
-
-def gear(k, x, y, z, radius, thick, m, spokes=6, teeth=14):
-    k.cyl((x, y, z), radius * 2.0, thick, m, rot=(math.pi / 2, 0.0, 0.0), segs=24)
-    k.cyl((x, y - thick * 0.55, z), radius * 0.28, thick * 0.45, m, rot=(math.pi / 2, 0.0, 0.0), segs=12)
-    for i in range(spokes):
-        ang = i * math.pi / spokes
-        k.box((x, y - 0.004, z), (radius * 1.55, thick * 0.35, radius * 0.10), m, rot=(0.0, ang, 0.0))
-    for i in range(teeth):
-        a = i * 2.0 * math.pi / teeth
-        tx = x + math.cos(a) * radius * 0.96
-        tz = z + math.sin(a) * radius * 0.96
-        k.box((tx, y, tz), (radius * 0.22, thick * 0.95, radius * 0.18), m, rot=(0.0, -a, 0.0))
-
-
-def crate(k, x, y, z, w, h, d, m, band=None):
-    k.box((x, y, sit(z, h)), (w, d, h), m)
-    if band is not None:
-        k.box((x, y - d * 0.5 - 0.004, sit(z, h)), (w * 0.92, 0.012, h * 0.12), band)
-        k.box((x, y - d * 0.5 - 0.004, z + h * 0.22), (w * 1.02, 0.012, 0.025), band)
-
-
-def drum(k, x, y, z, radius, height, m, band):
-    k.cyl((x, y, sit(z, height)), radius * 2.0, height, m, segs=16)
-    k.cyl((x, y - 0.02, sit(z, height)), radius * 2.08, height * 0.12, band, segs=16)
-    k.cyl((x, y - 0.02, z + height * 0.78), radius * 2.06, 0.025, band, segs=16)
-    k.cyl((x, y - 0.02, z + height * 0.22), radius * 2.06, 0.025, band, segs=16)
-
-
-def bunk(k, x, y, z, m, mattress, blanket, pillow, width=1.25, depth=0.42):
-    """One berth. z is the deck or rail the mattress sits on."""
-    k.box((x, y, z + 0.04), (width, depth, 0.045), m["iron"])
-    k.box((x - width * 0.48, y, z + 0.16), (0.04, depth, 0.28), m["iron"])
-    k.box((x + width * 0.48, y, z + 0.16), (0.04, depth, 0.28), m["iron"])
-    k.box((x, y, z + 0.10), (width * 0.94, depth * 0.92, 0.07), mattress)
-    k.box((x + width * 0.12, y - 0.02, z + 0.15), (width * 0.55, depth * 0.88, 0.045), blanket)
-    k.box((x - width * 0.32, y - 0.03, z + 0.16), (0.28, depth * 0.7, 0.08), pillow)
-
-
-def lamp_cage(k, x, y, z, m, glow, energy=18.0, color=(1.0, 0.72, 0.42)):
-    k.cyl((x, y, z + 0.10), 0.012, 0.16, m["iron"], segs=6)
-    k.sph((x, y, z), 0.07, glow, segs=12)
-    k.torus((x, y, z), 0.09, 0.008, m["iron"], rot=(math.pi / 2, 0.0, 0.0))
-    k.torus((x, y, z), 0.09, 0.008, m["iron"], rot=(0.0, 0.0, 0.0))
-    add_light(k.prefix + "_lamp_%d" % k.n, "POINT", (x, y - 0.05, z), energy, color, size=0.12)
-
-
-def common_materials(prefix, wall, liner, floor_top, fascia_color, strip_color, window_kind):
-    def N(suffix):
-        return prefix + "_" + suffix
-
-    m = {
-        "hull": pbr(N("hull"), (0.09, 0.10, 0.11), metallic=0.82, roughness=0.42, bump=0.03, noise_scale=7.0),
-        "wall": pbr(N("wall"), wall, metallic=0.72, roughness=0.48, bump=0.045, noise_scale=8.0, color_jitter=0.62),
-        "liner": pbr(N("liner"), liner, metallic=0.25, roughness=0.62, bump=0.05, noise_scale=6.0, color_jitter=0.7),
-        "floor_body": pbr(N("floor_body"), (0.07, 0.075, 0.08), metallic=0.8, roughness=0.46, bump=0.035, noise_scale=9.0),
-        "floor_top": pbr(N("floor_top"), floor_top, metallic=0.55, roughness=0.5, bump=0.04, noise_scale=11.0, wave_scale=18.0),
-        "girder": pbr(N("girder"), (0.05, 0.052, 0.055), metallic=0.88, roughness=0.38, bump=0.025, noise_scale=5.0),
-        "web": pbr(N("web"), (0.03, 0.032, 0.034), metallic=0.9, roughness=0.34, bump=0.02, noise_scale=4.0),
-        "roof": pbr(N("roof"), (0.08, 0.085, 0.09), metallic=0.78, roughness=0.4, bump=0.03, noise_scale=6.0),
-        "roof_trim": pbr(N("roof_trim"), (0.12, 0.125, 0.13), metallic=0.84, roughness=0.32, bump=0.02, noise_scale=4.0),
-        "bulk": pbr(N("bulk"), (0.07, 0.068, 0.066), metallic=0.8, roughness=0.44, bump=0.04, noise_scale=10.0),
-        "frame": pbr(N("frame"), (0.16, 0.15, 0.13), metallic=0.75, roughness=0.36, bump=0.02, noise_scale=3.0),
-        "strut": pbr(N("strut"), (0.06, 0.062, 0.065), metallic=0.86, roughness=0.35, bump=0.02, noise_scale=3.0),
-        "rivet": pbr(N("rivet"), (0.22, 0.20, 0.17), metallic=0.92, roughness=0.28, bump=0.01, noise_scale=2.0, coat=0.25),
-        "deck_body": pbr(N("deck_body"), (0.08, 0.075, 0.07), metallic=0.7, roughness=0.48, bump=0.035, noise_scale=8.0),
-        "fascia": pbr(N("fascia"), fascia_color, metallic=0.35, roughness=0.55, bump=0.045, noise_scale=14.0, wave_scale=22.0),
-        "rail": pbr(N("rail"), (0.10, 0.11, 0.12), metallic=0.9, roughness=0.3, bump=0.015, noise_scale=3.0),
-        "iron": pbr(N("iron"), (0.06, 0.055, 0.05), metallic=0.88, roughness=0.4, bump=0.03, noise_scale=6.0),
-        "copper": pbr(N("copper"), (0.55, 0.28, 0.16), metallic=0.95, roughness=0.32, bump=0.02, noise_scale=8.0, coat=0.35),
-        "brass": pbr(N("brass"), (0.62, 0.42, 0.16), metallic=0.96, roughness=0.28, bump=0.018, noise_scale=7.0, coat=0.45),
-        "rust": pbr(N("rust"), (0.28, 0.10, 0.04), metallic=0.35, roughness=0.72, bump=0.08, noise_scale=9.0, color_jitter=0.35),
-        "glass": pbr(
-            N("glass"), (0.62, 0.78, 0.88), metallic=0.0, roughness=0.28, bump=0.015, noise_scale=12.0,
-            transmission=0.82, alpha=0.45, ior=1.45, thin=True, coat=0.2,
-        ),
-        "frost": pbr(
-            N("frost"), (0.62, 0.74, 0.84), metallic=0.2, roughness=0.32, bump=0.03, noise_scale=16.0,
-            emit=(0.55, 0.72, 0.88), emit_strength=0.12,
-        ),
-        "twilight": pbr(
-            N("twilight"), (0.16, 0.28, 0.42), metallic=0.0, roughness=0.55, bump=0.02, noise_scale=5.0,
-            emit=(0.28, 0.45, 0.68), emit_strength=0.65,
-        ),
-        "strip": pbr(
-            N("strip"), strip_color, metallic=0.0, roughness=0.35, bump=0.005, noise_scale=2.0,
-            emit=strip_color, emit_strength=7.0, color_jitter=1.0,
-        ),
-        "strip_cool": pbr(
-            N("strip_cool"), (0.65, 0.82, 1.0), metallic=0.0, roughness=0.3, bump=0.004,
-            emit=(0.60, 0.78, 1.0), emit_strength=4.5, color_jitter=1.0,
-        ),
-        "dial": pbr(N("dial"), (0.01, 0.012, 0.014), metallic=0.4, roughness=0.35, bump=0.005, emit=(0.05, 0.08, 0.06), emit_strength=0.4),
-        "needle": pbr(N("needle"), (0.8, 0.15, 0.08), metallic=0.3, roughness=0.4, bump=0.0, color_jitter=1.0),
-        "wood": pbr(N("wood"), (0.22, 0.11, 0.05), metallic=0.0, roughness=0.62, bump=0.05, noise_scale=4.0, wave_scale=9.0, color_jitter=0.45),
-        "wood_dark": pbr(N("wood_dk"), (0.08, 0.045, 0.025), metallic=0.0, roughness=0.55, bump=0.04, noise_scale=5.0, wave_scale=12.0, color_jitter=0.5),
-        "fabric": pbr(N("fabric"), (0.35, 0.16, 0.12), metallic=0.0, roughness=0.78, bump=0.03, noise_scale=10.0, sheen=0.35, color_jitter=0.6),
-        "hazard": pbr(N("haz"), (0.85, 0.48, 0.04), metallic=0.12, roughness=0.42, bump=0.01, noise_scale=3.0, color_jitter=0.85),
-        "hazard_k": pbr(N("hazk"), (0.012, 0.012, 0.013), metallic=0.2, roughness=0.45, bump=0.01, noise_scale=3.0, color_jitter=0.8),
-        "strip_color": strip_color,
-        "window_kind": window_kind,
-    }
-    return m
-
-
-def fabric(name, color):
-    return pbr(name, color, metallic=0.0, roughness=0.8, bump=0.035, noise_scale=12.0, sheen=0.4, color_jitter=0.62, wave_scale=6.0)
-
-
-def stack_pipe(k, x, y, z0, z1, radius, mat):
-    """Vertical run that stops at the deck and continues above it."""
-    if z0 < DECK_BOT - 0.02:
-        k.pipe((x, y, z0), (x, y, min(z1, DECK_BOT - 0.02)), radius, mat)
-    if z1 > DECK_Z + 0.02:
-        k.pipe((x, y, max(z0, DECK_Z + 0.02)), (x, y, min(z1, CEIL_Z - 0.04)), radius, mat)
-    k.torus((x, y, DECK_Z + 0.03), radius + 0.03, 0.012, mat, rot=(0.0, 0.0, 0.0))
-
-
-# ---------------------------------------------------------------------------
-# Carriages
-# ---------------------------------------------------------------------------
-
-def build_water(k):
-    lx = LADDER_X["water"]
-    strip = (0.55, 0.95, 1.0)
-    m = common_materials(
-        "water",
-        wall=(0.07, 0.10, 0.12),
-        liner=(0.10, 0.16, 0.18),
-        floor_top=(0.12, 0.15, 0.16),
-        fascia_color=(0.10, 0.13, 0.14),
-        strip_color=strip,
-        window_kind="porthole",
-    )
-    m["fascia"] = pbr("water_grate", (0.14, 0.16, 0.17), metallic=0.75, roughness=0.4, bump=0.06, noise_scale=6.0, wave_scale=28.0)
-    build_shell(k, m, lx, fascia="fascia")
-    cyan = pbr(
-        "water_cyan", (0.05, 0.45, 0.55), metallic=0.15, roughness=0.18, bump=0.02, noise_scale=6.0,
-        emit=(0.15, 0.85, 0.95), emit_strength=3.2, transmission=0.35, ior=1.33,
-    )
-    bubble = pbr(
-        "water_bubble", (0.75, 0.95, 1.0), metallic=0.0, roughness=0.15, bump=0.01,
-        emit=(0.6, 0.9, 1.0), emit_strength=1.4, alpha=0.55, transmission=0.4, thin=True,
-    )
-    caustic = pbr(
-        "water_caustic", (0.1, 0.55, 0.65), metallic=0.0, roughness=0.3, bump=0.02, noise_scale=14.0,
-        emit=(0.2, 0.9, 1.0), emit_strength=2.4, color_jitter=0.25,
-    )
-    housing = pbr("water_housing", (0.08, 0.11, 0.13), metallic=0.8, roughness=0.38, bump=0.03, noise_scale=5.0)
-
-    # Lower deck: face-on filtration drums, a centrifugal pump, gate valves.
-    def tank(x, zc, radius):
-        k.cyl((x, Y_HERO, zc), radius * 2.0, 0.34, housing, rot=(math.pi / 2, 0.0, 0.0), segs=28)
-        k.cyl((x, Y_HERO - 0.12, zc), radius * 1.72, 0.10, cyan, rot=(math.pi / 2, 0.0, 0.0), segs=28)
-        k.cyl((x, Y_HERO - 0.18, zc), radius * 1.78, 0.03, m["glass"], rot=(math.pi / 2, 0.0, 0.0), segs=28)
-        k.torus((x, Y_HERO - 0.02, zc), radius, 0.035, m["brass"], rot=(math.pi / 2, 0.0, 0.0))
-        k.box((x, Y_MID, FLOOR_Z + 0.08), (radius * 1.6, 0.28, 0.10), m["girder"])
-        k.box((x - radius * 0.7, Y_MID, sit(FLOOR_Z, 0.28)), (0.06, 0.2, 0.28), m["iron"])
-        k.box((x + radius * 0.7, Y_MID, sit(FLOOR_Z, 0.28)), (0.06, 0.2, 0.28), m["iron"])
-        for i in range(7):
-            bz = zc - radius * 0.55 + i * radius * 0.16
-            k.sph((x + (i - 3) * 0.03, Y_HERO - 0.22, bz), 0.045 + (i % 3) * 0.012, bubble, segs=10)
-        k.box((x, Y_WALL - 0.02, zc), (radius * 1.7, 0.02, radius * 1.7), caustic)
-
-    tank(-2.55, 1.05, 0.62)
-    tank(-0.55, 0.98, 0.55)
-    # Pump volute between and right of the tanks, low enough to keep a walk gap.
-    k.torus((-1.55, Y_HERO, 0.62), 0.28, 0.07, housing, rot=(math.pi / 2, 0.0, 0.0))
-    k.cyl((-1.55, Y_HERO - 0.08, 0.62), 0.22, 0.08, m["brass"], rot=(math.pi / 2, 0.0, 0.0), segs=12)
-    for i in range(5):
-        ang = i * math.pi / 5.0
-        k.box((-1.55, Y_HERO - 0.1, 0.62), (0.34, 0.03, 0.04), m["iron"], rot=(0.0, ang, 0.0))
-    k.pipe((-2.55, Y_MID, 1.55), (-0.55, Y_MID, 1.48), 0.045, m["copper"])
-    k.pipe((-1.55, Y_MID, 0.62), (-1.55, Y_MID, 1.50), 0.04, m["brass"])
-    for i, x in enumerate((0.85, 1.25, 1.65)):
-        valve(k, x, Y_HERO, 0.55 + (i % 2) * 0.18, m, wheel=0.09)
-        k.pipe((x, Y_MID, 0.48), (x, Y_MID, 1.15), 0.03, m["copper"])
-    k.pipe((0.85, Y_MID, 1.15), (1.85, Y_MID, 1.15), 0.04, m["copper"])
-    for i, x in enumerate((0.95, 1.45, 1.90)):
-        dial(k, x, Y_BACK, 1.55, 0.09, m, needle=0.3 + i * 0.5)
-    # Caustic pool light.
-    add_light("water_caust", "POINT", (-1.4, Y_HERO, 1.05), 40.0, (0.35, 0.85, 1.0), size=0.25)
-    add_light("water_caust2", "POINT", (1.3, Y_MID, 0.8), 18.0, (0.4, 0.8, 0.95), size=0.2)
-
-    # Upper deck: cistern, dosing board, glowing flow meters, manifold.
-    k.cyl((-2.15, Y_MID, 3.25), 0.72, 1.55, housing, rot=(0.0, math.pi / 2, 0.0), segs=20)
-    k.cyl((-2.15, Y_HERO, 3.25), 0.48, 1.15, cyan, rot=(0.0, math.pi / 2, 0.0), segs=20)
-    k.torus((-2.95, Y_MID, 3.25), 0.36, 0.03, m["brass"], rot=(0.0, math.pi / 2, 0.0))
-    k.torus((-1.35, Y_MID, 3.25), 0.36, 0.03, m["brass"], rot=(0.0, math.pi / 2, 0.0))
-    k.box((-2.15, Y_BACK, DECK_Z + 0.06), (1.7, 0.4, 0.08), m["girder"])
-    for i, x in enumerate((-0.35, 0.05, 0.45)):
-        dial(k, x, Y_BACK, 3.15, 0.11, m, needle=-0.4 + i * 0.6)
-        k.box((x, Y_BACK + 0.05, 2.85), (0.16, 0.03, 0.28), m["iron"])
-    k.box((0.05, Y_WALL - 0.01, 3.35), (1.15, 0.02, 0.7), m["liner"])
-    for i, x in enumerate((1.15, 1.45, 1.75)):
-        k.cyl((x, Y_HERO, 3.35), 0.08, 0.85, m["glass"], segs=10)
-        k.cyl((x, Y_HERO - 0.01, 3.30), 0.045, 0.55, cyan, segs=8)
-        k.box((x, Y_HERO, 2.85), (0.12, 0.10, 0.08), m["brass"])
-    k.pipe((1.15, Y_MID, 3.85), (2.15, Y_MID, 3.85), 0.04, m["copper"])
-    k.pipe((-1.35, Y_MID, 3.55), (-0.2, Y_MID, 3.55), 0.035, m["copper"])
-    valve(k, 2.05, Y_HERO, 3.15, m)
-    add_light("water_flow", "POINT", (1.45, Y_HERO, 3.3), 22.0, (0.4, 0.9, 1.0), size=0.15)
-    # Small end cabinet past the ladder, clear of the rungs.
-    k.box((3.40, Y_BACK, sit(DECK_Z, 0.7)), (0.55, 0.32, 0.7), housing)
-    dial(k, 3.40, Y_BACK - 0.18, DECK_Z + 0.45, 0.08, m, needle=1.0)
-
-
-def build_industrial(k):
-    lx = LADDER_X["industrial"]
-    strip = (1.0, 0.78, 0.45)
-    m = common_materials(
-        "industrial",
-        wall=(0.11, 0.09, 0.07),
-        liner=(0.16, 0.12, 0.08),
-        floor_top=(0.14, 0.12, 0.09),
-        fascia_color=(0.12, 0.11, 0.09),
-        strip_color=strip,
-        window_kind="panorama",
-    )
-    build_shell(k, m, lx, fascia="fascia", stripe=True)
-    forge_body = pbr("ind_forge", (0.05, 0.045, 0.04), metallic=0.7, roughness=0.55, bump=0.05, noise_scale=6.0)
-    ember = pbr(
-        "ind_ember", (1.0, 0.35, 0.05), metallic=0.0, roughness=0.4, bump=0.01,
-        emit=(1.0, 0.35, 0.05), emit_strength=18.0, color_jitter=0.7,
-    )
-    hot = pbr(
-        "ind_hot", (0.6, 0.15, 0.03), metallic=0.4, roughness=0.45, bump=0.03,
-        emit=(1.0, 0.28, 0.04), emit_strength=4.0,
-    )
-    scrap_m = pbr("ind_scrap", (0.18, 0.16, 0.14), metallic=0.85, roughness=0.42, bump=0.04, noise_scale=8.0)
-    oil = pbr("ind_oil", (0.08, 0.07, 0.05), metallic=0.25, roughness=0.55, bump=0.04, noise_scale=5.0, color_jitter=0.5)
-    yellow = m["hazard"]
-    crate_m = pbr("ind_crate", (0.16, 0.13, 0.09), metallic=0.15, roughness=0.6, bump=0.04, wave_scale=8.0, color_jitter=0.55)
-
-    # Furnace on the right, duct rising through a collar to the ceiling.
-    fx = 2.15
-    k.box((fx, Y_MID, sit(FLOOR_Z, 1.15)), (1.15, 0.7, 1.15), forge_body)
-    k.box((fx, Y_HERO - 0.05, sit(FLOOR_Z, 0.72)), (0.48, 0.06, 0.42), ember)
-    k.box((fx, Y_MID, sit(FLOOR_Z, 0.12)), (1.25, 0.8, 0.12), m["girder"])
-    k.box((fx - 0.48, Y_MID, sit(FLOOR_Z, 0.9)), (0.08, 0.55, 0.9), m["iron"])
-    k.box((fx + 0.48, Y_MID, sit(FLOOR_Z, 0.9)), (0.08, 0.55, 0.9), m["iron"])
-    stack_pipe(k, fx + 0.15, Y_BACK, FLOOR_Z + 1.15, 4.48, 0.09, hot)
-    k.pipe((fx, Y_MID, FLOOR_Z + 1.05), (fx + 0.15, Y_BACK, FLOOR_Z + 1.2), 0.07, hot)
-    add_light("ind_forge", "POINT", (fx, Y_HERO - 0.2, 0.85), 220.0, (1.0, 0.45, 0.12), size=0.28)
-    add_light("ind_forge_up", "POINT", (fx + 0.15, Y_BACK, 3.4), 30.0, (1.0, 0.4, 0.1), size=0.15)
-
-    # Conveyor and scrap, center of the lower bay.
-    k.box((0.15, Y_MID, 0.62), (2.1, 0.38, 0.08), m["iron"])
-    k.box((0.15, Y_MID, 0.52), (2.1, 0.08, 0.06), oil)
-    for i, x in enumerate((-0.7, -0.25, 0.2, 0.65, 1.05)):
-        k.cyl((x, Y_HERO, 0.56), 0.16, 0.08, m["girder"], rot=(math.pi / 2, 0.0, 0.0), segs=12)
-    rng = random.Random(11)
-    for i in range(6):
-        sx = -0.55 + i * 0.28
-        k.box(
-            (sx, Y_HERO - 0.02, 0.74),
-            (0.16 + rng.random() * 0.08, 0.10, 0.08 + rng.random() * 0.06),
-            scrap_m,
-            rot=(0.0, rng.uniform(-0.4, 0.4), rng.uniform(-0.2, 0.2)),
-        )
-    k.box((-0.85, Y_MID, 0.48), (0.08, 0.4, 0.45), m["iron"])
-    k.box((1.15, Y_MID, 0.48), (0.08, 0.4, 0.45), m["iron"])
-
-    # Drums and crates clear of the left-hand ladder.
-    drum(k, -3.40, Y_MID, FLOOR_Z, 0.22, 0.62, oil, yellow)
-    drum(k, 3.25, Y_BACK, FLOOR_Z, 0.24, 0.70, oil, m["rust"])
-    drum(k, 3.25, Y_HERO, FLOOR_Z, 0.22, 0.48, oil, yellow)
-    crate(k, 3.35, Y_MID, FLOOR_Z + 0.50, 0.48, 0.42, 0.40, crate_m, m["hazard"])
-    crate(k, -3.35, Y_BACK, FLOOR_Z, 0.55, 0.40, 0.42, crate_m, m["iron"])
-
-    # Upper: crane rail and hook, shelving, hoist, switchboard, bundled beams.
-    k.box((0.35, Y_BACK, 4.32), (6.4, 0.10, 0.08), yellow)
-    k.box((0.35, Y_BACK, 4.26), (6.4, 0.05, 0.04), m["hazard_k"])
-    k.box((0.6, Y_BACK, 4.18), (0.28, 0.16, 0.10), yellow)
-    k.pipe((0.6, Y_BACK, 4.12), (0.6, Y_HERO, 3.25), 0.012, m["iron"])
-    k.torus((0.6, Y_HERO, 3.18), 0.07, 0.012, yellow, rot=(math.pi / 2, 0.0, 0.0))
-    k.cone((0.6, Y_HERO, 3.08), 0.06, 0.10, m["iron"], rot=(math.pi, 0.0, 0.0))
-
-    # Shelving left of center (ladder is at the far left).
-    for sx in (-1.15, -0.55):
-        k.box((sx, Y_BACK, sit(DECK_Z, 1.35)), (0.05, 0.36, 1.35), m["iron"])
-    for zz in (0.15, 0.55, 0.95):
-        k.box((-0.85, Y_BACK, DECK_Z + zz), (0.85, 0.34, 0.04), m["girder"])
-        crate(k, -0.85, Y_BACK, DECK_Z + zz + 0.04, 0.36, 0.28, 0.28, crate_m, yellow)
-    # Chain hoist.
-    k.box((0.85, Y_BACK, 4.15), (0.35, 0.22, 0.16), yellow)
-    k.pipe((0.85, Y_BACK, 4.05), (0.85, Y_HERO, 3.15), 0.015, m["iron"])
-    k.cyl((0.85, Y_HERO, 3.05), 0.16, 0.08, m["iron"], rot=(math.pi / 2, 0.0, 0.0), segs=12)
-    # Switchboard.
-    k.box((2.15, Y_BACK, sit(DECK_Z, 1.15)), (0.85, 0.18, 1.15), forge_body)
-    lamp_colors = [(0.2, 1.0, 0.35), (1.0, 0.25, 0.15), (1.0, 0.75, 0.2), (0.3, 0.7, 1.0)]
-    li = 0
-    for row in range(3):
-        for col in range(4):
-            colr = lamp_colors[li % 4]
-            glow = pbr(
-                "ind_led_%d" % li, colr, emit=colr, emit_strength=6.0, roughness=0.3, color_jitter=1.0,
+def build_shell(prefix, hull, trim, wood_or_deck, roof_mat, snow, rust, window, lamp_mat, hanger, warm=True):
+    """Structural carriage. Interior props are added by the caller."""
+    y_back = DEP / 2 - 0.06
+    # Floor and lower skirt
+    add_box(prefix + "_floor", (0, 0.05, 0.07), (LEN, DEP, 0.14), hull)
+    add_box(prefix + "_sill", (0, -DEP / 2 + 0.05, 0.20), (LEN - 0.04, 0.10, 0.28), trim)
+    # Far wall and end bulkheads
+    add_box(prefix + "_back", (0, y_back, HT / 2), (LEN, 0.10, HT), hull)
+    add_box(prefix + "_end_l", (-LEN / 2 + 0.06, 0.0, HT / 2), (0.12, DEP, HT), hull)
+    add_box(prefix + "_end_r", (LEN / 2 - 0.06, 0.0, HT / 2), (0.12, DEP, HT), hull)
+    # Open-face frame (near wall removed so both decks read)
+    y_frame = -DEP / 2 + 0.02
+    add_box(prefix + "_post_l", (-LEN / 2 + 0.16, y_frame, HT / 2), (0.14, 0.10, HT), trim)
+    add_box(prefix + "_post_r", (LEN / 2 - 0.16, y_frame, HT / 2), (0.14, 0.10, HT), trim)
+    add_box(prefix + "_header", (0, y_frame, HT - 0.08), (LEN, 0.10, 0.16), trim)
+    # Roof shell + frost cap + ridge gear
+    add_box(prefix + "_roof", (0, 0.0, HT + 0.07), (LEN + 0.28, DEP + 0.18, 0.14), roof_mat)
+    add_box(prefix + "_snow", (-0.4, -0.15, HT + 0.18), (LEN * 0.62, DEP * 0.45, 0.08), snow)
+    add_box(prefix + "_vent_a", (-3.6, 0.15, HT + 0.38), (1.3, 0.55, 0.36), trim)
+    add_box(prefix + "_vent_b", (3.4, 0.05, HT + 0.34), (1.6, 0.48, 0.28), trim)
+    add_cyl(prefix + "_stack", (-5.15, 0.1, HT + 0.46), 0.16, 0.7, trim, rot=(0, 0, 0), verts=10)
+    # Panel ribs on the far wall
+    for i, x in enumerate((-4.0, -2.0, 0.0, 2.0, 4.0)):
+        add_box(prefix + f"_rib_{i}", (x, y_back - 0.06, HT / 2), (0.06, 0.04, HT - 0.3), trim)
+    # Frosted clerestory windows along the far wall, above the deck line
+    for i, x in enumerate((-4.3, -2.5, -0.7, 1.1, 2.9, 4.6)):
+        add_box(prefix + f"_win_{i}", (x, y_back - 0.07, HT - 0.55), (0.85, 0.05, 0.48), window)
+        add_box(prefix + f"_winf_{i}", (x, y_back - 0.10, HT - 0.55), (0.96, 0.03, 0.58), trim)
+    # Upper deck — sits behind foreground props (larger Y) so it shows in the gaps
+    add_box(prefix + "_deck", (0.15, 0.42, DECK_Z), (LEN - 1.15, DEP - 0.7, 0.08), wood_or_deck)
+    add_box(prefix + "_deck_lip", (0.15, -0.15, DECK_Z + 0.02), (LEN - 1.3, 0.06, 0.05), trim)
+    # Lower floorboards
+    add_box(prefix + "_boards", (0, 0.15, 0.18), (LEN - 0.5, DEP - 0.85, 0.05), wood_or_deck)
+    # Ceiling pipes (both decks)
+    pipe(prefix + "_cpipe", (-5.6, 0.55, HT - 0.28), (5.6, 0.55, HT - 0.28), 0.05, trim)
+    pipe(prefix + "_dpipes", (-5.6, 0.5, DECK_Z - 0.22), (5.6, 0.5, DECK_Z - 0.22), 0.04, trim)
+    # Ladder between decks, just left of centre, clear of the main prop zone
+    lx = -5.55
+    add_box(prefix + "_lad_l", (lx - 0.12, -0.35, 1.15), (0.05, 0.05, 2.15), hanger)
+    add_box(prefix + "_lad_r", (lx + 0.12, -0.35, 1.15), (0.05, 0.05, 2.15), hanger)
+    for i, z in enumerate((0.45, 0.8, 1.15, 1.5, 1.85)):
+        add_box(prefix + f"_rung_{i}", (lx, -0.35, z), (0.28, 0.04, 0.035), hanger)
+    # Lamps on both decks
+    glow = 5.5 if warm else 1.6
+    for i, x in enumerate((-3.2, 0.4, 3.6)):
+        lamp(prefix + f"_lamp_lo_{i}", (x, -0.55, DECK_Z - 0.28), lamp_mat, hanger)
+        lamp(prefix + f"_lamp_hi_{i}", (x, -0.55, HT - 0.32), lamp_mat, hanger)
+    # Weathered patches
+    add_box(prefix + "_rust_a", (-2.2, y_back - 0.08, 0.7), (0.7, 0.03, 0.45), rust)
+    add_box(prefix + "_rust_b", (4.4, y_back - 0.08, 1.35), (0.55, 0.03, 0.7), rust)
+    add_box(prefix + "_rust_c", (1.5, -DEP / 2 + 0.08, 0.22), (0.9, 0.04, 0.1), rust)
+    # Bogies + wheels (below the hull, side elevation)
+    wheel_rot = (math.pi / 2, 0, 0)
+    for bi, bx in enumerate((-3.7, 3.7)):
+        add_box(prefix + f"_bogie_{bi}", (bx, 0.0, -0.22), (1.55, 0.55, 0.16), trim)
+        add_box(prefix + f"_axlebar_{bi}", (bx, 0.0, -0.38), (1.35, 0.1, 0.08), hull)
+        for wi, wx in enumerate((-0.48, 0.48)):
+            add_cyl(
+                prefix + f"_wheel_{bi}_{wi}",
+                (bx + wx, 0.0, -0.62),
+                0.34,
+                0.14,
+                hull,
+                rot=wheel_rot,
+                verts=16,
             )
-            k.sph((1.82 + col * 0.18, Y_BACK - 0.11, DECK_Z + 0.35 + row * 0.28), 0.045, glow, segs=8)
-            li += 1
-    add_light("ind_board", "POINT", (2.15, Y_HERO, DECK_Z + 0.7), 16.0, (1.0, 0.7, 0.35), size=0.1)
-    # Bundled beams at the right end.
-    for i, zz in enumerate((0.12, 0.22, 0.32)):
-        k.box((3.35, Y_BACK, DECK_Z + zz), (0.7, 0.18, 0.08), yellow if i % 2 == 0 else m["iron"])
-    k.box((3.35, Y_MID, DECK_Z + 0.55), (0.55, 0.28, 0.4), crate_m)
+            add_cyl(
+                prefix + f"_hub_{bi}_{wi}",
+                (bx + wx, -0.08, -0.62),
+                0.12,
+                0.16,
+                trim,
+                rot=wheel_rot,
+                verts=10,
+            )
+    # Couplings at both ends
+    for si, sx in enumerate((-1, 1)):
+        x0 = sx * (LEN / 2 + 0.02)
+        add_box(prefix + f"_buf_{si}", (x0 + sx * 0.18, 0.0, 0.62), (0.36, 0.22, 0.18), trim)
+        add_box(prefix + f"_knuckle_{si}", (x0 + sx * 0.42, 0.0, 0.62), (0.22, 0.16, 0.16), hull)
+        add_cyl(
+            prefix + f"_hose_{si}",
+            (x0 + sx * 0.22, 0.15, 0.92),
+            0.035,
+            0.4,
+            rust,
+            rot=(0, math.pi / 2, 0),
+            verts=8,
+        )
+    # Rivet row under the roof lip and along the sill (side-readable dots)
+    for i, x in enumerate([(-LEN / 2 + 0.4 + k * 0.55) for k in range(21)]):
+        add_box(prefix + f"_riv_t_{i}", (x, y_frame - 0.02, HT - 0.22), (0.045, 0.04, 0.045), trim)
+        add_box(prefix + f"_riv_b_{i}", (x, y_frame - 0.02, 0.36), (0.04, 0.035, 0.04), trim)
 
 
-def build_engineering(k):
-    lx = LADDER_X["engineering"]
-    strip = (1.0, 0.78, 0.48)
-    m = common_materials(
-        "engineering",
-        wall=(0.12, 0.11, 0.10),
-        liner=(0.20, 0.16, 0.12),
-        floor_top=(0.15, 0.13, 0.11),
-        fascia_color=(0.18, 0.12, 0.07),
-        strip_color=strip,
-        window_kind="panorama",
-    )
-    m["fascia"] = pbr(
-        "eng_deckwood", (0.20, 0.11, 0.05), metallic=0.05, roughness=0.58, bump=0.045,
-        noise_scale=4.0, wave_scale=16.0, color_jitter=0.5,
-    )
-    build_shell(k, m, lx, fascia="fascia")
-    oilwall = pbr("eng_oil", (0.06, 0.055, 0.045), metallic=0.45, roughness=0.6, bump=0.05, noise_scale=7.0, color_jitter=0.4)
-    red = pbr("eng_red", (0.45, 0.06, 0.04), metallic=0.25, roughness=0.45, bump=0.03, noise_scale=4.0, color_jitter=0.7)
-    oak = m["wood"]
-    weld = pbr(
-        "eng_weld", (0.75, 0.9, 1.0), emit=(0.65, 0.85, 1.0), emit_strength=30.0, roughness=0.2, color_jitter=1.0,
-    )
-    paper = pbr(
-        "eng_paper", (0.12, 0.22, 0.45), metallic=0.0, roughness=0.7, bump=0.01, noise_scale=3.0,
-        emit=(0.15, 0.28, 0.55), emit_strength=0.45, color_jitter=0.75,
-    )
-    ink = pbr("eng_ink", (0.85, 0.9, 0.95), metallic=0.0, roughness=0.5, bump=0.0, color_jitter=1.0)
-
-    # Back-wall blueprints.
-    for x, z, w, h in ((-1.7, 3.4, 0.7, 0.5), (0.4, 3.55, 0.85, 0.55), (1.7, 1.45, 0.7, 0.48), (-3.1, 1.5, 0.55, 0.4)):
-        k.box((x, Y_WALL - 0.01, z), (w, 0.015, h), paper)
-        k.box((x, Y_WALL - 0.025, z), (w * 0.7, 0.008, 0.012), ink)
-        k.box((x - w * 0.15, Y_WALL - 0.025, z + 0.06), (0.012, 0.008, h * 0.45), ink)
-        k.sph((x - w * 0.4, Y_WALL - 0.03, z + h * 0.4), 0.025, m["rivet"], segs=8)
-        k.sph((x + w * 0.4, Y_WALL - 0.03, z + h * 0.4), 0.025, m["rivet"], segs=8)
-
-    # Oil-stained plates on the lower far wall.
-    k.box((-0.2, Y_WALL - 0.005, 0.9), (1.4, 0.012, 0.7), oilwall)
-
-    # Lathe, left bay.
-    k.box((-2.45, Y_MID, sit(FLOOR_Z, 0.55)), (1.5, 0.36, 0.16), m["iron"])
-    k.box((-2.45, Y_MID, 0.78), (1.35, 0.22, 0.08), m["girder"])
-    k.box((-3.05, Y_MID, sit(FLOOR_Z, 0.85)), (0.28, 0.40, 0.85), m["iron"])
-    k.cyl((-2.85, Y_HERO, 0.95), 0.22, 0.18, m["brass"], rot=(0.0, math.pi / 2, 0.0), segs=16)
-    k.cyl((-2.05, Y_MID, 0.95), 0.06, 0.7, m["iron"], rot=(0.0, math.pi / 2, 0.0), segs=10)
-    k.box((-2.15, Y_HERO, 0.78), (0.16, 0.12, 0.10), m["brass"])
-
-    # Oak bench and vise.
-    k.box((-0.35, Y_MID, sit(FLOOR_Z, 0.78)), (1.15, 0.46, 0.08), oak)
-    k.box((-0.75, Y_MID, sit(FLOOR_Z, 0.74)), (0.06, 0.36, 0.74), m["wood_dark"])
-    k.box((0.05, Y_MID, sit(FLOOR_Z, 0.74)), (0.06, 0.36, 0.74), m["wood_dark"])
-    k.box((0.15, Y_HERO, FLOOR_Z + 0.86), (0.16, 0.10, 0.10), m["iron"])
-    k.box((0.28, Y_HERO, FLOOR_Z + 0.86), (0.06, 0.10, 0.12), m["iron"])
-    k.box((-0.15, Y_HERO - 0.02, FLOOR_Z + 0.88), (0.22, 0.06, 0.04), m["brass"])
-
-    # Interlocking flywheels.
-    gear(k, 1.05, Y_HERO, 1.15, 0.48, 0.08, m["brass"], spokes=6, teeth=16)
-    gear(k, 1.72, Y_HERO + 0.06, 1.05, 0.32, 0.07, m["brass"], spokes=5, teeth=12)
-    k.box((1.35, Y_MID, sit(FLOOR_Z, 0.35)), (1.3, 0.25, 0.12), m["girder"])
-    k.cyl((1.05, Y_MID, sit(FLOOR_Z, 0.7)), 0.06, 0.7, m["iron"], segs=8)
-    k.cyl((1.72, Y_MID, sit(FLOOR_Z, 0.62)), 0.05, 0.55, m["iron"], segs=8)
-
-    # Welding arc and red chest, split by the right-hand ladder.
-    k.cone((2.05, Y_HERO, 1.35), 0.16, 0.18, m["iron"], rot=(math.pi / 2, 0.0, 0.2))
-    k.sph((2.05, Y_HERO - 0.08, 1.22), 0.07, weld, segs=10)
-    k.pipe((1.85, Y_BACK, 1.7), (2.05, Y_HERO, 1.42), 0.015, m["copper"])
-    add_light("eng_weld", "POINT", (2.05, Y_HERO - 0.15, 1.22), 160.0, (0.75, 0.88, 1.0), size=0.08)
-    k.box((3.38, Y_MID, sit(FLOOR_Z, 0.72)), (0.58, 0.38, 0.72), red)
-    for i in range(4):
-        k.box((3.38, Y_HERO - 0.02, FLOOR_Z + 0.12 + i * 0.16), (0.52, 0.02, 0.018), m["rivet"])
-    k.box((3.38, Y_HERO - 0.03, FLOOR_Z + 0.40), (0.08, 0.02, 0.04), m["brass"])
-
-    # Upper: pegboard, bins, drafting table, generator.
-    k.box((-2.55, Y_WALL - 0.01, sit(DECK_Z, 1.15)), (1.05, 0.03, 1.15), oilwall)
-    tools = [(-2.85, 0.55, 0.06, 0.42), (-2.65, 0.35, 0.05, 0.28), (-2.45, 0.7, 0.08, 0.5), (-2.25, 0.4, 0.04, 0.34)]
-    for x, h, w, _ in tools:
-        k.box((x, Y_BACK, DECK_Z + 0.25 + h * 0.5), (w, 0.025, h), m["iron"])
-    k.box((-2.35, Y_BACK, DECK_Z + 0.85), (0.28, 0.03, 0.16), m["brass"])
-    k.box((-2.70, Y_BACK, DECK_Z + 0.95), (0.05, 0.03, 0.32), m["iron"])
-    # Parts bins.
-    k.box((-0.45, Y_BACK, sit(DECK_Z, 0.9)), (0.9, 0.28, 0.9), m["iron"])
-    bin_colors = [(0.15, 0.35, 0.55), (0.45, 0.18, 0.1), (0.2, 0.32, 0.16), (0.4, 0.32, 0.1)]
-    for i, colr in enumerate(bin_colors):
-        mat = pbr("eng_bin_%d" % i, colr, roughness=0.6, bump=0.02, noise_scale=4.0, color_jitter=0.75)
-        k.box((-0.75 + i * 0.20, Y_HERO, DECK_Z + 0.18 + (i % 2) * 0.28), (0.16, 0.16, 0.12), mat)
-    # Drafting table + architect lamp.
-    k.box((1.15, Y_MID, DECK_Z + 0.78), (0.85, 0.40, 0.04), oak, rot=(0.0, -0.35, 0.0))
-    k.box((1.15, Y_MID, sit(DECK_Z, 0.7)), (0.08, 0.3, 0.7), m["wood_dark"])
-    k.cyl((1.45, Y_HERO, DECK_Z + 0.95), 0.02, 0.35, m["brass"], segs=8)
-    k.cone((1.45, Y_HERO - 0.05, DECK_Z + 1.15), 0.16, 0.10, m["brass"], rot=(math.pi, 0.0, 0.0))
-    k.sph((1.45, Y_HERO - 0.05, DECK_Z + 1.10), 0.05, m["strip"], segs=8)
-    add_light("eng_desk", "POINT", (1.35, Y_HERO, DECK_Z + 1.0), 28.0, (1.0, 0.82, 0.55), size=0.08)
-    # Generator cabinet past the ladder.
-    k.box((3.38, Y_BACK, sit(DECK_Z, 1.05)), (0.6, 0.32, 1.05), m["iron"])
-    k.box((3.38, Y_HERO, DECK_Z + 0.7), (0.4, 0.02, 0.25), m["hazard_k"])
-    for i in range(5):
-        k.box((3.38, Y_BACK - 0.17, DECK_Z + 0.25 + i * 0.08), (0.42, 0.012, 0.02), m["girder"])
-    glow = pbr("eng_gen_lamp", (0.3, 1.0, 0.45), emit=(0.3, 1.0, 0.45), emit_strength=5.0, color_jitter=1.0)
-    k.sph((3.38, Y_BACK - 0.18, DECK_Z + 0.95), 0.04, glow, segs=8)
-    add_light("eng_warm", "POINT", (-0.4, Y_MID, 1.3), 36.0, (1.0, 0.72, 0.42), size=0.2)
-    add_light("eng_warm_hi", "POINT", (-1.5, Y_MID, 3.4), 22.0, (1.0, 0.7, 0.4), size=0.15)
+def build_water():
+    hull = make_mat("w_hull", (0.11, 0.22, 0.32), metallic=0.72, roughness=0.32)
+    trim = make_mat("w_trim", (0.55, 0.62, 0.68), metallic=0.85, roughness=0.28)
+    deck = make_mat("w_deck", (0.10, 0.16, 0.20), metallic=0.4, roughness=0.55)
+    roof = make_mat("w_roof", (0.08, 0.14, 0.20), metallic=0.6, roughness=0.4)
+    snow = make_mat("w_snow", (0.82, 0.90, 0.95), roughness=0.35, emission=(0.65, 0.82, 1.0), em_str=0.25)
+    rust = make_mat("w_rust", (0.34, 0.18, 0.10), roughness=0.8)
+    window = make_mat("w_win", (0.62, 0.82, 0.90), roughness=0.08, alpha=0.45, emission=(0.5, 0.75, 0.9), em_str=0.15)
+    lamp_mat = make_mat("w_lamp", (0.75, 0.95, 1.0), emission=(0.55, 0.9, 1.0), em_str=6.0)
+    hanger = make_mat("w_hang", (0.2, 0.24, 0.28), metallic=0.6, roughness=0.4)
+    glass = make_mat("w_glass", (0.65, 0.85, 0.92), metallic=0.05, roughness=0.05, alpha=0.28)
+    water = make_mat("w_water", (0.15, 0.75, 0.9), roughness=0.15, emission=(0.2, 0.85, 1.0), em_str=3.2)
+    pipe_mat = make_mat("w_pipe", (0.45, 0.5, 0.55), metallic=0.9, roughness=0.3)
+    band = make_mat("w_band", (0.7, 0.74, 0.78), metallic=0.95, roughness=0.22)
+    build_shell("water", hull, trim, deck, roof, snow, rust, window, lamp_mat, hanger, warm=True)
+    # Three filtration drums seen end-on (axis along Y → circles in the elevation)
+    rot_y = (math.pi / 2, 0, 0)
+    xs = (-3.35, 0.15, 3.55)
+    for i, x in enumerate(xs):
+        add_cyl(f"water_glass_{i}", (x, 0.20, 2.05), 1.18, 0.42, glass, rot=rot_y, verts=24)
+        add_cyl(f"water_core_{i}", (x, -0.08, 2.05), 0.92, 0.36, water, rot=rot_y, verts=24)
+        add_torus(f"water_band_a_{i}", (x, -0.05, 2.05), 1.2, 0.045, band, rot=rot_y)
+        add_torus(f"water_band_b_{i}", (x, -0.05, 2.05), 0.72, 0.03, band, rot=rot_y)
+        add_cyl(f"water_hub_{i}", (x, -0.28, 2.05), 0.16, 0.2, trim, rot=rot_y, verts=12)
+        # Valve wheel on the near face
+        add_torus(f"water_valve_{i}", (x, -0.4, 2.05), 0.28, 0.03, hanger, rot=rot_y)
+    # Heavy connecting pipes between drums
+    for i in range(2):
+        x0, x1 = xs[i], xs[i + 1]
+        pipe(f"water_top_{i}", (x0 + 0.7, -0.35, 3.05), (x1 - 0.7, -0.35, 3.05), 0.09, pipe_mat)
+        pipe(f"water_bot_{i}", (x0 + 0.7, -0.35, 1.05), (x1 - 0.7, -0.35, 1.05), 0.09, pipe_mat)
+        pipe(f"water_riser_a_{i}", (x0, -0.35, 2.9), (x0, -0.35, 3.15), 0.07, pipe_mat)
+        pipe(f"water_riser_b_{i}", (x1, -0.35, 0.95), (x1, -0.35, 1.2), 0.07, pipe_mat)
+    # Manifold drops at each end
+    pipe("water_in", (-5.5, -0.2, 0.7), (-3.35, -0.35, 1.05), 0.08, pipe_mat)
+    pipe("water_out", (3.55, -0.35, 3.05), (5.5, -0.15, 3.5), 0.08, pipe_mat)
+    # Gauge cluster in the right-hand gap, clear of the drums
+    add_box("water_panel", (5.15, -0.2, 1.15), (0.55, 0.12, 0.9), trim)
+    add_cyl("water_gauge", (5.15, -0.3, 1.25), 0.16, 0.08, water, rot=rot_y, verts=12)
+    # Roof cistern (reads above the shell)
+    add_cyl("water_cistern", (1.3, 0.05, HT + 0.48), 0.32, 2.4, trim, rot=(0, math.pi / 2, 0), verts=14)
 
 
-def build_residential(k):
-    lx = LADDER_X["residential"]
-    strip = (1.0, 0.72, 0.40)
-    m = common_materials(
-        "residential",
-        wall=(0.16, 0.12, 0.09),
-        liner=(0.24, 0.16, 0.10),
-        floor_top=(0.28, 0.16, 0.08),
-        fascia_color=(0.26, 0.15, 0.07),
-        strip_color=strip,
-        window_kind="panorama",
-    )
-    m["floor_top"] = pbr(
-        "res_floor", (0.30, 0.16, 0.07), metallic=0.0, roughness=0.6, bump=0.05,
-        noise_scale=4.0, wave_scale=20.0, color_jitter=0.5,
-    )
-    m["fascia"] = pbr(
-        "res_deck", (0.32, 0.18, 0.08), metallic=0.0, roughness=0.58, bump=0.05,
-        noise_scale=4.0, wave_scale=18.0, color_jitter=0.48,
-    )
-    m["liner"] = pbr(
-        "res_panel", (0.28, 0.15, 0.08), metallic=0.0, roughness=0.62, bump=0.04,
-        noise_scale=3.0, wave_scale=7.0, color_jitter=0.55,
-    )
-    build_shell(k, m, lx, fascia="fascia")
-    hearth_m = pbr("res_hearth", (0.07, 0.06, 0.055), metallic=0.55, roughness=0.5, bump=0.04, noise_scale=5.0)
-    ember = pbr("res_ember", (1.0, 0.45, 0.12), emit=(1.0, 0.4, 0.08), emit_strength=8.0, roughness=0.4, color_jitter=0.8)
-    ceramic = pbr("res_ceramic", (0.55, 0.5, 0.42), roughness=0.35, bump=0.01, noise_scale=3.0, color_jitter=0.8)
-    mug_m = pbr("res_mug", (0.45, 0.28, 0.16), roughness=0.4, bump=0.01, color_jitter=0.75)
-    coat_cols = [(0.18, 0.22, 0.28), (0.28, 0.10, 0.08), (0.15, 0.18, 0.12)]
-    blankets = [
-        (0.50, 0.14, 0.09),
-        (0.62, 0.40, 0.12),
-        (0.10, 0.14, 0.30),
-        (0.22, 0.28, 0.12),
+def build_industrial():
+    hull = make_mat("i_hull", (0.16, 0.12, 0.10), metallic=0.78, roughness=0.42)
+    trim = make_mat("i_trim", (0.28, 0.24, 0.20), metallic=0.7, roughness=0.38)
+    deck = make_mat("i_deck", (0.14, 0.11, 0.09), metallic=0.35, roughness=0.7)
+    roof = make_mat("i_roof", (0.10, 0.09, 0.08), metallic=0.55, roughness=0.5)
+    snow = make_mat("i_snow", (0.75, 0.8, 0.82), roughness=0.4, emission=(0.6, 0.75, 0.9), em_str=0.18)
+    rust = make_mat("i_rust", (0.42, 0.18, 0.08), roughness=0.85)
+    window = make_mat("i_win", (0.85, 0.55, 0.25), roughness=0.2, alpha=0.55, emission=(1.0, 0.55, 0.15), em_str=0.35)
+    lamp_mat = make_mat("i_lamp", (1.0, 0.7, 0.35), emission=(1.0, 0.62, 0.22), em_str=5.5)
+    hanger = make_mat("i_hang", (0.22, 0.18, 0.14), metallic=0.65, roughness=0.4)
+    crate_a = make_mat("i_crate_a", (0.32, 0.22, 0.12), roughness=0.75)
+    crate_b = make_mat("i_crate_b", (0.22, 0.24, 0.22), roughness=0.8)
+    crate_c = make_mat("i_crate_c", (0.28, 0.16, 0.12), roughness=0.7)
+    scrap = make_mat("i_scrap", (0.35, 0.36, 0.34), metallic=0.85, roughness=0.45)
+    furnace = make_mat("i_furnace", (0.12, 0.10, 0.09), metallic=0.6, roughness=0.5)
+    glow = make_mat("i_glow", (1.0, 0.45, 0.08), emission=(1.0, 0.42, 0.05), em_str=9.0)
+    hopper_mat = make_mat("i_hop", (0.2, 0.18, 0.16), metallic=0.55, roughness=0.45)
+    build_shell("ind", hull, trim, deck, roof, snow, rust, window, lamp_mat, hanger, warm=True)
+    # Extra rivets so the iron hull reads as heavy plate
+    y_back = DEP / 2 - 0.12
+    for i, x in enumerate([(-5.2 + k * 0.48) for k in range(22)]):
+        add_box(f"ind_riv_m_{i}", (x, y_back, 2.6), (0.05, 0.03, 0.05), trim)
+    # Stacked scrap / cargo crates, lower left and upper left
+    crates = [
+        ((-4.3, -0.15, 0.55), (1.15, 0.8, 0.7), crate_a),
+        ((-3.05, -0.2, 0.48), (0.95, 0.7, 0.55), crate_b),
+        ((-4.15, -0.35, 1.2), (0.85, 0.65, 0.55), crate_c),
+        ((-3.15, -0.3, 1.1), (0.7, 0.6, 0.5), crate_a),
+        ((-4.4, -0.15, DECK_Z + 0.45), (1.0, 0.7, 0.6), crate_b),
+        ((-3.2, -0.25, DECK_Z + 0.4), (0.9, 0.65, 0.5), crate_c),
+        ((-3.9, -0.4, DECK_Z + 1.0), (0.7, 0.55, 0.45), scrap),
+        ((-2.15, -0.2, 0.42), (0.6, 0.5, 0.42), scrap),
     ]
-    mattress = pbr("res_tick", (0.55, 0.5, 0.42), roughness=0.75, bump=0.03, noise_scale=8.0, color_jitter=0.7)
-    pillow = pbr("res_pillow", (0.72, 0.68, 0.58), roughness=0.7, bump=0.02, sheen=0.3, color_jitter=0.85)
-
-    # Wood alcove hard against the left bulkhead, ladder just to its right.
-    k.box((-3.42, Y_BACK, sit(FLOOR_Z, 1.45)), (0.62, 0.40, 1.45), m["wood_dark"])
-    for i in range(3):
-        k.box((-3.42, Y_BACK - 0.18, FLOOR_Z + 0.35 + i * 0.42), (0.52, 0.16, 0.03), m["wood"])
-    # Hearth.
-    k.box((-1.55, Y_MID, sit(FLOOR_Z, 0.7)), (0.55, 0.40, 0.7), hearth_m)
-    k.box((-1.55, Y_HERO - 0.02, FLOOR_Z + 0.32), (0.22, 0.04, 0.18), ember)
-    k.pipe((-1.55, Y_BACK, FLOOR_Z + 0.7), (-1.55, Y_BACK, 1.95), 0.04, hearth_m)
-    add_light("res_hearth", "POINT", (-1.55, Y_HERO, 0.55), 70.0, (1.0, 0.55, 0.22), size=0.18)
-
-    # Communal table, benches, bowls, mugs.
-    k.box((0.55, Y_MID, 0.78), (1.35, 0.5, 0.06), m["wood"])
-    k.box((0.05, Y_MID, sit(FLOOR_Z, 0.52)), (0.06, 0.4, 0.52), m["wood_dark"])
-    k.box((1.05, Y_MID, sit(FLOOR_Z, 0.52)), (0.06, 0.4, 0.52), m["wood_dark"])
-    k.box((0.55, Y_HERO - 0.05, 0.58), (1.2, 0.16, 0.06), m["wood"])
-    k.box((0.55, Y_BACK + 0.05, 0.58), (1.2, 0.16, 0.06), m["wood_dark"])
-    k.sph((0.25, Y_HERO, 0.86), 0.10, ceramic, segs=12)
-    k.sph((0.85, Y_HERO, 0.85), 0.08, ceramic, segs=12)
-    k.cyl((0.55, Y_HERO, 0.88), 0.06, 0.08, mug_m, segs=10)
-    k.torus((0.59, Y_HERO, 0.90), 0.035, 0.008, mug_m, rot=(0.0, math.pi / 2, 0.0))
-    k.cyl((1.15, Y_MID, 0.90), 0.07, 0.09, mug_m, segs=10)
-
-    # Footlockers and coats on the right.
-    k.box((2.15, Y_MID, sit(FLOOR_Z, 0.32)), (0.7, 0.36, 0.32), m["wood_dark"])
-    k.box((2.15, Y_HERO, FLOOR_Z + 0.34), (0.55, 0.04, 0.03), m["brass"])
-    k.box((2.85, Y_MID, sit(FLOOR_Z, 0.28)), (0.48, 0.32, 0.28), m["wood"])
-    k.pipe((3.25, Y_BACK, 1.15), (3.25, Y_BACK, 1.7), 0.015, m["iron"])
-    for i, colr in enumerate(coat_cols):
-        cm = fabric("res_coat_%d" % i, colr)
-        x = 2.95 + i * 0.22
-        k.box((x, Y_BACK - 0.04, 1.25), (0.16, 0.06, 0.48), cm)
-        k.box((x, Y_BACK - 0.04, 1.48), (0.22, 0.05, 0.08), cm)
-        k.cyl((x, Y_BACK, 1.55), 0.03, 0.02, m["iron"], rot=(math.pi / 2, 0.0, 0.0), segs=8)
-
-    # Lanterns over the lower room.
-    for x in (-0.2, 1.6):
-        lamp_cage(k, x, Y_HERO, 1.85, m, m["strip"], energy=36.0, color=(1.0, 0.68, 0.35))
-
-    # Upper berths. Ladder occupies the left third, so the row starts just right of it.
-    beds = [-1.15, 0.45, 2.15]
-    for i, x in enumerate(beds):
-        blanket = fabric("res_blank_%d" % i, blankets[i % 4])
-        frame = m["iron"] if i % 2 == 0 else m["wood_dark"]
-        bunk(k, x, Y_MID, DECK_Z, {"iron": frame}, mattress, blanket, pillow, width=1.2)
-        bunk(k, x, Y_BACK, DECK_Z + 0.95, {"iron": frame}, mattress, fabric("res_blank_u_%d" % i, blankets[(i + 1) % 4]), pillow, width=1.2)
-        # Curtain divider.
-        if i < len(beds) - 1:
-            curtain = fabric("res_cur_%d" % i, blankets[(i + 2) % 4])
-            cx = (x + beds[i + 1]) * 0.5
-            k.box((cx, Y_HERO, sit(DECK_Z + 0.15, 1.7)), (0.035, 0.5, 1.7), curtain)
-        # Personal shelf.
-        k.box((x + 0.45, Y_WALL - 0.02, DECK_Z + 0.55), (0.28, 0.12, 0.025), m["wood"])
-        k.box((x + 0.45, Y_BACK, DECK_Z + 0.62), (0.10, 0.06, 0.12), mug_m)
-    # Fourth blanket color on a folded spare so olive is present even with three berths.
-    k.box((3.35, Y_MID, DECK_Z + 0.08), (0.4, 0.28, 0.08), fabric("res_spare", blankets[3]))
-    k.box((3.35, Y_BACK, sit(DECK_Z, 0.65)), (0.4, 0.22, 0.65), m["wood_dark"])
-    lamp_cage(k, 0.45, Y_HERO, 4.15, m, m["strip"], energy=30.0, color=(1.0, 0.7, 0.38))
-    lamp_cage(k, 2.15, Y_HERO, 4.15, m, m["strip"], energy=26.0, color=(1.0, 0.66, 0.32))
-    add_light("res_room", "POINT", (0.5, Y_MID, 1.2), 24.0, (1.0, 0.7, 0.4), size=0.25)
+    for i, (loc, size, mat) in enumerate(crates):
+        add_box(f"ind_crate_{i}", loc, size, mat)
+        # strap
+        add_box(f"ind_strap_{i}", (loc[0], loc[1] - size[1] / 2 - 0.01, loc[2]), (size[0] * 0.9, 0.03, 0.05), hanger)
+    # Loose scrap billets
+    for i, (x, z, w) in enumerate(((-1.55, 0.4, 0.55), (-1.7, 0.7, 0.35), (-1.35, 0.95, 0.4))):
+        add_box(f"ind_billet_{i}", (x, -0.3, z), (w, 0.22, 0.14), scrap, rot=(0, 0, 0.3 * (i - 1)))
+    # Foundry furnace, lower right-of-centre
+    add_box("ind_furnace", (1.55, -0.05, 0.85), (1.7, 1.05, 1.35), furnace)
+    add_box("ind_mouth", (1.55, -0.6, 0.7), (0.85, 0.08, 0.5), glow)
+    add_box("ind_coal", (1.55, -0.25, 0.28), (1.3, 0.7, 0.12), rust)
+    add_cyl("ind_flue", (1.55, 0.05, 1.85), 0.18, 0.8, trim, verts=10)
+    add_cyl("ind_stack", (1.55, 0.05, HT + 0.55), 0.22, 1.15, furnace, verts=10)
+    # Chimney glow cap
+    add_cyl("ind_capglow", (1.55, 0.05, HT + 1.15), 0.18, 0.12, glow, verts=10)
+    # Recycling hoppers above the furnace and on the upper deck
+    add_cone("ind_hop_1", (3.55, -0.1, 1.15), 0.7, 0.22, 1.15, hopper_mat)
+    add_box("ind_hop_rim", (3.55, -0.1, 1.75), (1.45, 0.9, 0.1), trim)
+    add_cone("ind_hop_2", (3.7, -0.15, DECK_Z + 1.05), 0.62, 0.18, 1.0, hopper_mat)
+    add_box("ind_hop_rim2", (3.7, -0.15, DECK_Z + 1.58), (1.3, 0.8, 0.08), trim)
+    # Infeed conveyor between crates and furnace
+    add_box("ind_belt", (-0.15, -0.15, 0.85), (1.5, 0.45, 0.1), hanger)
+    add_cyl("ind_roll_a", (-0.8, -0.15, 0.85), 0.12, 0.5, trim, rot=(math.pi / 2, 0, 0), verts=10)
+    add_cyl("ind_roll_b", (0.5, -0.15, 0.85), 0.12, 0.5, trim, rot=(math.pi / 2, 0, 0), verts=10)
+    # Amber melt in a crucible
+    add_cyl("ind_crucible", (2.7, -0.45, 0.55), 0.28, 0.35, furnace, verts=12)
+    add_cyl("ind_melt", (2.7, -0.45, 0.7), 0.22, 0.12, glow, verts=12)
 
 
-def build_rear(k):
-    lx = LADDER_X["rear"]
-    strip = (1.0, 0.62, 0.32)
-    m = common_materials(
-        "rear",
-        wall=(0.16, 0.09, 0.05),
-        liner=(0.14, 0.09, 0.06),
-        floor_top=(0.12, 0.08, 0.05),
-        fascia_color=(0.18, 0.10, 0.06),
-        strip_color=strip,
-        window_kind="porthole",
-    )
-    m["wall"] = pbr(
-        "rear_corr", (0.22, 0.12, 0.07), metallic=0.55, roughness=0.62, bump=0.09,
-        noise_scale=6.0, wave_scale=26.0, color_jitter=0.4,
-    )
-    m["fascia"] = pbr(
-        "rear_deck", (0.20, 0.10, 0.06), metallic=0.6, roughness=0.58, bump=0.07,
-        noise_scale=8.0, wave_scale=24.0, color_jitter=0.45,
-    )
-    m["liner"] = pbr(
-        "rear_liner", (0.18, 0.09, 0.05), metallic=0.4, roughness=0.7, bump=0.08,
-        noise_scale=7.0, wave_scale=20.0, color_jitter=0.4,
-    )
-    build_shell(k, m, lx, fascia="fascia")
-    frost = pbr(
-        "rear_frost", (0.7, 0.82, 0.9), metallic=0.05, roughness=0.25, bump=0.03, noise_scale=10.0,
-        emit=(0.55, 0.7, 0.85), emit_strength=0.5, color_jitter=0.8,
-    )
-    stove_m = pbr("rear_stove", (0.04, 0.035, 0.032), metallic=0.75, roughness=0.48, bump=0.04, noise_scale=5.0)
-    ember = pbr("rear_ember", (1.0, 0.32, 0.05), emit=(1.0, 0.28, 0.04), emit_strength=12.0, roughness=0.45, color_jitter=0.65)
-    crate_m = pbr("rear_crate", (0.18, 0.10, 0.05), roughness=0.7, bump=0.05, wave_scale=8.0, color_jitter=0.45)
-    rag = pbr("rear_rag", (0.22, 0.16, 0.12), roughness=0.85, bump=0.04, noise_scale=8.0, sheen=0.2, color_jitter=0.5)
-    grey = fabric("rear_grey", (0.28, 0.26, 0.24))
-    brown = fabric("rear_brown", (0.30, 0.18, 0.10))
-    thin_bed = pbr("rear_tick", (0.32, 0.28, 0.24), roughness=0.8, bump=0.03, noise_scale=6.0, color_jitter=0.6)
-    bulb = pbr("rear_bulb", (1.0, 0.78, 0.45), emit=(1.0, 0.7, 0.35), emit_strength=10.0, roughness=0.3, color_jitter=1.0)
-    dim = pbr("rear_dim", (0.7, 0.4, 0.18), emit=(0.8, 0.4, 0.15), emit_strength=3.5, roughness=0.4, color_jitter=1.0)
+def _gear(name, loc, radius, thickness, teeth, mat, zrot=0.0):
+    """Disk in the XZ plane (axis along Y) with block teeth."""
+    rot_y = (math.pi / 2, 0, zrot)
+    add_cyl(name + "_disk", (loc[0], loc[1], loc[2]), radius, thickness, mat, rot=rot_y, verts=20)
+    add_cyl(name + "_hub", (loc[0], loc[1] - 0.04, loc[2]), radius * 0.22, thickness + 0.06, mat, rot=rot_y, verts=12)
+    for i in range(teeth):
+        ang = zrot + i * (2 * math.pi / teeth)
+        tx = loc[0] + math.cos(ang) * (radius + 0.07)
+        tz = loc[2] + math.sin(ang) * (radius + 0.07)
+        add_box(
+            f"{name}_t_{i}",
+            (tx, loc[1] - 0.02, tz),
+            (0.12, thickness * 0.85, 0.14),
+            mat,
+            rot=(0, 0, ang),
+        )
 
-    # Corrugated ribs and welded patch plates on the far wall.
-    x = -3.55
-    i = 0
-    while x <= 3.55:
-        k.box((x, Y_WALL - 0.01, 2.45), (0.025, 0.03, 3.9), m["rust"] if i % 4 == 0 else m["iron"])
-        x += 0.20
-        i += 1
-    for px, pz, w, h in ((-1.4, 3.2, 0.8, 0.55), (0.8, 1.3, 0.7, 0.45), (2.2, 3.6, 0.6, 0.4), (-2.8, 1.6, 0.55, 0.4)):
-        k.box((px, Y_WALL - 0.03, pz), (w, 0.02, h), m["girder"])
-        k.box((px, Y_WALL - 0.045, pz), (w * 0.92, 0.008, 0.02), m["rivet"])
-        k.box((px, Y_WALL - 0.045, pz), (0.02, 0.008, h * 0.85), m["rivet"])
 
-    # Frost creeping along the tail bulkhead (X = -4) and onto the adjacent wall.
-    k.box((-3.78, 0.2, 2.6), (0.02, 1.4, 2.4), frost)
-    k.box((-3.55, Y_WALL - 0.04, 3.4), (0.45, 0.02, 1.3), frost)
-    k.box((-3.40, Y_WALL - 0.04, 1.2), (0.35, 0.02, 0.8), frost)
-    k.box((-3.70, -0.2, 4.1), (0.08, 0.8, 0.55), frost)
-
-    # Lower: crates, barrel stove, stools, blanket piles. Ladder is on the right.
-    crate(k, -3.35, Y_MID, FLOOR_Z, 0.55, 0.42, 0.4, crate_m, m["iron"])
-    crate(k, -3.30, Y_BACK, FLOOR_Z + 0.42, 0.48, 0.36, 0.36, m["wood_dark"], m["rust"])
-    crate(k, -2.15, Y_MID, FLOOR_Z, 0.6, 0.5, 0.42, crate_m, m["rust"])
-    crate(k, -2.05, Y_HERO, FLOOR_Z + 0.5, 0.4, 0.32, 0.32, m["wood"], None)
-
-    k.cyl((0.05, Y_MID, sit(FLOOR_Z, 0.7)), 0.55, 0.7, stove_m, segs=16)
-    k.cyl((0.05, Y_HERO - 0.02, FLOOR_Z + 0.38), 0.22, 0.04, ember, rot=(math.pi / 2, 0.0, 0.0), segs=12)
+def build_engineering():
+    hull = make_mat("e_hull", (0.18, 0.20, 0.22), metallic=0.7, roughness=0.36)
+    trim = make_mat("e_trim", (0.4, 0.42, 0.44), metallic=0.75, roughness=0.32)
+    deck = make_mat("e_deck", (0.22, 0.16, 0.10), roughness=0.72)
+    roof = make_mat("e_roof", (0.12, 0.13, 0.14), metallic=0.6, roughness=0.4)
+    snow = make_mat("e_snow", (0.8, 0.88, 0.92), roughness=0.35, emission=(0.6, 0.78, 0.95), em_str=0.2)
+    rust = make_mat("e_rust", (0.4, 0.2, 0.1), roughness=0.8)
+    window = make_mat("e_win", (0.95, 0.8, 0.5), roughness=0.15, alpha=0.5, emission=(1.0, 0.75, 0.4), em_str=0.4)
+    lamp_mat = make_mat("e_lamp", (1.0, 0.78, 0.45), emission=(1.0, 0.7, 0.35), em_str=6.5)
+    hanger = make_mat("e_hang", (0.25, 0.2, 0.14), metallic=0.5, roughness=0.45)
+    brass = make_mat("e_brass", (0.78, 0.55, 0.22), metallic=1.0, roughness=0.28)
+    steel = make_mat("e_steel", (0.55, 0.56, 0.58), metallic=0.95, roughness=0.25)
+    wood = make_mat("e_wood", (0.34, 0.2, 0.1), roughness=0.7)
+    forge = make_mat("e_forge", (1.0, 0.5, 0.12), emission=(1.0, 0.45, 0.08), em_str=8.0)
+    dark = make_mat("e_dark", (0.08, 0.07, 0.06), roughness=0.6)
+    build_shell("eng", hull, trim, deck, roof, snow, rust, window, lamp_mat, hanger, warm=True)
+    # Giant brass flywheel — circular in the side elevation
+    add_torus("eng_fly", (-2.55, -0.05, 1.15), 1.05, 0.11, brass, rot=(math.pi / 2, 0, 0))
     for i in range(4):
-        k.box((0.05, Y_HERO - 0.04, FLOOR_Z + 0.30 + i * 0.035), (0.16, 0.012, 0.012), ember)
-    k.box((0.05, Y_MID, FLOOR_Z + 0.08), (0.62, 0.4, 0.06), m["iron"])
-    k.cyl((0.05, Y_MID, FLOOR_Z + 0.78), 0.12, 0.08, stove_m, segs=12)
-    stack_pipe(k, 0.05, Y_BACK, FLOOR_Z + 0.82, 4.46, 0.045, stove_m)
-    add_light("rear_stove", "POINT", (0.05, Y_HERO, 0.55), 90.0, (1.0, 0.45, 0.15), size=0.2)
-
-    for x in (1.15, 1.75):
-        k.cyl((x, Y_HERO, sit(FLOOR_Z, 0.42)), 0.22, 0.42, m["wood"], segs=8)
-        k.cyl((x, Y_HERO, FLOOR_Z + 0.44), 0.26, 0.04, m["wood_dark"], segs=8)
-    k.box((3.30, Y_MID, sit(FLOOR_Z, 0.16)), (0.6, 0.45, 0.16), rag)
-    k.box((3.15, Y_HERO, FLOOR_Z + 0.18), (0.35, 0.25, 0.08), grey)
-
-    # Dim bare bulbs, deliberately uneven.
-    for x, z, mat, energy in ((-1.3, 1.75, bulb, 22.0), (1.4, 1.85, dim, 8.0), (-2.2, 3.9, bulb, 16.0), (0.4, 4.05, dim, 7.0)):
-        k.cyl((x, Y_HERO, z + 0.12), 0.008, 0.18, m["iron"], segs=6)
-        k.sph((x, Y_HERO, z), 0.055, mat, segs=10)
-        add_light(k.prefix + "_bulb_%d" % k.n, "POINT", (x, Y_HERO, z), energy, (1.0, 0.62, 0.32), size=0.06)
-
-    # Upper: cramped bunks, lockers, mugs, caged lamps. Keep the right ladder bay clear.
-    for i, x in enumerate((-2.55, -0.85, 0.85)):
-        blanket = grey if i % 2 == 0 else brown
-        bunk(k, x, Y_MID, DECK_Z, m, thin_bed, blanket, rag, width=1.15, depth=0.36)
-        bunk(k, x, Y_BACK, DECK_Z + 0.78, m, thin_bed, brown if i % 2 == 0 else grey, rag, width=1.15, depth=0.32)
-    k.box((-3.40, Y_BACK, sit(DECK_Z, 1.15)), (0.48, 0.32, 1.15), m["rust"])
-    k.box((-3.40, Y_HERO, DECK_Z + 0.7), (0.30, 0.02, 0.02), m["rivet"])
-    k.box((1.85, Y_BACK, sit(DECK_Z, 0.95)), (0.42, 0.28, 0.95), m["iron"])
-    k.pipe((1.55, Y_BACK, DECK_Z + 1.15), (2.15, Y_BACK, DECK_Z + 1.15), 0.012, m["iron"])
-    for i, x in enumerate((1.65, 1.85, 2.05)):
-        k.cyl((x, Y_BACK - 0.08, DECK_Z + 1.05), 0.05, 0.07, m["rivet"], segs=8)
-        k.torus((x + 0.03, Y_BACK - 0.08, DECK_Z + 1.02), 0.028, 0.006, m["brass"], rot=(0.0, math.pi / 2, 0.0))
-    lamp_cage(k, -1.5, Y_HERO, 4.12, m, bulb, energy=14.0, color=(1.0, 0.6, 0.3))
-    lamp_cage(k, 0.7, Y_HERO, 4.05, m, dim, energy=8.0, color=(0.9, 0.5, 0.25))
-
-
-BUILDERS = {
-    "water": build_water,
-    "industrial": build_industrial,
-    "engineering": build_engineering,
-    "residential": build_residential,
-    "rear": build_rear,
-}
+        ang = i * math.pi / 4
+        add_box(
+            f"eng_spoke_{i}",
+            (-2.55, -0.16, 1.15),
+            (1.85, 0.06, 0.1),
+            brass,
+            rot=(0, 0, ang),
+        )
+    add_cyl("eng_fly_hub", (-2.55, -0.2, 1.15), 0.22, 0.2, steel, rot=(math.pi / 2, 0, 0), verts=14)
+    # Meshing gears to the right of the flywheel, still on the lower deck
+    _gear("eng_g1", (-0.55, -0.1, 1.25), 0.48, 0.16, 10, brass, zrot=0.15)
+    _gear("eng_g2", (0.45, -0.12, 0.72), 0.32, 0.14, 8, steel, zrot=0.0)
+    # Upper-deck gear train (smaller)
+    _gear("eng_g3", (-2.4, -0.12, DECK_Z + 0.85), 0.4, 0.12, 8, brass, zrot=0.4)
+    _gear("eng_g4", (-1.45, -0.14, DECK_Z + 0.7), 0.26, 0.1, 8, steel, zrot=0.1)
+    # Heavy workbench under the upper deck, right of the gears
+    add_box("eng_bench", (2.15, -0.1, 0.78), (2.0, 0.75, 0.1), wood)
+    add_box("eng_bench_leg_l", (1.3, -0.1, 0.42), (0.1, 0.55, 0.6), wood)
+    add_box("eng_bench_leg_r", (3.0, -0.1, 0.42), (0.1, 0.55, 0.6), wood)
+    # Tools on the bench (sit just above the top, toward camera)
+    add_box("eng_vise", (1.45, -0.42, 0.95), (0.28, 0.22, 0.22), steel)
+    add_cyl("eng_hammer", (1.95, -0.45, 0.92), 0.035, 0.55, hanger, rot=(0, math.pi / 2, 0.4), verts=8)
+    add_box("eng_hammer_head", (2.18, -0.48, 0.98), (0.16, 0.08, 0.08), steel)
+    add_box("eng_wrench", (2.45, -0.48, 0.9), (0.42, 0.06, 0.08), steel, rot=(0, 0, 0.5))
+    add_cyl("eng_can", (2.85, -0.4, 0.95), 0.09, 0.22, rust, verts=10)
+    # Warm forge at the right end
+    add_box("eng_forge", (4.55, -0.05, 0.7), (1.05, 0.85, 1.05), dark)
+    add_box("eng_forge_mouth", (4.55, -0.5, 0.62), (0.55, 0.08, 0.38), forge)
+    add_box("eng_anvil", (3.7, -0.35, 0.48), (0.55, 0.28, 0.28), steel)
+    # Upper shelf of parts
+    add_box("eng_shelf", (2.6, 0.15, DECK_Z + 1.15), (2.3, 0.4, 0.06), wood)
+    for i, x in enumerate((1.7, 2.15, 2.6, 3.15)):
+        add_box(f"eng_bin_{i}", (x, -0.05, DECK_Z + 1.38), (0.32, 0.28, 0.32), hanger if i % 2 == 0 else rust)
+    add_box("eng_draw", (4.5, -0.1, DECK_Z + 0.7), (0.9, 0.55, 0.7), wood)
 
 
-def enforce_bounds():
-    bpy.context.view_layer.update()
-    mn = Vector((1e9, 1e9, 1e9))
-    mx = Vector((-1e9, -1e9, -1e9))
-    worst = []
-    for ob in bpy.context.scene.objects:
-        if ob.type != "MESH":
-            continue
-        for corner in ob.bound_box:
-            w = ob.matrix_world @ Vector(corner)
-            mn.x, mn.y, mn.z = min(mn.x, w.x), min(mn.y, w.y), min(mn.z, w.z)
-            mx.x, mx.y, mx.z = max(mx.x, w.x), max(mx.y, w.y), max(mx.z, w.z)
-            if w.z < Z_MIN - 0.004 or w.z > Z_MAX + 0.004 or w.x < X_MIN - 0.004 or w.x > X_MAX + 0.004 or w.y < Y_MIN - 0.004 or w.y > Y_MAX + 0.004:
-                worst.append((ob.name, tuple(round(c, 3) for c in w)))
-    log("bounds x %.3f..%.3f  y %.3f..%.3f  z %.3f..%.3f" % (mn.x, mx.x, mn.y, mx.y, mn.z, mx.z))
-    if worst:
-        for item in worst[:12]:
-            log("OUT %s %s" % item)
-        raise RuntimeError("%d mesh corners outside the hull envelope" % len(worst))
-    if mn.z > 0.02 or mx.z < 4.73 or mn.x > -3.98 or mx.x < 3.98:
-        raise RuntimeError("hull does not reach the ortho frame")
+def _bunk(name, x, z, frame, bed, blanket, width=1.45):
+    y = -0.15
+    add_box(name + "_slat", (x, y, z), (width, 0.62, 0.06), frame)
+    add_box(name + "_pl", (x - width / 2 + 0.04, y, z + 0.28), (0.05, 0.05, 0.56), frame)
+    add_box(name + "_pr", (x + width / 2 - 0.04, y, z + 0.28), (0.05, 0.05, 0.56), frame)
+    add_box(name + "_matt", (x, y - 0.02, z + 0.1), (width - 0.1, 0.5, 0.08), bed)
+    add_box(name + "_blank", (x + 0.08, y - 0.08, z + 0.16), (width * 0.62, 0.48, 0.045), blanket)
+    add_box(name + "_pill", (x - width * 0.30, y - 0.08, z + 0.17), (0.26, 0.22, 0.07), bed)
+
+
+def build_residential():
+    hull = make_mat("r_hull", (0.26, 0.22, 0.18), metallic=0.35, roughness=0.5)
+    trim = make_mat("r_trim", (0.45, 0.38, 0.26), metallic=0.25, roughness=0.48)
+    deck = make_mat("r_deck", (0.4, 0.26, 0.14), roughness=0.68)
+    roof = make_mat("r_roof", (0.16, 0.14, 0.12), metallic=0.4, roughness=0.5)
+    snow = make_mat("r_snow", (0.86, 0.9, 0.92), roughness=0.3, emission=(0.65, 0.8, 0.95), em_str=0.2)
+    rust = make_mat("r_rust", (0.38, 0.2, 0.12), roughness=0.75)
+    window = make_mat("r_win", (1.0, 0.86, 0.6), roughness=0.12, alpha=0.4, emission=(1.0, 0.8, 0.5), em_str=0.55)
+    lamp_mat = make_mat("r_lamp", (1.0, 0.8, 0.5), emission=(1.0, 0.72, 0.4), em_str=6.0)
+    hanger = make_mat("r_hang", (0.3, 0.2, 0.1), roughness=0.6)
+    timber = make_mat("r_timber", (0.45, 0.28, 0.14), roughness=0.65)
+    bed = make_mat("r_bed", (0.75, 0.72, 0.64), roughness=0.8)
+    blankets = [
+        make_mat("r_bl_0", (0.55, 0.16, 0.14), roughness=0.75),
+        make_mat("r_bl_1", (0.18, 0.28, 0.42), roughness=0.75),
+        make_mat("r_bl_2", (0.62, 0.48, 0.2), roughness=0.7),
+        make_mat("r_bl_3", (0.22, 0.38, 0.26), roughness=0.75),
+        make_mat("r_bl_4", (0.4, 0.18, 0.28), roughness=0.75),
+        make_mat("r_bl_5", (0.2, 0.22, 0.38), roughness=0.75),
+    ]
+    board = make_mat("r_board", (0.1, 0.32, 0.16), roughness=0.55)
+    chalk = make_mat("r_chalk", (0.9, 0.92, 0.84), roughness=0.4, emission=(0.9, 0.95, 0.8), em_str=0.4)
+    cloth = make_mat("r_cloth", (0.55, 0.2, 0.16), roughness=0.7)
+    ceramic = make_mat("r_cer", (0.85, 0.82, 0.74), roughness=0.35)
+    build_shell("res", hull, trim, deck, roof, snow, rust, window, lamp_mat, hanger, warm=True)
+    # Timber lining strips on the far wall so the carriage feels lived-in
+    y_back = DEP / 2 - 0.16
+    for i, z in enumerate((0.6, 1.3, 2.7, 3.4)):
+        add_box(f"res_plank_{i}", (0.2, y_back, z), (LEN - 1.6, 0.04, 0.18), timber)
+    # Lower deck: two double-decker bunks on the left
+    frame = timber
+    bunks_lo = [(-3.7, 0.32), (-2.05, 0.32), (-3.7, 1.15), (-2.05, 1.15)]
+    for i, (x, z) in enumerate(bunks_lo):
+        _bunk(f"res_lo_{i}", x, z, frame, bed, blankets[i % 6], width=1.4)
+    # Upper deck bunks
+    bunks_hi = [(-3.7, DECK_Z + 0.28), (-2.05, DECK_Z + 0.28), (-3.7, DECK_Z + 1.05), (-2.05, DECK_Z + 1.05)]
+    for i, (x, z) in enumerate(bunks_hi):
+        _bunk(f"res_hi_{i}", x, z, frame, bed, blankets[(i + 2) % 6], width=1.4)
+    # Communal dining table, lower deck centre-right
+    add_box("res_table", (1.15, -0.12, 0.72), (2.15, 0.7, 0.08), timber)
+    add_box("res_tleg_l", (0.25, -0.12, 0.4), (0.08, 0.55, 0.55), timber)
+    add_box("res_tleg_r", (2.05, -0.12, 0.4), (0.08, 0.55, 0.55), timber)
+    # Benches
+    add_box("res_bench_a", (1.15, -0.55, 0.42), (1.9, 0.22, 0.08), timber)
+    add_box("res_bench_b", (1.15, 0.28, 0.42), (1.9, 0.22, 0.08), timber)
+    # Settings
+    for i, x in enumerate((0.45, 1.05, 1.65)):
+        add_cyl(f"res_bowl_{i}", (x, -0.15, 0.82), 0.1, 0.06, ceramic, verts=10)
+        add_cyl(f"res_cup_{i}", (x + 0.28, -0.28, 0.84), 0.045, 0.08, ceramic, verts=8)
+    add_box("res_cloth", (1.7, -0.2, 0.78), (0.35, 0.25, 0.02), cloth)
+    # Green classroom chalkboard on the upper deck, right side
+    add_box("res_board", (3.15, 0.55, DECK_Z + 1.05), (1.9, 0.05, 1.05), board)
+    add_box("res_bframe", (3.15, 0.5, DECK_Z + 1.05), (2.05, 0.04, 1.18), timber)
+    # Chalk marks
+    add_box("res_ch1", (2.6, 0.46, DECK_Z + 1.25), (0.55, 0.02, 0.04), chalk)
+    add_box("res_ch2", (2.85, 0.46, DECK_Z + 1.05), (0.35, 0.02, 0.035), chalk)
+    add_box("res_ch3", (3.45, 0.46, DECK_Z + 0.85), (0.7, 0.02, 0.03), chalk)
+    add_box("res_ch4", (3.2, 0.46, DECK_Z + 1.4), (0.25, 0.02, 0.2), chalk)
+    # School bench in front of the board, still on the upper deck
+    add_box("res_school", (3.2, -0.35, DECK_Z + 0.38), (1.7, 0.35, 0.08), timber)
+    add_box("res_school_leg", (2.5, -0.35, DECK_Z + 0.2), (0.08, 0.28, 0.28), timber)
+    add_box("res_school_leg2", (3.9, -0.35, DECK_Z + 0.2), (0.08, 0.28, 0.28), timber)
+    # Pot-belly stove at the far right of the lower deck, clear of the table
+    add_cyl("res_stove", (4.7, -0.15, 0.55), 0.28, 0.7, hanger, verts=12)
+    add_cyl("res_stovepipe", (4.7, -0.15, 1.25), 0.07, 0.7, trim, verts=8)
+    add_box("res_stove_glow", (4.7, -0.42, 0.45), (0.22, 0.06, 0.16), lamp_mat)
+
+
+def build_rear():
+    hull = make_mat("z_hull", (0.12, 0.11, 0.12), metallic=0.55, roughness=0.62)
+    trim = make_mat("z_trim", (0.2, 0.18, 0.18), metallic=0.45, roughness=0.6)
+    deck = make_mat("z_deck", (0.16, 0.13, 0.12), roughness=0.8)
+    roof = make_mat("z_roof", (0.08, 0.08, 0.09), metallic=0.4, roughness=0.7)
+    snow = make_mat("z_snow", (0.7, 0.76, 0.8), roughness=0.45, emission=(0.55, 0.7, 0.85), em_str=0.15)
+    rust = make_mat("z_rust", (0.38, 0.16, 0.1), roughness=0.9)
+    window = make_mat("z_win", (0.35, 0.22, 0.18), roughness=0.35, alpha=0.65, emission=(0.6, 0.25, 0.15), em_str=0.2)
+    # Dim warm emergency lamps — weaker and redder than the other cars
+    lamp_mat = make_mat("z_lamp", (1.0, 0.45, 0.25), emission=(1.0, 0.35, 0.18), em_str=2.4)
+    hanger = make_mat("z_hang", (0.18, 0.14, 0.12), metallic=0.4, roughness=0.65)
+    frame = make_mat("z_frame", (0.22, 0.16, 0.12), roughness=0.7)
+    bed = make_mat("z_bed", (0.4, 0.36, 0.3), roughness=0.85)
+    patches = [
+        make_mat("z_p0", (0.35, 0.14, 0.12), roughness=0.8),
+        make_mat("z_p1", (0.18, 0.2, 0.28), roughness=0.85),
+        make_mat("z_p2", (0.42, 0.32, 0.16), roughness=0.8),
+        make_mat("z_p3", (0.16, 0.22, 0.16), roughness=0.85),
+        make_mat("z_p4", (0.28, 0.14, 0.2), roughness=0.8),
+        make_mat("z_p5", (0.3, 0.28, 0.24), roughness=0.9),
+    ]
+    plate = make_mat("z_plate", (0.25, 0.14, 0.1), metallic=0.3, roughness=0.75)
+    build_shell("rear", hull, trim, deck, roof, snow, rust, window, lamp_mat, hanger, warm=False)
+    # Extra weary patches on hull and roof so the car reads weathered and cramped
+    y_back = DEP / 2 - 0.14
+    for i, (x, z, w, h) in enumerate(
+        ((-4.6, 3.3, 0.8, 0.4), (-1.2, 0.85, 0.6, 0.35), (2.4, 3.6, 0.7, 0.3), (4.8, 1.1, 0.5, 0.55))
+    ):
+        add_box(f"rear_patch_{i}", (x, y_back, z), (w, 0.03, h), plate)
+    add_box("rear_roof_patch", (2.2, -0.2, HT + 0.16), (1.4, 0.7, 0.05), rust)
+    # Three tight columns of patched bunks. Four berths each, crossing both decks.
+    # The shared deck sits farther back, so it shows between the columns.
+    columns = (-2.6, 0.15, 2.9)
+    levels = (0.30, 1.12, DECK_Z + 0.22, DECK_Z + 1.02)
+    n = 0
+    for cx in columns:
+        for z in levels:
+            _bunk(f"rear_bunk_{n}", cx, z, frame, bed, patches[n % 6], width=1.55)
+            # Mismatched patch sewn onto the blanket
+            add_box(
+                f"rear_sew_{n}",
+                (cx + 0.25, -0.42, z + 0.2),
+                (0.28, 0.08, 0.06),
+                patches[(n + 3) % 6],
+            )
+            n += 1
+    # Cramped kit lockers squeezed at both ends
+    add_box("rear_lock_l", (-5.15, -0.1, 0.7), (0.55, 0.4, 1.1), trim)
+    add_box("rear_lock_r", (5.15, -0.1, 0.7), (0.55, 0.4, 1.1), trim)
+    add_box("rear_lock_lu", (-5.15, -0.1, DECK_Z + 0.65), (0.55, 0.4, 0.9), rust)
+    add_box("rear_lock_ru", (5.15, -0.1, DECK_Z + 0.65), (0.55, 0.4, 0.9), trim)
+    # A few dim emergency lamps closer to camera so they read against the dark hull
+    for i, (x, z) in enumerate(((-1.2, 1.7), (1.5, 1.7), (-1.2, 3.5), (1.5, 3.5), (4.3, 3.3))):
+        add_uv(f"rear_em_{i}", (x, -0.7, z), 0.06, lamp_mat)
+        add_box(f"rear_emstem_{i}", (x, -0.65, z + 0.1), (0.025, 0.025, 0.16), hanger)
+
+
+def setup_lights(warm=True):
+    # Key: warm practicals washing the open side
+    bpy.ops.object.light_add(type="AREA", location=(0.0, -3.4, 2.3), rotation=(math.pi / 2, 0.0, 0.0))
+    key = bpy.context.active_object
+    key.name = "key_warm"
+    key.data.shape = "RECTANGLE"
+    key.data.size = 10.0
+    key.data.size_y = 3.2
+    key.data.color = (1.0, 0.72, 0.45) if warm else (0.85, 0.45, 0.32)
+    key.data.energy = 420.0 if warm else 160.0
+    # Cool frost rim from above the roof
+    bpy.ops.object.light_add(
+        type="AREA",
+        location=(0.2, -2.2, 8.2),
+        rotation=(math.radians(58), 0.0, 0.0),
+    )
+    rim = bpy.context.active_object
+    rim.name = "frost_rim"
+    rim.data.shape = "RECTANGLE"
+    rim.data.size = 14.0
+    rim.data.size_y = 2.4
+    rim.data.color = (0.62, 0.8, 1.0)
+    rim.data.energy = 700.0
+    # Soft fill so the far wall is not black
+    bpy.ops.object.light_add(type="AREA", location=(0.0, 3.5, 2.4), rotation=(-math.pi / 2, 0.0, 0.0))
+    fill = bpy.context.active_object
+    fill.name = "fill_back"
+    fill.data.shape = "RECTANGLE"
+    fill.data.size = 8.0
+    fill.data.size_y = 3.0
+    fill.data.color = (0.75, 0.85, 1.0)
+    fill.data.energy = 80.0
 
 
 def setup_world_and_render(png_path):
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = 32
-    scene.cycles.use_denoising = True
-    scene.cycles.max_bounces = 6
-    scene.cycles.diffuse_bounces = 3
-    scene.cycles.glossy_bounces = 3
-    scene.cycles.transmission_bounces = 4
-    scene.cycles.transparent_max_bounces = 4
-    try:
-        scene.cycles.use_adaptive_sampling = False
-    except Exception:
-        pass
-    try:
-        scene.cycles.denoiser = "OPENIMAGEDENOISE"
-    except Exception:
-        pass
-    try:
-        scene.view_layers[0].cycles.use_denoising = True
-    except Exception:
-        pass
-    try:
-        scene.cycles.caustics_reflective = False
-        scene.cycles.caustics_refractive = False
-    except Exception:
-        pass
-    try:
-        scene.cycles.sample_clamp_indirect = 12.0
-    except Exception:
-        pass
-
-    scene.render.resolution_x = 960
-    scene.render.resolution_y = 570
-    scene.render.resolution_percentage = 100
+    scene.cycles.samples = 12
+    scene.cycles.max_bounces = 4
     scene.render.film_transparent = True
-    scene.render.filepath = png_path
+    try:
+        scene.cycles.use_denoising = True
+    except Exception:
+        pass
+    scene.render.resolution_x = 640
+    scene.render.resolution_y = 380
+    scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
-    scene.render.use_file_extension = True
-
-    try:
-        scene.view_settings.view_transform = "AgX"
-    except Exception:
-        scene.view_settings.view_transform = "Filmic"
-    scene.view_settings.exposure = 0.15
-
+    scene.render.filepath = png_path
     world = scene.world
     if world is None:
         world = bpy.data.worlds.new("World")
         scene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
-    if bg is None:
-        bg = world.node_tree.nodes.new("ShaderNodeBackground")
-        out = world.node_tree.nodes.new("ShaderNodeOutputWorld")
-        world.node_tree.links.new(bg.outputs[0], out.inputs[0])
-    bg.inputs[0].default_value = (0.055, 0.085, 0.13, 1.0)
-    bg.inputs[1].default_value = 0.25
-
-    cam_data = bpy.data.cameras.new("cutaway_cam")
-    cam_data.type = "ORTHO"
-    cam_data.sensor_fit = "HORIZONTAL"
-    cam_data.ortho_scale = 8.0
-    cam_data.clip_start = 0.1
-    cam_data.clip_end = 50.0
-    cam = bpy.data.objects.new("cutaway_cam", cam_data)
-    cam.location = (0.0, -12.0, 2.375)
-    cam.rotation_euler = (math.pi / 2, 0.0, 0.0)
-    scene.collection.objects.link(cam)
-    scene.camera = cam
+    if bg:
+        if "Color" in bg.inputs:
+            bg.inputs["Color"].default_value = (0.03, 0.045, 0.06, 1.0)
+        if "Strength" in bg.inputs:
+            bg.inputs["Strength"].default_value = 0.18
 
 
-def png_info(path):
-    with open(path, "rb") as handle:
-        sig = handle.read(8)
-        if sig != b"\x89PNG\r\n\x1a\n":
-            raise RuntimeError("not a png: " + path)
-        handle.read(4)
-        chunk = handle.read(4)
-        if chunk != b"IHDR":
-            raise RuntimeError("missing IHDR")
-        width, height = struct.unpack(">II", handle.read(8))
-    return width, height
+def setup_camera():
+    xs, zs = [], []
+    for ob in bpy.context.scene.objects:
+        if ob.type != "MESH":
+            continue
+        for corner in ob.bound_box:
+            w = ob.matrix_world @ Vector(corner)
+            xs.append(w.x)
+            zs.append(w.z)
+    minx, maxx = min(xs), max(xs)
+    minz, maxz = min(zs), max(zs)
+    cx = (minx + maxx) / 2.0
+    cz = (minz + maxz) / 2.0
+    width = (maxx - minx) * 1.06
+    height = (maxz - minz) * 1.10
+    aspect = 640.0 / 380.0
+    # sensor_fit HORIZONTAL: ortho_scale is the view width.
+    # View height is ortho_scale * (res_y / res_x).
+    ortho = max(width, height * aspect)
+    bpy.ops.object.camera_add(location=(cx, -16.0, cz), rotation=(math.pi / 2, 0.0, 0.0))
+    cam = bpy.context.active_object
+    cam.name = "cutaway_cam"
+    cam.data.type = "ORTHO"
+    cam.data.sensor_fit = "HORIZONTAL"
+    cam.data.ortho_scale = ortho
+    cam.data.clip_start = 0.01
+    cam.data.clip_end = 80.0
+    bpy.context.scene.camera = cam
 
 
-def check_alpha(path):
-    img = bpy.data.images.load(path)
-    try:
-        w, h = img.size
-        px = list(img.pixels)
-    finally:
-        bpy.data.images.remove(img)
-    def alpha(x, y):
-        # Blender stores images bottom-up.
-        return px[((y * w) + x) * 4 + 3]
-    samples = [
-        alpha(0, 0), alpha(w - 1, 0), alpha(0, h - 1), alpha(w - 1, h - 1),
-        alpha(w // 2, 0), alpha(w // 2, h - 1), alpha(0, h // 2), alpha(w - 1, h // 2),
-    ]
-    return min(samples)
+def export_glb(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB")
 
 
-def build_one(cid):
-    log("=== %s ===" % cid)
-    reset_scene()
-    kit = Kit(cid)
-    BUILDERS[cid](kit)
-    enforce_bounds()
-    os.makedirs(GLB_DIR, exist_ok=True)
-    os.makedirs(PNG_DIR, exist_ok=True)
-    glb = os.path.join(GLB_DIR, cid + ".glb")
-    png = os.path.join(PNG_DIR, cid + ".png")
-    if os.environ.get("MERIDIAN_SKIP_RENDER") == "1":
-        log("skip render %s (%d objects)" % (cid, kit.n))
-        return
-    setup_world_and_render(png)
-    log("export %s" % glb)
-    bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", use_selection=False)
-    log("render %s" % png)
+def render_png(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    bpy.context.scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
-    if not os.path.isfile(png) or os.path.getsize(png) < 1000:
-        raise RuntimeError("render missing: " + png)
-    w, h = png_info(png)
-    if (w, h) != (960, 570):
-        raise RuntimeError("%s is %dx%d" % (png, w, h))
-    corner = check_alpha(png)
-    log("wrote %s (%d bytes) %s (%d bytes) alpha-edge %.3f" % (
-        glb, os.path.getsize(glb), png, os.path.getsize(png), corner))
-    # Edge pixels sit on the ortho boundary, so the filter leaves them partly covered.
-    # The game treats alpha > 40/255 as solid. Anything under ~0.5 is a real hole.
-    if corner < 0.5:
-        raise RuntimeError("%s has transparent frame edges (alpha %.3f)" % (cid, corner))
+
+
+def build_one(cid, builder, warm=True):
+    print(f"=== building {cid} ===", flush=True)
+    reset_scene()
+    builder()
+    setup_lights(warm=warm)
+    glb = os.path.join(GLB_DIR, f"{cid}.glb")
+    png = os.path.join(PNG_DIR, f"{cid}.png")
+    setup_world_and_render(png)
+    setup_camera()
+    export_glb(glb)
+    print(f"exported {glb}", flush=True)
+    render_png(png)
+    print(f"rendered {png}", flush=True)
 
 
 def main():
-    ids = None
-    if "--" in sys.argv:
-        ids = sys.argv[sys.argv.index("--") + 1:]
-    if not ids:
-        ids = ["water", "industrial", "engineering", "residential", "rear"]
-    try:
-        bpy.ops.preferences.addon_enable(module="cycles")
-    except Exception:
-        pass
-    try:
-        bpy.ops.preferences.addon_enable(module="io_scene_gltf2")
-    except Exception:
-        pass
-    for cid in ids:
-        if cid not in BUILDERS:
-            raise SystemExit("unknown carriage " + cid)
-        build_one(cid)
-    log("ALL CARRIAGES DONE")
+    os.makedirs(GLB_DIR, exist_ok=True)
+    os.makedirs(PNG_DIR, exist_ok=True)
+    build_one("water", build_water, warm=True)
+    build_one("industrial", build_industrial, warm=True)
+    build_one("engineering", build_engineering, warm=True)
+    build_one("residential", build_residential, warm=True)
+    build_one("rear", build_rear, warm=False)
+    print("ALL CARRIAGES DONE", flush=True)
 
 
 if __name__ == "__main__":
