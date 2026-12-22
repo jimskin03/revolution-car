@@ -246,7 +246,7 @@ for(const id of CARRIAGE_ORDER){
   const img = new Image();
   img.decoding = "async";
   img.onload = ()=>{ carriageCrops[id] = measureCrop(img); carriageSprites[id] = img; };
-  img.src = `./assets/carriages/${id}.png`;
+  img.src = `./assets/carriages/${id}.png?v=9`;
 }
 
 interface GState{
