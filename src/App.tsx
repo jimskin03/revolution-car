@@ -9,6 +9,7 @@ import {
 // @ts-ignore
 import trainImg from "./assets/train-ref.png";
 import { sound } from "./sound";
+import { drawBiomeBackground, drawBiomeForeground, cycleBiome, getBiomeHud } from "./biomes";
 
 /* ================= types ================= */
 type ResKey = "food"|"water"|"heat"|"medicine"|"parts"|"morale"|"order";
@@ -695,6 +696,7 @@ export default function App(){
       keys.current[k]=true;
       if(["arrowleft","arrowright","arrowup","arrowdown"," ","tab"].includes(k)) e.preventDefault();
       if(k==="tab"){ drawerToggleRef.current(); return; }
+      if(k==="b"){ cycleBiome(); setTick(t=>t+1); return; }
       if(eventRef.current && ["1","2","3","4"].includes(k)){
         applyChoiceRef.current(Number(k)-1);
         return;
@@ -821,73 +823,10 @@ export default function App(){
     const st=g.current; const t=performance.now()/1000;
     const distPx=st.distance*900+(st.started?0:t*26);
     const whiteout=st.weather==="whiteout"&&st.started;
-    /* sky */
-    const sky=ctx.createLinearGradient(0,0,0,H);
-    sky.addColorStop(0,"#0e1622");sky.addColorStop(0.5,"#24313f");sky.addColorStop(0.76,"#4c4c40");sky.addColorStop(1,"#5f5c4c");
-    ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
-    /* stars + aurora + moon */
-    for(let i=0;i<90;i++){
-      const x=(i*167.3)%W,y=(i*89.7)%(H*0.42);
-      ctx.fillStyle=`rgba(230,240,248,${0.25+0.55*Math.abs(Math.sin(t*0.8+i))})`;
-      ctx.fillRect(x,y,i%7===0?2:1.2,i%7===0?2:1.2);
-    }
-    for(let band=0;band<2;band++){
-      ctx.beginPath();
-      for(let x=0;x<=W;x+=16){
-        const y=H*(0.10+band*0.07)+Math.sin(x*0.006+t*0.35+band*2)*22+Math.sin(x*0.017-t*0.2)*8;
-        x===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
-      }
-      ctx.strokeStyle=band?"rgba(150,110,220,0.13)":"rgba(90,220,170,0.16)";
-      ctx.lineWidth=26-band*8;ctx.stroke();
-    }
-    ctx.fillStyle="rgba(238,230,205,0.92)";ctx.beginPath();ctx.arc(W*0.84,H*0.15,22,0,Math.PI*2);ctx.fill();
-    ctx.fillStyle="rgba(20,29,38,0.55)";ctx.beginPath();ctx.arc(W*0.84+11,H*0.15-5,18,0,Math.PI*2);ctx.fill();
-    ctx.fillStyle="rgba(238,230,205,0.10)";ctx.beginPath();ctx.arc(W*0.84,H*0.15,52,0,Math.PI*2);ctx.fill();
-    /* mountains */
-    const ridge=(par:number,base:number,amp:number,color:string,seed:number,snow:boolean)=>{
-      ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(0,H);
-      const pts:[number,number][]=[];
-      for(let x=0;x<=W;x+=12){
-        const wx=x+distPx*par;
-        const y=base-Math.abs(Math.sin(wx*0.0038+seed))*amp-Math.sin(wx*0.012+seed*2)*amp*0.28;
-        pts.push([x,y]);ctx.lineTo(x,y);
-      }
-      ctx.lineTo(W,H);ctx.closePath();ctx.fill();
-      if(snow){ctx.fillStyle="rgba(225,235,240,0.5)";
-        pts.forEach(([x,y],i)=>{ if(i%6===0) ctx.fillRect(x-7,y,14,3); });}
-    };
-    ridge(0.10,H*0.70,H*0.36,"#26333f",1.7,true);
-    ridge(0.24,H*0.77,H*0.23,"#1a242e",4.2,true);
-    /* ruined city */
-    for(let i=0;i<9;i++){
-      const spacing=300,total=spacing*9;
-      const x=(((i*spacing-distPx*0.42)%total)+total)%total-90;
-      const h=54+((i*61)%110),w=30+((i*37)%26);
-      ctx.fillStyle="#131b23";ctx.fillRect(x,H*0.79-h,w,h);
-      ctx.beginPath();ctx.moveTo(x,H*0.79-h);ctx.lineTo(x+w*0.6,H*0.79-h-16-((i*29)%18));ctx.lineTo(x+w,H*0.79-h);ctx.closePath();ctx.fill();
-      for(let wy=0;wy<5;wy++)for(let wx=0;wx<3;wx++){
-        if((i*7+wy*3+wx)%9===0){ctx.fillStyle="rgba(255,184,77,0.55)";ctx.fillRect(x+5+wx*9,H*0.79-h+10+wy*16,4,6);}
-      }
-    }
-    /* catenary poles */
-    ctx.strokeStyle="#10161c";ctx.lineWidth=4;
-    for(let i=0;i<6;i++){
-      const spacing=420,total=spacing*6;
-      const x=(((i*spacing-distPx*0.82)%total)+total)%total-60;
-      ctx.beginPath();ctx.moveTo(x,H*0.80);ctx.lineTo(x,H*0.34);ctx.lineTo(x+52,H*0.34);ctx.stroke();
-    }
-    ctx.strokeStyle="rgba(16,22,28,0.7)";ctx.lineWidth=1.6;
-    ctx.beginPath();ctx.moveTo(0,H*0.355);ctx.lineTo(W,H*0.345);ctx.stroke();
-    /* ground */
-    const groundY=H*0.80;
-    const gg=ctx.createLinearGradient(0,groundY,0,H);
-    gg.addColorStop(0,"#939ba0");gg.addColorStop(0.25,"#767e83");gg.addColorStop(1,"#4c5458");
-    ctx.fillStyle=gg;ctx.fillRect(0,groundY,W,H-groundY);
-    for(let i=0;i<40;i++){
-      const x=(((i*173-distPx*0.95)%4600)+4600)%4600-120;
-      ctx.fillStyle=i%3?"rgba(255,255,255,0.16)":"rgba(30,36,40,0.25)";
-      ctx.fillRect(x,groundY+6+(i*31)%Math.max(10,H-groundY-14),26+(i*41)%80,2);
-    }
+    /* dynamic biome scenery: sky, far panoramas, procedural parallax layers, ground / bridge deck */
+    const biomeEnv={W,H,distPx,distanceKm:st.distance,t,groundY:H*0.80,weather:st.weather as string,
+      running:st.started&&!st.paused&&!st.over};
+    drawBiomeBackground(ctx,biomeEnv);
     /* camera */
     const trainLen=CAR_W*st.carriages.length;
     const scale=Math.min(1.12,Math.max(0.60,W/1020));
@@ -1204,6 +1143,8 @@ export default function App(){
       ctx.fillStyle="#ffb84d";ctx.font="600 11px 'IBM Plex Mono',monospace";ctx.textAlign="center";
       ctx.fillText("▼ COMMANDER",px,py-78*scale-26);
     }
+    /* bridge foreground gantries + canyon wind */
+    drawBiomeForeground(ctx,biomeEnv);
     /* weather + atmosphere */
     const snowN=whiteout?170:st.weather==="snow"?90:st.weather==="coldsnap"?36:14;
     ctx.strokeStyle=whiteout?"rgba(240,246,248,0.8)":"rgba(235,242,246,0.55)";ctx.lineWidth=1.4;
@@ -1778,6 +1719,12 @@ export default function App(){
             value={muted?0:vol}
             onChange={e=>{const v=Number(e.target.value); setVol(v); setMuted(false); sound.setMuted(false); sound.setVolume(v); sound.unlock();}}/>
         </div>
+        {(()=>{const bh=getBiomeHud();return (
+          <button onClick={()=>{cycleBiome();setTick(t=>t+1);}} title="Current biome — transitions automatically as the train travels (click or press B to skip)"
+            className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/15 bg-black/50 px-2 py-0.5 font-mono2 text-[10px] text-[#dbe6ee] backdrop-blur hover:border-[var(--amber)]">
+            <span aria-hidden>{bh.icon}</span><span className="whitespace-nowrap">{bh.label}</span>
+          </button>
+        );})()}
         <div className="pointer-events-auto flex max-w-full items-center justify-end gap-1">
           <div className="flex max-w-[70vw] items-center gap-1 overflow-x-auto">
             {resItems.map(({k,label,icon:Icon})=>{
