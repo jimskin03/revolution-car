@@ -225,11 +225,13 @@ function drawFarPanorama(ctx: CanvasRenderingContext2D, id: BiomeId, e: BiomeEnv
   const h = horizon * 1.02;
   const w = h * (img.naturalWidth / img.naturalHeight);
   if (!(w > 1)) return false;
-  const y = horizon - h * 0.80;
+  /* start at the very top of the canvas so the painted sky has no hard cutoff line */
+  const y = 0;
+  const drawH = Math.max(h, horizon * 1.02);
   const off = ((e.distPx * par) % w + w) % w;
   ctx.save();
   ctx.globalAlpha *= 0.72;
-  for (let x = -off; x < e.W; x += w) ctx.drawImage(img, x, y, w + 0.5, h);
+  for (let x = -off; x < e.W; x += w) ctx.drawImage(img, x, y, w + 0.5, drawH);
   ctx.restore();
   /* atmospheric haze so the train and foreground silhouettes stay crisp */
   const hz = ctx.createLinearGradient(0, y + h * 0.45, 0, horizon + e.H * 0.04);
