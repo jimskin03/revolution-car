@@ -186,51 +186,24 @@ const GOAL_KM=60, CAR_W=380;
    Edge-to-edge renders (GB-17): lower floor at the bottom edge (1.0), upper mezzanine at 0.52 of the image.
    Legacy renders carry transparent margins, baked wheels and (loco) a smokestack, so their hull is
    measured at load and cropped to fill the same box; their deck rows are mapped through that crop. */
-const DECK_ROWS:Record<string,{upper:number;lower:number}>={
-  rear:{upper:189,lower:276}, residential:{upper:189,lower:274}, engineering:{upper:200,lower:276},
-  industrial:{upper:198,lower:285}, water:{upper:189,lower:287}, agri:{upper:188,lower:282},
-  medical:{upper:194,lower:295}, security:{upper:196,lower:274}, exec:{upper:192,lower:284},
-  loco:{upper:222,lower:283},
+// All 10 Blender 5.3.1 carriage renders are locked to 960x570 edge-to-edge (X in [-4,4], Z in [0,4.75])
+// with lower deck surface at Z=0.22 (95.37% from top) and upper deck surface at Z=2.28 (52.00% from top).
+const deckScreenY=(_id:string,floor:number,y:number,carH:number)=>{
+  return floor===1 ? y+0.52*carH : y+0.9537*carH;
 };
-const deckRows=(id:string)=>DECK_ROWS[id]||{upper:190,lower:282};
-interface SpriteCrop { sx:number; sy:number; sw:number; sh:number; edge:boolean; top:number }
-const carriageCrops:Record<string,SpriteCrop> = {};
-function measureCrop(img:HTMLImageElement):SpriteCrop{
-  const W=img.naturalWidth,H=img.naturalHeight;
-  const full:SpriteCrop={sx:0,sy:0,sw:W,sh:H,edge:true,top:0};
-  try{
-    const c=document.createElement("canvas");c.width=W;c.height=H;
-    const cx=c.getContext("2d"); if(!cx) return full;
-    cx.drawImage(img,0,0);
-    const d=cx.getImageData(0,0,W,H).data;
-    const rowCount=new Array(H).fill(0);
-    let minX=W,minY=H,maxX=-1,maxY=-1;
-    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-      if(d[(y*W+x)*4+3]>40){ rowCount[y]++; if(x<minX)minX=x; if(x>maxX)maxX=x; if(y<minY)minY=y; if(y>maxY)maxY=y; }
-    }
-    if(maxX<0) return full;
-    const edge=minX<=W*0.02 && minY<=H*0.02 && maxX>=W*0.98-1 && maxY>=H*0.98-1;
-    if(edge) return full;
-    let top=minY, bot=maxY;
-    for(let y=0;y<H;y++) if(rowCount[y]>W*0.45){ top=y; break; }
-    for(let y=H-1;y>=0;y--) if(rowCount[y]>W*0.45){ bot=y; break; }
-    let left=W,right=-1;
-    for(let y=top;y<=bot;y++)for(let x=0;x<W;x++){
-      if(d[(y*W+x)*4+3]>40){ if(x<left)left=x; if(x>right)right=x; }
-    }
-    if(right<left||bot<=top) return full;
-    return {sx:left,sy:top,sw:right-left+1,sh:bot-top+1,edge:false,top:minY};
-  }catch{ return full; }
+function traceLocoHull(ctx:CanvasRenderingContext2D,x:number,y:number,w:number,h:number){
+  ctx.beginPath();
+  ctx.moveTo(x,y);
+  ctx.lineTo(x+w*0.6125,y+h*0.002);
+  ctx.lineTo(x+w*0.6938,y+h*0.027);
+  ctx.lineTo(x+w*0.7938,y+h*0.126);
+  ctx.lineTo(x+w*0.9775,y+h*0.547);
+  ctx.lineTo(x+w*0.9938,y+h*0.726);
+  ctx.lineTo(x+w*0.9600,y+h*0.884);
+  ctx.lineTo(x+w*0.9975,y+h);
+  ctx.lineTo(x,y+h);
+  ctx.closePath();
 }
-const deckScreenY=(id:string,floor:number,y:number,carH:number)=>{
-  const destTop=y+2, destH=carH-4;
-  const crop=carriageCrops[id];
-  if(!crop||crop.edge) return floor===1 ? destTop+0.52*destH : destTop+destH;
-  const rows=deckRows(id);
-  const row=floor===1?rows.upper:rows.lower;
-  return destTop+((row-crop.sy)/crop.sh)*destH;
-};
-
 
 const CARRIAGE_ORDER = ["rear","residential","engineering","industrial","water","agri","medical","security","exec","loco"] as const;
 const PROP_BY_CAR:Record<string,string> = {
@@ -242,7 +215,7 @@ const carriageSprites:Record<string,HTMLImageElement> = {};
 for(const id of CARRIAGE_ORDER){
   const img = new Image();
   img.decoding = "async";
-  img.onload = ()=>{ carriageCrops[id] = measureCrop(img); carriageSprites[id] = img; };
+  img.onload = ()=>{ carriageSprites[id] = img; };
   img.src = `./assets/carriages/${id}.png`;
 }
 
@@ -928,21 +901,17 @@ export default function App(){
       /* shadow */
       ctx.fillStyle="rgba(0,0,0,0.38)";ctx.beginPath();
       ctx.ellipse(x+w/2,baseY+30,w*0.5,11,0,0,Math.PI*2);ctx.fill();
+      const isLoco=c.id==="loco";
       if(hasSprite){
         ctx.save();
-        ctx.beginPath();ctx.rect(x,y-70,w,carH+70);ctx.clip();
-        const crop=carriageCrops[c.id]||{sx:0,sy:0,sw:sprite.naturalWidth,sh:sprite.naturalHeight,edge:true,top:0};
-        ctx.drawImage(sprite,crop.sx,crop.sy,crop.sw,crop.sh,x+2,y+2,w-4,carH-4);
-        if(!crop.edge && crop.top<crop.sy){
-          // keep roof gear above the hull (e.g. the loco smokestack) at the same scale
-          const k=(carH-4)/crop.sh;
-          ctx.drawImage(sprite,crop.sx,crop.top,crop.sw,crop.sy-crop.top,x+2,y+2-(crop.sy-crop.top)*k,w-4,(crop.sy-crop.top)*k);
-        }
+        if(isLoco){ traceLocoHull(ctx,x,y,w,carH); ctx.clip(); }
+        else{ ctx.beginPath();ctx.rect(x,y,w,carH);ctx.clip(); }
+        ctx.drawImage(sprite,0,0,sprite.naturalWidth,sprite.naturalHeight,x,y,w,carH);
         if(!lit){
           ctx.fillStyle="rgba(5,8,12,0.62)";
-          ctx.fillRect(x-6,y-26,w+20,carH+32);
+          ctx.fillRect(x,y,w,carH);
         }else{
-          ctx.fillStyle=`rgba(255,176,90,${(0.05+c.power*0.03)*flick})`;
+          ctx.fillStyle=`rgba(255,176,90,${(0.04+c.power*0.025)*flick})`;
           ctx.fillRect(x,y,w,carH);
           if(brownout){
             ctx.fillStyle=`rgba(0,0,0,${0.32*(1-flick)})`;
@@ -957,7 +926,8 @@ export default function App(){
         ctx.fillStyle="rgba(236,244,248,0.72)";
         ctx.beginPath();ctx.moveTo(x+12,y-4);ctx.lineTo(x+w*0.4,y-4);ctx.lineTo(x+w*0.36,y+2);ctx.lineTo(x+8,y+2);ctx.closePath();ctx.fill();
         ctx.strokeStyle=isNear?"#ffb84d":"rgba(0,0,0,0.5)";ctx.lineWidth=isNear?3:1.5;
-        ctx.strokeRect(x,y,w,carH);
+        if(isLoco){ traceLocoHull(ctx,x,y,w,carH); ctx.stroke(); }
+        else{ ctx.strokeRect(x,y,w,carH); }
       }else{
       /* roof (2.5D top face) + snow + gear */
       ctx.fillStyle="#151c23";
@@ -1064,6 +1034,8 @@ export default function App(){
       }
       /* structural decks: solid upper-deck floor + lower floor beam, aligned to the Blender cutaway */
       {
+        ctx.save();
+        if(isLoco){ traceLocoHull(ctx,x,y,w,carH); ctx.clip(); }
         const lxh=(i*CAR_W+ladderFx(i)*CAR_W)*scale-camX;
         const hatch=15;
         const dx0=x+5, dx1=x+w-5;
@@ -1100,6 +1072,7 @@ export default function App(){
           for(let sx=a;sx<=b2+0.1;sx+=26){ctx.beginPath();ctx.moveTo(sx,railY);ctx.lineTo(sx,midY);ctx.stroke();}
           ctx.beginPath();ctx.moveTo(b2,railY);ctx.lineTo(b2,midY);ctx.stroke();
         });
+        ctx.restore();
       }
       /* ladder */
       const lxw=i*CAR_W+ladderFx(i)*CAR_W;
@@ -1121,7 +1094,8 @@ export default function App(){
         const seed=i*31+p*17;
         const floor=p%2;
         const fy=(floor?midY:lowY)-1;
-        const px=ix+16+((Math.sin(t*0.16+seed)*0.5+0.5)*(iw-32));
+        const spanW=isLoco ? (floor ? iw*0.68 : iw*0.86) : iw-32;
+        const px=ix+16+((Math.sin(t*0.16+seed)*0.5+0.5)*spanW);
         const moving=Math.abs(Math.cos(t*0.16+seed))>0.25;
         ctx.fillStyle="rgba(0,0,0,0.42)";ctx.beginPath();ctx.ellipse(px,fy+2,11,3.2,0,0,Math.PI*2);ctx.fill();
         drawPerson(ctx,px,fy,0.78*scale+0.22,{
@@ -1153,9 +1127,10 @@ export default function App(){
       ctx.fillStyle=isNear?"#ffb84d":"#cfd6da";
       ctx.font="600 12px 'IBM Plex Mono',monospace";ctx.textAlign="left";
       ctx.fillText(`${String(i+1).padStart(2,"0")} · ${c.short}${c.upgrades.some(u=>u.bought)?" ★":""}`,x+15,y+17);
-      ctx.fillStyle="rgba(0,0,0,0.6)";ctx.fillRect(x+w-74,y+7,64,7);
+      const condX=isLoco ? x+Math.min(w*0.58-64, 186) : x+w-74;
+      ctx.fillStyle="rgba(0,0,0,0.6)";ctx.fillRect(condX,y+7,64,7);
       ctx.fillStyle=c.condition>55?"#7fb069":c.condition>30?"#e09a2e":"#d95f43";
-      ctx.fillRect(x+w-73,y+8,62*c.condition/100,5);
+      ctx.fillRect(condX+1,y+8,62*c.condition/100,5);
       /* bogies + wheels + sparks */
       [x+40,x+w-40].forEach(wx=>{
         ctx.fillStyle="#141a20";ctx.fillRect(wx-30,baseY-16,60,14);
