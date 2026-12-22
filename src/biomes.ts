@@ -583,6 +583,7 @@ function drawBridgeForeground(ctx: CanvasRenderingContext2D, e: BiomeEnv, alpha:
   ctx.beginPath();
   for (let x = -offT - tb * 2; x < e.W + tb * 2; x += tb) { ctx.moveTo(x, 9); ctx.lineTo(x + tb, 32); ctx.lineTo(x + tb * 2, 9); }
   ctx.stroke();
+  ctx.restore();
 
   /* lower chord glimpsed beneath the deck, under the wheels */
   ctx.save();

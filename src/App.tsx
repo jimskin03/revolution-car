@@ -714,7 +714,7 @@ export default function App(){
             s.res.morale=clamp(s.res.morale+4);
             say("Objectives complete. The chapter turns.");
             openChapterEvent(s.chapterIdx,"climax");
-          } else if(s.distance>=ch.cap){
+          } else if(!sandboxRef.current && s.distance>=ch.cap){
             say("Time runs out. The chapter decides without you being ready.");
             openChapterEvent(s.chapterIdx,"climax");
           }
@@ -918,6 +918,8 @@ export default function App(){
     if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=W*dpr;cv.height=H*dpr;}
     const ctx=cv.getContext("2d"); if(!ctx) return;
     ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.globalAlpha=1;
+    ctx.globalCompositeOperation="source-over";
     const st=g.current; const t=performance.now()/1000;
     const distPx=st.distance*900+(st.started?0:t*26);
     const whiteout=st.weather==="whiteout"&&st.started;
@@ -925,6 +927,8 @@ export default function App(){
     const biomeEnv={W,H,distPx,distanceKm:st.distance,t,groundY:H*0.80,weather:st.weather as string,
       running:st.started&&!st.paused&&!st.over};
     drawBiomeBackground(ctx,biomeEnv);
+    ctx.globalAlpha=1;
+    ctx.globalCompositeOperation="source-over";
     /* camera */
     const trainLen=CAR_W*st.carriages.length;
     const scale=Math.min(1.12,Math.max(0.60,W/1020));
