@@ -1826,7 +1826,7 @@ export default function App(){
             className="rounded-full border border-white/15 p-1 hover:border-[var(--amber)]">
             {muted?<VolumeX size={13}/>:<Volume2 size={13}/>}
           </button>
-          <input className="hud-vol hidden w-14 md:block" type="range" min={0} max={1} step={0.01} aria-label="Volume"
+          <input className="hud-vol hidden w-14 min-[1400px]:block" type="range" min={0} max={1} step={0.01} aria-label="Volume"
             value={muted?0:vol}
             onChange={e=>{const v=Number(e.target.value); setVol(v); setMuted(false); sound.setMuted(false); sound.setVolume(v); sound.unlock();}}/>
           <button type="button" role="switch" aria-checked={sandbox} aria-label="Sandbox mode" data-testid="hud-sandbox"
