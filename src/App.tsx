@@ -223,10 +223,12 @@ function measureCrop(img:HTMLImageElement):SpriteCrop{
     return {sx:left,sy:top,sw:right-left+1,sh:bot-top+1,edge:false,top:minY};
   }catch{ return full; }
 }
+/* Concept-art cutaways (GB-31) fill the whole car box (x, y, w, carH); feet stand on the painted
+   mezzanine (≈0.52) and the painted lower floor (≈0.945), just above the bottom hull rim. */
 const deckScreenY=(id:string,floor:number,y:number,carH:number)=>{
-  const destTop=y+2, destH=carH-4;
+  const destTop=y, destH=carH;
   const crop=carriageCrops[id];
-  if(!crop||crop.edge) return floor===1 ? destTop+0.52*destH : destTop+destH;
+  if(!crop||crop.edge) return floor===1 ? destTop+0.52*destH : destTop+0.945*destH;
   const rows=deckRows(id);
   const row=floor===1?rows.upper:rows.lower;
   return destTop+((row-crop.sy)/crop.sh)*destH;
@@ -950,7 +952,9 @@ export default function App(){
 
     st.carriages.forEach((c,i)=>{
       const bob=Math.sin(t*6.5+i*1.3)*1.1;
-      const x=i*CAR_W*scale-camX+7,w=CAR_W*scale-14,y=carY+bob;
+      /* cars touch edge to edge: each cutaway fills its whole slot, no gaps between carriages */
+      const x=i*CAR_W*scale-camX,w=CAR_W*scale,y=carY+bob;
+      const isLoco=c.id==="loco";
       if(x+w<-60||x>W+60)return;
       const isNear=i===camNear&&st.started;
       const lit=c.power>0;
@@ -966,33 +970,45 @@ export default function App(){
       if(hasSprite){
         ctx.save();
         ctx.beginPath();ctx.rect(x,y-70,w,carH+70);ctx.clip();
-        const crop=carriageCrops[c.id]||{sx:0,sy:0,sw:sprite.naturalWidth,sh:sprite.naturalHeight,edge:true,top:0};
-        ctx.drawImage(sprite,crop.sx,crop.sy,crop.sw,crop.sh,x+2,y+2,w-4,carH-4);
-        if(!crop.edge && crop.top<crop.sy){
-          // keep roof gear above the hull (e.g. the loco smokestack) at the same scale
-          const k=(carH-4)/crop.sh;
-          ctx.drawImage(sprite,crop.sx,crop.top,crop.sw,crop.sy-crop.top,x+2,y+2-(crop.sy-crop.top)*k,w-4,(crop.sy-crop.top)*k);
-        }
+        /* 100% edge-to-edge: the whole sprite fills the whole car box, no inset, no auto-crop */
+        ctx.drawImage(sprite,0,0,sprite.naturalWidth,sprite.naturalHeight,x,y,w,carH);
+        ctx.restore();
+        /* tint overlays on an offscreen copy, masked to the sprite alpha, so the loco's transparent sloped nose stays clear */
+        const oc=document.createElement("canvas");
+        oc.width=Math.max(1,Math.ceil(w)+2);oc.height=Math.max(1,Math.ceil(carH)+2);
+        const octx=oc.getContext("2d");
+        if(octx){
+        octx.drawImage(sprite,0,0,sprite.naturalWidth,sprite.naturalHeight,0,0,w,carH);
+        octx.globalCompositeOperation="source-atop";
         if(!lit){
-          ctx.fillStyle="rgba(5,8,12,0.62)";
-          ctx.fillRect(x-6,y-26,w+20,carH+32);
+          octx.fillStyle="rgba(5,8,12,0.62)";
+          octx.fillRect(0,0,w,carH);
         }else{
-          ctx.fillStyle=`rgba(255,176,90,${(0.05+c.power*0.03)*flick})`;
-          ctx.fillRect(x,y,w,carH);
+          octx.fillStyle=`rgba(255,176,90,${(0.05+c.power*0.03)*flick})`;
+          octx.fillRect(0,0,w,carH);
           if(brownout){
-            ctx.fillStyle=`rgba(0,0,0,${0.32*(1-flick)})`;
-            ctx.fillRect(x,y,w,carH);
+            octx.fillStyle=`rgba(0,0,0,${0.32*(1-flick)})`;
+            octx.fillRect(0,0,w,carH);
           }
         }
         if(c.condition<42){
-          ctx.fillStyle=`rgba(150,42,24,${(42-c.condition)/160})`;
-          ctx.fillRect(x,y,w,carH);
+          octx.fillStyle=`rgba(150,42,24,${(42-c.condition)/160})`;
+          octx.fillRect(0,0,w,carH);
         }
-        ctx.restore();
+                octx.globalCompositeOperation="source-over";
+        ctx.drawImage(oc,x,y);
+        }
         ctx.fillStyle="rgba(236,244,248,0.72)";
         ctx.beginPath();ctx.moveTo(x+12,y-4);ctx.lineTo(x+w*0.4,y-4);ctx.lineTo(x+w*0.36,y+2);ctx.lineTo(x+8,y+2);ctx.closePath();ctx.fill();
         ctx.strokeStyle=isNear?"#ffb84d":"rgba(0,0,0,0.5)";ctx.lineWidth=isNear?3:1.5;
-        ctx.strokeRect(x,y,w,carH);
+        if(isLoco){
+          /* follow the loco silhouette: flat roof, sloped armoured nose, snowplow — no square box */
+          const px=(u:number)=>x+u/960*w, py=(v:number)=>y+v/570*carH;
+          ctx.beginPath();ctx.moveTo(x,y+carH);ctx.lineTo(x,y);ctx.lineTo(px(594),py(0));
+          ctx.quadraticCurveTo(px(700),py(60),px(760),py(150));
+          ctx.quadraticCurveTo(px(850),py(300),px(925),py(500));
+          ctx.lineTo(px(959),py(569));ctx.lineTo(x,y+carH);ctx.stroke();
+        }else ctx.strokeRect(x,y,w,carH);
       }else{
       /* roof (2.5D top face) + snow + gear */
       ctx.fillStyle="#151c23";
@@ -1075,7 +1091,7 @@ export default function App(){
       drawProps(ctx,c,ix,iy,iw,ih,midY,t,lit);
       }
       /* Nose is the right end: steam drifts back toward the rear, headlight throws forward. */
-      if(c.id==="loco"){
+      if(c.id==="loco"&&!hasSprite){
         const stackX=x+w-30;
         ctx.fillStyle="#12181f";ctx.fillRect(stackX-12,y-50,24,34);
         ctx.fillStyle="#2c353e";ctx.fillRect(stackX-15,y-54,30,7);
@@ -1097,8 +1113,9 @@ export default function App(){
           ctx.fillStyle=`rgba(60,62,64,${0.30*(1-ph)})`;
           ctx.beginPath();ctx.arc(x+w*0.55-ph*70,y-30-ph*44,6+ph*16,0,Math.PI*2);ctx.fill();}
       }
-      /* structural decks: solid upper-deck floor + lower floor beam, aligned to the Blender cutaway */
-      {
+      /* structural decks: solid upper-deck floor + lower floor beam, aligned to the Blender cutaway.
+         Concept-art sprites already paint their own mezzanine slabs, floors and railings, so skip these there. */
+      if(!hasSprite){
         const lxh=(i*CAR_W+ladderFx(i)*CAR_W)*scale-camX;
         const hatch=15;
         const dx0=x+5, dx1=x+w-5;
@@ -1136,15 +1153,17 @@ export default function App(){
           ctx.beginPath();ctx.moveTo(b2,railY);ctx.lineTo(b2,midY);ctx.stroke();
         });
       }
-      /* ladder */
+      /* ladder (painted into the concept-art sprites) */
       const lxw=i*CAR_W+ladderFx(i)*CAR_W;
       const lx=lxw*scale-camX;
+      if(!hasSprite){
       ctx.strokeStyle=lit?"#a8845a":"#46525c";ctx.lineWidth=3;
       ctx.beginPath();ctx.moveTo(lx-8,midY);ctx.lineTo(lx-8,lowY);ctx.stroke();
       ctx.beginPath();ctx.moveTo(lx+8,midY);ctx.lineTo(lx+8,lowY);ctx.stroke();
       ctx.lineWidth=2.2;
       for(let rY=midY+9;rY<lowY-3;rY+=11){
         ctx.beginPath();ctx.moveTo(lx-8,rY);ctx.lineTo(lx+8,rY);ctx.stroke();
+      }
       }
       if(isNear&&camNearLadder&&st.started){
         ctx.fillStyle="#ffb84d";ctx.font="600 11px 'IBM Plex Mono',monospace";ctx.textAlign="center";
@@ -1188,9 +1207,10 @@ export default function App(){
       ctx.fillStyle=isNear?"#ffb84d":"#cfd6da";
       ctx.font="600 12px 'IBM Plex Mono',monospace";ctx.textAlign="left";
       ctx.fillText(`${String(i+1).padStart(2,"0")} · ${c.short}${c.upgrades.some(u=>u.bought)?" ★":""}`,x+15,y+17);
-      ctx.fillStyle="rgba(0,0,0,0.6)";ctx.fillRect(x+w-74,y+7,64,7);
+      const cbx=isLoco?x+w*0.60-70:x+w-74;
+      ctx.fillStyle="rgba(0,0,0,0.6)";ctx.fillRect(cbx,y+7,64,7);
       ctx.fillStyle=c.condition>55?"#7fb069":c.condition>30?"#e09a2e":"#d95f43";
-      ctx.fillRect(x+w-73,y+8,62*c.condition/100,5);
+      ctx.fillRect(cbx+1,y+8,62*c.condition/100,5);
       /* bogies + wheels + sparks */
       [x+40,x+w-40].forEach(wx=>{
         ctx.fillStyle="#141a20";ctx.fillRect(wx-30,baseY-16,60,14);
@@ -1209,9 +1229,8 @@ export default function App(){
       });
       /* coupling + door frame (foreground depth) */
       if(i<st.carriages.length-1){
-        ctx.fillStyle="#0b0f14";ctx.fillRect(x+w,y+carH-52,16,10);
-        ctx.fillStyle="rgba(10,14,18,0.92)";ctx.fillRect(x+w-3,y+22,9,carH-40);
-        ctx.fillStyle="rgba(255,184,77,0.5)";ctx.fillRect(x+w-3,y+22,2,carH-40);
+        ctx.fillStyle="rgba(10,14,18,0.92)";ctx.fillRect(x+w-4,y+22,8,carH-40);
+        ctx.fillStyle="rgba(255,184,77,0.5)";ctx.fillRect(x+w-1,y+22,2,carH-40);
       }
     });
 
