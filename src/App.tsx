@@ -52,6 +52,10 @@ function initialCarriages():Carriage[]{
   const up=(a:[string,string,number],b:[string,string,number]):Upgrade[]=>[
     {name:a[0],desc:a[1],cost:a[2],bought:false},{name:b[0],desc:b[1],cost:b[2],bought:false}];
   return [
+    {id:"security",name:"Security — Detention",short:"SEC",pop:650,condition:76,power:1,color:"#2c3138",glow:"#b8c4cc",
+     desc:"Policing, checkpoints between classes, and cells that are never quite empty.",
+     action:{label:"Patrol the corridors",detail:"Order rises. So does resentment",cost:{},gain:{order:8,morale:-4},faction:{directorate:5,rear:-6,commons:-3}},
+     upgrades:up(["Civilian liaison officers","Order with less fear",16],["Restorative justice wing","Fewer cells, more mediation",22])},
     {id:"rear",name:"Rear Compartments",short:"REAR",pop:1120,condition:44,power:0,color:"#322c30",glow:"#c98a7a",
      desc:"Overcrowded bunks near the tail. Many here have never seen the front of their own train.",
      action:{label:"Open the heating vents",detail:"Send executive heat to the rear",cost:{heat:8},gain:{morale:8},faction:{rear:10,directorate:-6,commons:4}},
@@ -80,10 +84,6 @@ function initialCarriages():Carriage[]{
      desc:"Treatment, medicine, disease control. The queue outside never shortens.",
      action:{label:"Open the wards to all classes",detail:"Treat whoever is sickest first",cost:{medicine:8},gain:{morale:6},faction:{commons:6,rear:7,directorate:-5}},
      upgrades:up(["Pharmacy still","Medicine brewed aboard, slowly",18],["Isolation ward","Outbreaks contained before they spread",24])},
-    {id:"security",name:"Security — Detention",short:"SEC",pop:650,condition:76,power:1,color:"#2c3138",glow:"#b8c4cc",
-     desc:"Policing, checkpoints between classes, and cells that are never quite empty.",
-     action:{label:"Patrol the corridors",detail:"Order rises. So does resentment",cost:{},gain:{order:8,morale:-4},faction:{directorate:5,rear:-6,commons:-3}},
-     upgrades:up(["Civilian liaison officers","Order with less fear",16],["Restorative justice wing","Fewer cells, more mediation",22])},
     {id:"exec",name:"Executive — Command",short:"EXEC",pop:420,condition:88,power:2,color:"#33302a",glow:"#e8d9a8",
      desc:"Heated salons, administration, political influence. The council died here. Nobody will say how.",
      action:{label:"Address the train",detail:"Broadcast to every carriage",cost:{food:3},gain:{morale:7,order:3},faction:{commons:3,rear:2,directorate:-2}},
@@ -232,7 +232,7 @@ const deckScreenY=(id:string,floor:number,y:number,carH:number)=>{
 };
 
 
-const CARRIAGE_ORDER = ["rear","residential","engineering","industrial","water","agri","medical","security","exec","loco"] as const;
+const CARRIAGE_ORDER = ["security","rear","residential","engineering","industrial","water","agri","medical","exec","loco"] as const;
 const PROP_BY_CAR:Record<string,string> = {
   loco:"reactor-core", exec:"council-table", security:"security-console", medical:"med-bed",
   agri:"hydro-rack", water:"water-tank", industrial:"cargo-crate", engineering:"workshop-gear",
@@ -257,6 +257,7 @@ interface GState{
   flags:Record<string,boolean>; policies:Record<PolicyKey,string>; policyCd:number;
   weather:Weather; weatherT:number; nextEventIn:number; log:string[]; time:number;
   throttle:number; throttleCur:number; resumeThrottle:number; stopLeft:number; steamT:number;
+  health:number; // crew & passenger health, 0-100 (drains while stopped in normal mode)
   counters:{actions:number;repairs:number;upgrades:number;talks:number};
 }
 function freshState():GState{
@@ -275,6 +276,7 @@ function freshState():GState{
     weather:"snow",weatherT:40,nextEventIn:55,
     log:["Day 1 — You take command of the Meridian."],time:0,
     throttle:1,throttleCur:1,resumeThrottle:1,stopLeft:0,steamT:0,
+    health:100,
     counters:{actions:0,repairs:0,upgrades:0,talks:0},
   };
 }
@@ -300,6 +302,7 @@ const THROTTLES:{v:number;label:string;name:string}[]=[
   {v:1.65,label:"FAST",name:"Fast"},
 ];
 const STOP_AUTO_RESUME=300; // seconds
+const STOP_HEALTH_DRAIN_PER_SEC=10/60; // normal mode: -10% health per minute while stopped
 const fmtClock=(sec:number)=>{ const t=Math.max(0,Math.ceil(sec)); return `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`; };
 
 function applySandboxSustain(s:GState,dt:number,snap=false){
@@ -317,6 +320,7 @@ function applySandboxSustain(s:GState,dt:number,snap=false){
     if(s.factions[kk]<SANDBOX_FACTION_FLOOR) s.factions[kk]=clamp(s.factions[kk]+(SANDBOX_FACTION_FLOOR-s.factions[kk])*k);
   }
   if(s.pop<SANDBOX_POP_FLOOR) s.pop=SANDBOX_POP_FLOOR;
+  if(s.health<100) s.health=snap?100:Math.min(100,s.health+(100-s.health)*k+dt*2);
 }
 const ladderFx=(i:number)=>i%2===0?0.84:0.16;
 
@@ -653,6 +657,10 @@ export default function App(){
         s.throttleCur+=gap*(1-Math.exp(-dt*0.9));
         if(Math.abs(s.throttle-s.throttleCur)<0.004) s.throttleCur=s.throttle;
         s.steamT+=dt*s.throttleCur;
+        /* stopped in normal mode: everyone loses 10% health per minute */
+        if(s.throttle===0 && !sandboxRef.current){
+          s.health=clamp(s.health-dt*STOP_HEALTH_DRAIN_PER_SEC);
+        }
         const speed=(0.075+0.115*eff(loco))*(s.speedBoost>0?1.7:1)*weatherSpeed*(1+0.12*up("loco",1))*s.throttleCur;
         s.pace=speed; paceNow=speed;
         s.distance+=speed*dt;
@@ -695,6 +703,7 @@ export default function App(){
         else if(s.pop<5200) s.over="Too many bunks stand empty. There are no longer enough hands to run a civilisation, only enough to mourn one.";
         else if(s.res.order<=1) s.over="The couplings were cut in the night. By dawn the Meridian was three trains, then none.";
         else if(s.res.morale<=1) s.over="No one reported for their shift. Then no one reported for anything. A train of 8,000 people, silent.";
+        else if(s.health<=0) s.over="The Meridian stood still too long. The cold came through the hull, and one by one the people aboard stopped waking.";
         /* story progression — hold a new card until the floating one clears */
         if(!s.over && !eventRef.current && s.phase==="objectives"){
           const ch=CHAPTERS[s.chapterIdx];
@@ -1856,12 +1865,12 @@ export default function App(){
       </main>
 
       <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-wrap items-start justify-between gap-2" style={{paddingTop:"var(--safe-area-inset-top)"}}>
-        <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-2 py-1 shadow-lg backdrop-blur">
+        <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-white/15 bg-black/60 px-2 py-1 shadow-lg backdrop-blur">
           <TrainFront size={14} className="shrink-0 text-[var(--amber)]"/>
           <div className="min-w-0 leading-none">
             <div className="truncate font-cond text-[13px] font-bold tracking-wide">CH {Math.min(s.chapterIdx,4)+1} · DAY {s.day}</div>
             <div className="truncate font-mono2 text-[10px] text-[var(--muted)]">
-              {s.distance.toFixed(1)} km · {s.started&&s.pace>0?`${paceKmh} km/h`:"pace —"} · <WeatherIcon size={10} className="inline"/> {weatherInfo.temp}
+              {s.distance.toFixed(1)} km · {s.started?(s.pace>0||s.throttle===0?`${paceKmh} km/h`:"pace —"):"pace —"} · <WeatherIcon size={10} className="inline"/> {weatherInfo.temp}
               {totalPower>16&&!sandbox?" · BROWNOUT":""}
             </div>
           </div>
@@ -1876,7 +1885,7 @@ export default function App(){
             className="rounded-full border border-white/15 p-1 hover:border-[var(--amber)]">
             {muted?<VolumeX size={13}/>:<Volume2 size={13}/>}
           </button>
-          <input className="hud-vol w-14" type="range" min={0} max={1} step={0.01} aria-label="Volume"
+          <input className="hud-vol hidden w-14 md:block" type="range" min={0} max={1} step={0.01} aria-label="Volume"
             value={muted?0:vol}
             onChange={e=>{const v=Number(e.target.value); setVol(v); setMuted(false); sound.setMuted(false); sound.setVolume(v); sound.unlock();}}/>
           <button type="button" role="switch" aria-checked={sandbox} aria-label="Sandbox mode" data-testid="hud-sandbox"
@@ -1896,7 +1905,7 @@ export default function App(){
                   data-testid={`throttle-${th.label}`}
                   onClick={()=>setThrottle(th.v)}
                   className={`rounded-full px-1.5 py-0.5 font-mono2 text-[10px] font-semibold tracking-wide tabular-nums transition-colors ${active?(th.v===0?"bg-[var(--red)] text-white":"bg-[var(--amber)] text-black"):"text-[var(--muted)] hover:text-[var(--paper)]"}`}>
-                  {stopped?`STOP · ${fmtClock(s.stopLeft)}`:th.label}
+                  {stopped?(sandbox?`STOP · ${fmtClock(s.stopLeft)}`:`STOP · ${fmtClock(s.stopLeft)}`):th.label}
                 </button>
               );
             })}
@@ -1915,6 +1924,11 @@ export default function App(){
               );
             })}
           </div>
+          <div title="Crew & passenger health" data-testid="hud-health"
+            className={`flex items-center gap-1 rounded-full border bg-black/60 px-1.5 py-0.5 backdrop-blur ${s.health<25?"danger-pulse border-[var(--red)]":s.health<60?"border-[var(--amber)]/70":"border-white/15"}`}>
+            <HeartPulse size={12} className={s.health<25?"text-[var(--red)]":s.health<60?"text-[var(--amber)]":"text-[var(--muted)]"}/>
+            <span className={`font-mono2 text-[11px] font-semibold ${s.health<25?"text-[var(--red)]":s.health<60?"text-[var(--amber)]":""}`}>{Math.round(s.health)}</span>
+          </div>
           <button aria-label={drawer?"Close command drawer":"Open command drawer"} title="Command drawer (Tab)"
             onClick={()=>setDrawer(d=>!d)}
             className={`flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-mono2 backdrop-blur ${drawer?"border-[var(--amber)] bg-[#241b0e] text-[var(--amber)]":"border-white/15 bg-black/60 hover:border-[var(--amber)]"}`}>
@@ -1930,6 +1944,14 @@ export default function App(){
           style={{top:"calc(3.4rem + var(--safe-area-inset-top))"}}>
           <ScrollText size={11} className="mr-1 inline"/>{objectivesDone}/{chapter.objectives.length} · {nextObjective.label}
         </button>
+      )}
+
+      {s.started&&!s.over&&s.throttle===0&&(
+        <div data-testid="stop-badge"
+          className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded border px-2 py-1 font-mono2 text-[10px] tracking-wider backdrop-blur ${sandbox?"border-emerald-300/60 bg-black/65 text-emerald-200":"danger-pulse border-[var(--red)] bg-[#2a0d0d]/80 text-[#ffb3a8]"}`}
+          style={{top:"calc(5.6rem + var(--safe-area-inset-top))"}}>
+          {sandbox?`STOPPED · SAFE · AUTO ${fmtClock(s.stopLeft)}`:`FREEZING -10%/m · HP ${Math.round(s.health)} · AUTO ${fmtClock(s.stopLeft)}`}
+        </div>
       )}
 
       {flash&&s.started&&!dialogue&&(
