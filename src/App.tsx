@@ -182,6 +182,55 @@ const POLICIES:{key:PolicyKey;name:string;options:{id:string;label:string;desc:s
 
 /* ================= state ================= */
 const GOAL_KM=60, CAR_W=380;
+/* Carriage cutaways are drawn into the interior box (x+2, y+2, w-4, carH-4).
+   Edge-to-edge renders (GB-17): lower floor at the bottom edge (1.0), upper mezzanine at 0.52 of the image.
+   Legacy renders carry transparent margins, baked wheels and (loco) a smokestack, so their hull is
+   measured at load and cropped to fill the same box; their deck rows are mapped through that crop. */
+const DECK_ROWS:Record<string,{upper:number;lower:number}>={
+  rear:{upper:189,lower:276}, residential:{upper:189,lower:274}, engineering:{upper:200,lower:276},
+  industrial:{upper:198,lower:285}, water:{upper:189,lower:287}, agri:{upper:188,lower:282},
+  medical:{upper:194,lower:295}, security:{upper:196,lower:274}, exec:{upper:192,lower:284},
+  loco:{upper:222,lower:283},
+};
+const deckRows=(id:string)=>DECK_ROWS[id]||{upper:190,lower:282};
+interface SpriteCrop { sx:number; sy:number; sw:number; sh:number; edge:boolean; top:number }
+const carriageCrops:Record<string,SpriteCrop> = {};
+function measureCrop(img:HTMLImageElement):SpriteCrop{
+  const W=img.naturalWidth,H=img.naturalHeight;
+  const full:SpriteCrop={sx:0,sy:0,sw:W,sh:H,edge:true,top:0};
+  try{
+    const c=document.createElement("canvas");c.width=W;c.height=H;
+    const cx=c.getContext("2d"); if(!cx) return full;
+    cx.drawImage(img,0,0);
+    const d=cx.getImageData(0,0,W,H).data;
+    const rowCount=new Array(H).fill(0);
+    let minX=W,minY=H,maxX=-1,maxY=-1;
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+      if(d[(y*W+x)*4+3]>40){ rowCount[y]++; if(x<minX)minX=x; if(x>maxX)maxX=x; if(y<minY)minY=y; if(y>maxY)maxY=y; }
+    }
+    if(maxX<0) return full;
+    const edge=minX<=W*0.02 && minY<=H*0.02 && maxX>=W*0.98-1 && maxY>=H*0.98-1;
+    if(edge) return full;
+    let top=minY, bot=maxY;
+    for(let y=0;y<H;y++) if(rowCount[y]>W*0.45){ top=y; break; }
+    for(let y=H-1;y>=0;y--) if(rowCount[y]>W*0.45){ bot=y; break; }
+    let left=W,right=-1;
+    for(let y=top;y<=bot;y++)for(let x=0;x<W;x++){
+      if(d[(y*W+x)*4+3]>40){ if(x<left)left=x; if(x>right)right=x; }
+    }
+    if(right<left||bot<=top) return full;
+    return {sx:left,sy:top,sw:right-left+1,sh:bot-top+1,edge:false,top:minY};
+  }catch{ return full; }
+}
+const deckScreenY=(id:string,floor:number,y:number,carH:number)=>{
+  const destTop=y+2, destH=carH-4;
+  const crop=carriageCrops[id];
+  if(!crop||crop.edge) return floor===1 ? destTop+0.52*destH : destTop+destH;
+  const rows=deckRows(id);
+  const row=floor===1?rows.upper:rows.lower;
+  return destTop+((row-crop.sy)/crop.sh)*destH;
+};
+
 
 const CARRIAGE_ORDER = ["rear","residential","engineering","industrial","water","agri","medical","security","exec","loco"] as const;
 const PROP_BY_CAR:Record<string,string> = {
@@ -193,7 +242,7 @@ const carriageSprites:Record<string,HTMLImageElement> = {};
 for(const id of CARRIAGE_ORDER){
   const img = new Image();
   img.decoding = "async";
-  img.onload = ()=>{ carriageSprites[id] = img; };
+  img.onload = ()=>{ carriageCrops[id] = measureCrop(img); carriageSprites[id] = img; };
   img.src = `./assets/carriages/${id}.png`;
 }
 
@@ -447,6 +496,8 @@ export default function App(){
   const [tab,setTab]=useState<"car"|"story"|"decrees"|"factions">("car");
   const [flash,setFlash]=useState("");
   const [drawer,setDrawer]=useState(false);
+  const [eventMin,setEventMin]=useState(false);
+  const [eventBodyOpen,setEventBodyOpen]=useState(false);
   const [autoToast,setAutoToast]=useState("");
   const [vol,setVol]=useState(sound.volume);
   const [muted,setMuted]=useState(sound.muted);
@@ -472,6 +523,7 @@ export default function App(){
     eventDeadlineRef.current=performance.now()+20000;
     eventLeftRef.current=20;
     setEvent({ev, kind});
+    setEventBodyOpen(false);
     sound.unlock();
     sound.play("alert");
   },[]);
@@ -931,6 +983,7 @@ export default function App(){
     const carH=Math.min(300,H*0.62)*scale+64;
     const carY=baseY-carH;
     const floorY=[baseY-16,carY+carH*0.54]; // lower, upper feet lines
+    const deckFeet=(id:string,floor:number,bob=0)=>deckScreenY(id,floor,carY+bob,carH);
     /* track */
     ctx.fillStyle="#232a30";ctx.fillRect(0,baseY+18,W,8);
     ctx.fillStyle="#4a545e";ctx.fillRect(0,baseY+15,W,3);
@@ -955,7 +1008,8 @@ export default function App(){
       const lit=c.power>0;
       const flick=brownout?0.72+0.28*Math.abs(Math.sin(t*23+i*7)):1;
       const ix=x+11,iy=y+26,iw=w-22,ih=carH-44;
-      const midY=floorY[1]+bob;
+      const midY=deckFeet(c.id,1,bob);
+      const lowY=deckFeet(c.id,0,bob);
       const sprite=carriageSprites[c.id];
       const hasSprite=!!(sprite&&sprite.complete&&sprite.naturalWidth>0);
       /* shadow */
@@ -963,8 +1017,14 @@ export default function App(){
       ctx.ellipse(x+w/2,baseY+30,w*0.5,11,0,0,Math.PI*2);ctx.fill();
       if(hasSprite){
         ctx.save();
-        ctx.beginPath();ctx.rect(x-6,y-26,w+20,carH+32);ctx.clip();
-        ctx.drawImage(sprite,x-8,y-24,w+22,carH+28);
+        ctx.beginPath();ctx.rect(x,y-70,w,carH+70);ctx.clip();
+        const crop=carriageCrops[c.id]||{sx:0,sy:0,sw:sprite.naturalWidth,sh:sprite.naturalHeight,edge:true,top:0};
+        ctx.drawImage(sprite,crop.sx,crop.sy,crop.sw,crop.sh,x+2,y+2,w-4,carH-4);
+        if(!crop.edge && crop.top<crop.sy){
+          // keep roof gear above the hull (e.g. the loco smokestack) at the same scale
+          const k=(carH-4)/crop.sh;
+          ctx.drawImage(sprite,crop.sx,crop.top,crop.sw,crop.sy-crop.top,x+2,y+2-(crop.sy-crop.top)*k,w-4,(crop.sy-crop.top)*k);
+        }
         if(!lit){
           ctx.fillStyle="rgba(5,8,12,0.62)";
           ctx.fillRect(x-6,y-26,w+20,carH+32);
@@ -1089,14 +1149,53 @@ export default function App(){
           ctx.fillStyle=`rgba(60,62,64,${0.30*(1-ph)})`;
           ctx.beginPath();ctx.arc(x+w*0.55-ph*70,y-30-ph*44,6+ph*16,0,Math.PI*2);ctx.fill();}
       }
+      /* structural decks: solid upper-deck floor + lower floor beam, aligned to the Blender cutaway */
+      {
+        const lxh=(i*CAR_W+ladderFx(i)*CAR_W)*scale-camX;
+        const hatch=15;
+        const dx0=x+5, dx1=x+w-5;
+        const drawDeck=(fy:number,thick:number,upper:boolean)=>{
+          const spans:[number,number][]=upper?[[dx0,Math.max(dx0,lxh-hatch)],[Math.min(dx1,lxh+hatch),dx1]]:[[dx0,dx1]];
+          const sh=ctx.createLinearGradient(0,fy+thick,0,fy+thick+(upper?26:10));
+          sh.addColorStop(0,upper?"rgba(0,0,0,0.55)":"rgba(0,0,0,0.45)");sh.addColorStop(1,"rgba(0,0,0,0)");
+          ctx.fillStyle=sh;
+          spans.forEach(([a,b2])=>{ if(b2>a) ctx.fillRect(a,fy+thick,b2-a,upper?26:10); });
+          spans.forEach(([a,b2])=>{
+            if(b2<=a) return;
+            ctx.fillStyle=lit?"#1c1712":"#0d1115";ctx.fillRect(a,fy,b2-a,thick);
+            ctx.fillStyle=lit?(upper?"#8a6a42":"#6e5536"):"#2c353e";ctx.fillRect(a,fy,b2-a,2.6);
+            ctx.fillStyle="rgba(255,226,170,0.28)";ctx.fillRect(a,fy,b2-a,0.9);
+            ctx.strokeStyle="rgba(0,0,0,0.45)";ctx.lineWidth=1;
+            for(let sx=a+14;sx<b2-4;sx+=18){ctx.beginPath();ctx.moveTo(sx,fy+0.4);ctx.lineTo(sx,fy+2.6);ctx.stroke();}
+            ctx.fillStyle=lit?"#b08a55":"#46525c";
+            for(let sx=a+7;sx<b2-3;sx+=22){ctx.beginPath();ctx.arc(sx,fy+thick*0.62,1.3,0,Math.PI*2);ctx.fill();}
+            ctx.fillStyle=c.color;ctx.globalAlpha=lit?0.55:0.35;ctx.fillRect(a,fy+thick-1.6,b2-a,1.6);ctx.globalAlpha=1;
+          });
+          if(upper){
+            ctx.fillStyle=lit?"#c9a86a":"#5a6670";
+            [lxh-hatch,lxh+hatch].forEach(hx=>{ if(hx>dx0&&hx<dx1) ctx.fillRect(hx-1.5,fy-1,3,thick+2); });
+          }
+        };
+        drawDeck(lowY,7,false);
+        drawDeck(midY,9,true);
+        const railY=midY-17;
+        ctx.strokeStyle=lit?"rgba(201,168,106,0.75)":"rgba(110,124,134,0.6)";ctx.lineWidth=1.4;
+        [[dx0+4,lxh-hatch-3],[lxh+hatch+3,dx1-4]].forEach(([a,b2])=>{
+          if(b2-a<8) return;
+          ctx.beginPath();ctx.moveTo(a,railY);ctx.lineTo(b2,railY);ctx.stroke();
+          ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(a,railY+8);ctx.lineTo(b2,railY+8);ctx.stroke();ctx.lineWidth=1.4;
+          for(let sx=a;sx<=b2+0.1;sx+=26){ctx.beginPath();ctx.moveTo(sx,railY);ctx.lineTo(sx,midY);ctx.stroke();}
+          ctx.beginPath();ctx.moveTo(b2,railY);ctx.lineTo(b2,midY);ctx.stroke();
+        });
+      }
       /* ladder */
       const lxw=i*CAR_W+ladderFx(i)*CAR_W;
       const lx=lxw*scale-camX;
       ctx.strokeStyle=lit?"#a8845a":"#46525c";ctx.lineWidth=3;
-      ctx.beginPath();ctx.moveTo(lx-8,midY);ctx.lineTo(lx-8,floorY[0]+bob);ctx.stroke();
-      ctx.beginPath();ctx.moveTo(lx+8,midY);ctx.lineTo(lx+8,floorY[0]+bob);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(lx-8,midY);ctx.lineTo(lx-8,lowY);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(lx+8,midY);ctx.lineTo(lx+8,lowY);ctx.stroke();
       ctx.lineWidth=2.2;
-      for(let rY=midY+9;rY<floorY[0]+bob-3;rY+=11){
+      for(let rY=midY+9;rY<lowY-3;rY+=11){
         ctx.beginPath();ctx.moveTo(lx-8,rY);ctx.lineTo(lx+8,rY);ctx.stroke();
       }
       if(isNear&&camNearLadder&&st.started){
@@ -1108,9 +1207,10 @@ export default function App(){
       for(let p=0;p<crowdN;p++){
         const seed=i*31+p*17;
         const floor=p%2;
-        const fy=(floor?midY:floorY[0]+bob)-1;
+        const fy=(floor?midY:lowY)-1;
         const px=ix+16+((Math.sin(t*0.16+seed)*0.5+0.5)*(iw-32));
         const moving=Math.abs(Math.cos(t*0.16+seed))>0.25;
+        ctx.fillStyle="rgba(0,0,0,0.42)";ctx.beginPath();ctx.ellipse(px,fy+2,11,3.2,0,0,Math.PI*2);ctx.fill();
         drawPerson(ctx,px,fy,0.78*scale+0.22,{
           coat:["#6a5a48","#4a5a66","#7a5040","#55664c","#8a8074","#5c4a5e"][p%6],
           skin:["#d8b596","#8a5c3c","#e8c8a8","#a06844"][p%4],
@@ -1119,12 +1219,13 @@ export default function App(){
       }
       for(const n of st.npcs.filter(n=>n.car===c.id)){
         const nx=n.x*scale-camX;
-        const fy=(n.floor===1?midY:floorY[0]+bob)-1;
+        const fy=(n.floor===1?midY:lowY)-1;
         const isTalkTarget=camNpc?.id===n.id&&st.started;
         if(isTalkTarget){
           ctx.fillStyle="rgba(255,184,77,0.18)";
           ctx.beginPath();ctx.ellipse(nx,fy+3,20,6,0,0,Math.PI*2);ctx.fill();
         }
+        ctx.fillStyle="rgba(0,0,0,0.45)";ctx.beginPath();ctx.ellipse(nx,fy+2,13,3.6,0,0,Math.PI*2);ctx.fill();
         drawPerson(ctx,nx,fy,0.92*scale+0.26,{coat:n.coat,skin:n.skin,hair:n.hair,hairStyle:n.hairStyle},
           n.dir,n.pauseT>0?0:n.phase,false,lit);
         if(n.leader||isTalkTarget){
@@ -1169,15 +1270,18 @@ export default function App(){
     /* player inside the train */
     if(st.started){
       const px=st.playerX*scale-camX;
-      let py=floorY[st.floor]-1;
+      const pIdx=clamp(Math.floor(st.playerX/CAR_W),0,st.carriages.length-1);
+      const pBob=Math.sin(t*6.5+pIdx*1.3)*1.1;
+      const pDeck=(f:number)=>deckFeet(st.carriages[pIdx].id,f,pBob);
+      let py=pDeck(st.floor)-1;
       if(st.climb){
         const e=st.climb.t<0.5?2*st.climb.t*st.climb.t:1-Math.pow(-2*st.climb.t+2,2)/2;
-        py=floorY[st.climb.from]+(floorY[st.climb.to]-floorY[st.climb.from])*e-1;
+        py=pDeck(st.climb.from)+(pDeck(st.climb.to)-pDeck(st.climb.from))*e-1;
       }
       const glow=ctx.createRadialGradient(px,py-42,4,px,py-42,96);
       glow.addColorStop(0,"rgba(255,184,77,0.32)");glow.addColorStop(1,"rgba(255,184,77,0)");
       ctx.fillStyle=glow;ctx.beginPath();ctx.arc(px,py-42,96,0,Math.PI*2);ctx.fill();
-      ctx.fillStyle="rgba(0,0,0,0.45)";ctx.beginPath();ctx.ellipse(px,py+4,18,5,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle="rgba(0,0,0,0.5)";ctx.beginPath();ctx.ellipse(px,py+2,19,4.6,0,0,Math.PI*2);ctx.fill();
       drawPerson(ctx,px,py,1.28*scale+0.42,{coat:"#c97a26",skin:"#d8a878",hair:"#2c1c12",hairStyle:0},
         st.facing,st.walking?t*11:st.climb?t*7:0,true,true);
       /* breath puffs */
@@ -1433,7 +1537,8 @@ export default function App(){
   const promptX=clamp(s.playerX*vScale-viewCam,88,Math.max(88,stageW-88));
   const baseYv=stageH*0.80;
   const carHv=Math.min(300,stageH*0.62)*vScale+64;
-  const feetY=s.floor===1?(baseYv-carHv+carHv*0.54):(baseYv-16);
+  const promptIdx=clamp(Math.floor(s.playerX/CAR_W),0,s.carriages.length-1);
+  const feetY=deckScreenY(s.carriages[promptIdx].id,s.floor===1?1:0,baseYv-carHv,carHv);
   const promptY=clamp(feetY-78,96,Math.max(96,stageH-120));
   const defaultChoice=event?event.ev.choices.findIndex(c=>!(c.lockedFlag&&!s.flags[c.lockedFlag])):-1;
   const countdown=event?eventLeftRef.current:20;
@@ -1921,39 +2026,45 @@ export default function App(){
       )}
 
       {event&&!s.over&&(
-        <div className="fade-up absolute z-40 flex max-h-[46vh] w-[min(360px,calc(100vw-1rem))] flex-col overflow-hidden rounded-lg border border-[var(--amber)]/55 bg-[#10161d]/92 shadow-2xl backdrop-blur-md"
-          style={{right:drawer?"min(408px,94vw)":"0.75rem", bottom:"4.5rem"}}>
-          <div className="h-1 bg-black/60">
-            <div className="h-full bg-[var(--amber)]" style={{width:`${Math.max(0,Math.min(100,(countdown/20)*100))}%`}}/>
+        <div className="fade-up absolute top-12 z-40 flex w-[min(290px,calc(100vw-1.5rem))] max-w-[290px] flex-col overflow-hidden rounded-md border border-[var(--amber)]/45 bg-[#0d1218]/75 shadow-lg backdrop-blur-sm"
+          style={{right:drawer?"min(408px,94vw)":"0.75rem"}}>
+          <div className="h-[2px] bg-black/50">
+            <div className="h-full bg-[var(--amber)]" style={{width:Math.max(0,Math.min(100,(countdown/20)*100))+"%"}}/>
           </div>
-          <div className="flex items-start justify-between gap-2 px-3 pt-2">
-            <div className="min-w-0">
-              {event.ev.kicker&&<p className="font-mono2 text-[10px] tracking-[0.16em] text-[var(--amber)]">{event.ev.kicker.toUpperCase()}</p>}
-              <h2 className="font-cond text-xl font-bold leading-tight">{event.ev.title}</h2>
+          <div className="flex items-center gap-1.5 px-2.5 pt-1.5 pb-1">
+            <div className="min-w-0 flex-1">
+              {event.ev.kicker&&!eventMin&&<p className="truncate font-mono2 text-[8px] tracking-[0.16em] text-[var(--amber)]/90">{event.ev.kicker.toUpperCase()}</p>}
+              <h2 className="truncate font-cond text-xs font-bold leading-tight">{event.ev.title}</h2>
             </div>
-            <span className="shrink-0 font-mono2 text-[11px] text-[var(--amber)]">{Math.ceil(countdown)}s</span>
+            <span className="shrink-0 font-mono2 text-[10px] text-[var(--amber)]">{Math.ceil(countdown)}s</span>
+            <button aria-label={eventMin?"Expand event":"Minimize event"} title={eventMin?"Expand":"Minimize"}
+              onClick={()=>setEventMin(m=>!m)}
+              className="h-4 w-4 shrink-0 rounded border border-white/15 font-mono2 text-[10px] leading-none text-[var(--muted)] hover:border-[var(--amber)] hover:text-[var(--amber)]">
+              {eventMin?"+":"−"}
+            </button>
           </div>
-          <p className="max-h-24 overflow-y-auto px-3 py-2 text-xs leading-relaxed text-[#d8dde0]">
-            {typeof event.ev.body==="function"?event.ev.body(s):event.ev.body}
-          </p>
-          <div className="space-y-1.5 overflow-y-auto px-3 pb-3">
-            {event.ev.choices.map((c,i)=>{
-              const locked=!!c.lockedFlag&&!s.flags[c.lockedFlag];
-              const isDefault=i===defaultChoice;
-              return (
-                <button key={i} onClick={()=>applyChoice(i)} disabled={locked}
-                  className={`w-full rounded border p-2 text-left ${locked?"border-[var(--line)] opacity-55":"border-white/10 hover:border-[var(--amber)] hover:bg-[#1d1710]"}`}>
-                  <span className="flex gap-2 text-sm font-semibold">
-                    <span className="font-mono2 text-[var(--amber)]">{locked?<Lock size={14}/>:i+1}</span>
-                    <span className="[overflow-wrap:anywhere]">{c.label}</span>
-                    {isDefault&&<span className="ml-auto shrink-0 font-mono2 text-[9px] tracking-widest text-[var(--amber)]">DEFAULT</span>}
-                  </span>
-                  <span className="mt-0.5 block pl-5 text-[11px] text-[var(--muted)]">{locked?c.lockNote:c.detail}</span>
-                </button>
-              );
-            })}
-            <p className="pt-0.5 text-center font-mono2 text-[10px] text-[var(--muted)]">Keys 1–4 · default resolves at 0</p>
-          </div>
+          {!eventMin&&(
+            <div className="px-2.5 pb-2">
+              <p onClick={()=>setEventBodyOpen(o=>!o)} title={eventBodyOpen?"Collapse":"Read more"}
+                className={"cursor-pointer text-[10px] leading-snug text-[#d8dde0] "+(eventBodyOpen?"":"line-clamp-2")}>
+                {typeof event.ev.body==="function"?event.ev.body(s):event.ev.body}
+              </p>
+              <div className="mt-1.5 flex flex-col gap-1">
+                {event.ev.choices.map((c,i)=>{
+                  const locked=!!c.lockedFlag&&!s.flags[c.lockedFlag];
+                  const isDefault=i===defaultChoice;
+                  return (
+                    <button key={i} onClick={()=>applyChoice(i)} disabled={locked} title={locked?c.lockNote:c.detail}
+                      className={"flex w-full items-center gap-1.5 rounded-full border px-1.5 py-0.5 text-left "+(locked?"border-[var(--line)] opacity-55":"border-white/10 hover:border-[var(--amber)] hover:bg-[#1d1710]/80")}>
+                      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border border-[var(--amber)]/50 font-mono2 text-[9px] text-[var(--amber)]">{locked?<Lock size={9}/>:i+1}</span>
+                      <span className="truncate text-[10px] font-semibold">{c.label}</span>
+                      {isDefault&&<span className="ml-auto shrink-0 font-mono2 text-[8px] tracking-wider text-[var(--amber)]/80">DEFAULT</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
