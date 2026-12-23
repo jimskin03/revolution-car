@@ -1947,7 +1947,8 @@ export default function App(){
         )}
       </main>
 
-      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-wrap items-start justify-between gap-2" style={{paddingTop:"var(--safe-area-inset-top)"}}>
+      <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col gap-1.5" style={{paddingTop:"var(--safe-area-inset-top, 0px)"}}>
+        <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-white/15 bg-black/60 px-2 py-1 shadow-lg backdrop-blur">
           <TrainFront size={14} className="shrink-0 text-[var(--amber)]"/>
           <div className="min-w-0 leading-none">
@@ -2025,30 +2026,30 @@ export default function App(){
             {s.started&&s.phase==="objectives"?`${objectivesDone}/${chapter.objectives.length}`:"CMD"}
           </button>
         </div>
-      </div>
-
-      {s.started&&!s.over&&s.phase==="objectives"&&nextObjective&&(
-        <button onClick={()=>{setTab("story");setDrawer(true);}}
-          className="absolute left-2 z-20 max-w-[min(420px,70vw)] truncate rounded border border-[var(--amber)]/40 bg-black/55 px-2 py-1 text-left font-mono2 text-[10px] text-[#ffd9a0] backdrop-blur hover:border-[var(--amber)]"
-          style={{top:"calc(3.4rem + var(--safe-area-inset-top))"}}>
-          <ScrollText size={11} className="mr-1 inline"/>{objectivesDone}/{chapter.objectives.length} · {nextObjective.label}
-        </button>
-      )}
-
-      {s.started&&!s.over&&s.throttle===0&&(
-        <div data-testid="stop-badge"
-          className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded border px-2 py-1 font-mono2 text-[10px] tracking-wider backdrop-blur ${sandbox?"border-emerald-300/60 bg-black/65 text-emerald-200":"danger-pulse border-[var(--red)] bg-[#2a0d0d]/80 text-[#ffb3a8]"}`}
-          style={{top:"calc(5.6rem + var(--safe-area-inset-top))"}}>
-          {sandbox?`STOPPED · SAFE · AUTO ${fmtClock(s.stopLeft)}`:`FREEZING -10%/m · HP ${Math.round(s.health)} · AUTO ${fmtClock(s.stopLeft)}`}
         </div>
-      )}
 
-      {flash&&s.started&&!dialogue&&(
-        <div className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(520px,92vw)] -translate-x-1/2 rounded border border-[var(--amber)]/40 bg-black/70 px-3 py-1 text-center font-mono2 text-[11px] text-[#ffd9a0] [overflow-wrap:anywhere]">{flash}</div>
-      )}
-      {autoToast&&(
-        <div className="toast-in pointer-events-none absolute left-1/2 top-24 z-40 max-w-[min(480px,92vw)] -translate-x-1/2 rounded border border-[var(--green)]/60 bg-[#12210f]/90 px-3 py-1.5 text-center font-mono2 text-[11px] text-[#d5ecc8]">{autoToast}</div>
-      )}
+        {s.started&&!s.over&&s.phase==="objectives"&&nextObjective&&(
+          <button onClick={()=>{setTab("story");setDrawer(true);}}
+            title={nextObjective.label}
+            className="pointer-events-auto self-start min-w-0 max-w-full truncate rounded border border-[var(--amber)]/40 bg-black/55 px-2 py-1 text-left font-mono2 text-[10px] text-[#ffd9a0] backdrop-blur hover:border-[var(--amber)]">
+            <ScrollText size={11} className="mr-1 inline"/>{objectivesDone}/{chapter.objectives.length} · {nextObjective.label}
+          </button>
+        )}
+
+        {s.started&&!s.over&&s.throttle===0&&(
+          <div data-testid="stop-badge"
+            className={`self-center max-w-full truncate rounded border px-2 py-1 font-mono2 text-[10px] tracking-wider backdrop-blur ${sandbox?"border-emerald-300/60 bg-black/65 text-emerald-200":"danger-pulse border-[var(--red)] bg-[#2a0d0d]/80 text-[#ffb3a8]"}`}>
+            {sandbox?`STOPPED · SAFE · AUTO ${fmtClock(s.stopLeft)}`:`FREEZING -10%/m · HP ${Math.round(s.health)} · AUTO ${fmtClock(s.stopLeft)}`}
+          </div>
+        )}
+
+        {flash&&s.started&&!dialogue&&(
+          <div className="self-center max-w-[min(520px,92vw)] rounded border border-[var(--amber)]/40 bg-black/70 px-3 py-1 text-center font-mono2 text-[11px] text-[#ffd9a0] [overflow-wrap:anywhere]">{flash}</div>
+        )}
+        {autoToast&&(
+          <div className="toast-in self-center max-w-[min(480px,92vw)] rounded border border-[var(--green)]/60 bg-[#12210f]/90 px-3 py-1.5 text-center font-mono2 text-[11px] text-[#d5ecc8]">{autoToast}</div>
+        )}
+      </div>
 
       {s.started&&!s.over&&(
         <button onClick={doInteract}

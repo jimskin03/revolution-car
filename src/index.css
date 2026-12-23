@@ -7,6 +7,8 @@
   --ink:#0b0f13; --panel:#141b21; --panel2:#1a232c; --line:#2c3944;
   --paper:#e8e2d4; --muted:#9aa7b0; --amber:#e09a2e; --amber2:#ffb84d;
   --frost:#a8c8d8; --red:#d95f43; --green:#7fb069;
+  /* Always a length. An unset var() invalidates top/padding and drops overlays onto the HUD. */
+  --safe-area-inset-top: env(safe-area-inset-top, 0px);
 }
 html,body{background:var(--ink);color:var(--paper);font-family:'IBM Plex Sans',system-ui,sans-serif;}
 .font-cond{font-family:'Barlow Condensed',sans-serif;}
