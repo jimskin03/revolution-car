@@ -259,7 +259,7 @@ const CHAR_IDS = [
   "amara","yusuf","patient_1","patient_2","patient_3",
   "voss","tomas","steward_1","pilot_1","stoker_1",
 ] as const;
-const CHAR_SPRITE_VER = 10;
+const CHAR_SPRITE_VER = 11;
 const charSprites: Record<string, Partial<Record<CharPose, HTMLImageElement>>> = {};
 for (const id of CHAR_IDS) {
   charSprites[id] = {};
