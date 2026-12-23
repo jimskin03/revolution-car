@@ -102,7 +102,7 @@ const NPC_DEFS:NpcDef[]=[
    voice:"The loop is 4,100 kilometres of track and habit. I chart both.",
    lore:"Ilya keeps two charts: the official loop, and one he draws from memory of his grandfather's stories — with a spur line that officially does not exist.",
    helpLabel:"Fund new charting instruments",helpCost:{parts:5},helpGain:{order:3},helpText:"Ilya recalibrates the dead-reckoning rig. The train knows where it is again."},
-  {id:"priya",name:"Priya Nair",role:"Reactor technician",car:"loco",floor:0,fx:0.68,faction:"guild",coat:"#8a5a2a",skin:"#a06844",hair:"#1c1410",hairStyle:1,
+  {id:"priya",name:"Priya Nair",role:"Reactor technician",car:"loco",floor:0,fx:0.48,faction:"guild",coat:"#8a5a2a",skin:"#a06844",hair:"#1c1410",hairStyle:1,
    voice:"She hums at 50 hertz when she's happy. Today she is not happy.",
    lore:"Priya talks to the reactor like a grandmother. The Guild pretends not to notice that it works.",
    helpLabel:"Give her crew a hot meal break",helpCost:{food:4},helpGain:{heat:4},helpText:"Fed technicians, steadier hands. Heat output climbs."},
@@ -248,6 +248,92 @@ for(const id of CARRIAGE_ORDER){
   img.onload = ()=>{ carriageCrops[id] = measureCrop(img); carriageSprites[id] = img; };
   img.src = `./assets/carriages/${id}.png?v=9`;
 }
+
+type CharPose = "idle" | "walk1" | "walk2";
+const CHAR_IDS = [
+  "dara","guard_1","guard_2","prisoner_1","prisoner_2","prisoner_3",
+  "juno","sef","tail_1","tail_2","tail_3","child_1","child_2",
+  "nia","ana","worker_1","worker_2","worker_3",
+  "mara","roxy","boris","engineer_1","technician_1",
+  "kenji","water_tech_1","lucia","grower_1","grower_2",
+  "amara","yusuf","patient_1","patient_2","patient_3",
+  "voss","tomas","steward_1","pilot_1","stoker_1",
+] as const;
+const CHAR_SPRITE_VER = 10;
+const charSprites: Record<string, Partial<Record<CharPose, HTMLImageElement>>> = {};
+for (const id of CHAR_IDS) {
+  charSprites[id] = {};
+  for (const pose of ["idle", "walk1", "walk2"] as const) {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => { charSprites[id][pose] = img; };
+    img.src = `./assets/characters/${id}_${pose}.png?v=${CHAR_SPRITE_VER}`;
+  }
+}
+const NPC_SPRITE_MAP: Record<string, string> = {
+  ilya: "pilot_1",
+  priya: "stoker_1",
+};
+interface CrowdMember {
+  sprite: string;
+  floor: 0 | 1;
+  minFx: number;
+  maxFx: number;
+  speed: number;
+  phase: number;
+}
+const CAR_CROWD: Record<string, CrowdMember[]> = {
+  security: [
+    { sprite: "guard_1", floor: 0, minFx: 0.08, maxFx: 0.36, speed: 0.22, phase: 0.4 },
+    { sprite: "guard_2", floor: 1, minFx: 0.14, maxFx: 0.54, speed: 0.19, phase: 2.1 },
+    { sprite: "guard_1", floor: 1, minFx: 0.58, maxFx: 0.90, speed: 0.17, phase: 4.3 },
+    { sprite: "prisoner_1", floor: 0, minFx: 0.50, maxFx: 0.64, speed: 0.14, phase: 1.0 },
+    { sprite: "prisoner_2", floor: 0, minFx: 0.66, maxFx: 0.80, speed: 0.12, phase: 2.8 },
+    { sprite: "prisoner_3", floor: 0, minFx: 0.80, maxFx: 0.92, speed: 0.15, phase: 4.9 },
+    { sprite: "prisoner_1", floor: 1, minFx: 0.34, maxFx: 0.52, speed: 0.13, phase: 3.6 },
+  ],
+  rear: [
+    { sprite: "tail_1", floor: 0, minFx: 0.06, maxFx: 0.28, speed: 0.15, phase: 0.2 },
+    { sprite: "tail_2", floor: 0, minFx: 0.20, maxFx: 0.46, speed: 0.18, phase: 1.7 },
+    { sprite: "child_1", floor: 0, minFx: 0.36, maxFx: 0.62, speed: 0.28, phase: 2.9 },
+    { sprite: "tail_3", floor: 0, minFx: 0.54, maxFx: 0.78, speed: 0.14, phase: 4.1 },
+    { sprite: "tail_2", floor: 0, minFx: 0.72, maxFx: 0.94, speed: 0.16, phase: 5.4 },
+    { sprite: "tail_1", floor: 1, minFx: 0.08, maxFx: 0.30, speed: 0.16, phase: 0.9 },
+    { sprite: "child_2", floor: 1, minFx: 0.22, maxFx: 0.48, speed: 0.26, phase: 2.3 },
+    { sprite: "tail_3", floor: 1, minFx: 0.42, maxFx: 0.66, speed: 0.15, phase: 3.5 },
+    { sprite: "tail_1", floor: 1, minFx: 0.62, maxFx: 0.84, speed: 0.17, phase: 4.8 },
+    { sprite: "child_1", floor: 1, minFx: 0.76, maxFx: 0.94, speed: 0.24, phase: 6.0 },
+  ],
+  residential: [
+    { sprite: "worker_1", floor: 0, minFx: 0.10, maxFx: 0.40, speed: 0.18, phase: 0.6 },
+    { sprite: "worker_2", floor: 0, minFx: 0.58, maxFx: 0.90, speed: 0.16, phase: 2.7 },
+    { sprite: "worker_3", floor: 1, minFx: 0.12, maxFx: 0.46, speed: 0.17, phase: 1.8 },
+    { sprite: "worker_1", floor: 1, minFx: 0.64, maxFx: 0.92, speed: 0.15, phase: 4.4 },
+  ],
+  engineering: [
+    { sprite: "engineer_1", floor: 1, minFx: 0.24, maxFx: 0.76, speed: 0.16, phase: 1.4 },
+  ],
+  industrial: [
+    { sprite: "engineer_1", floor: 0, minFx: 0.12, maxFx: 0.46, speed: 0.17, phase: 0.9 },
+    { sprite: "technician_1", floor: 1, minFx: 0.52, maxFx: 0.88, speed: 0.18, phase: 3.1 },
+  ],
+  water: [
+    { sprite: "water_tech_1", floor: 1, minFx: 0.22, maxFx: 0.78, speed: 0.16, phase: 2.2 },
+  ],
+  agri: [
+    { sprite: "grower_1", floor: 0, minFx: 0.12, maxFx: 0.46, speed: 0.15, phase: 1.1 },
+    { sprite: "grower_2", floor: 1, minFx: 0.36, maxFx: 0.84, speed: 0.16, phase: 3.7 },
+  ],
+  medical: [
+    { sprite: "patient_1", floor: 0, minFx: 0.10, maxFx: 0.34, speed: 0.11, phase: 0.5 },
+    { sprite: "patient_2", floor: 1, minFx: 0.16, maxFx: 0.48, speed: 0.10, phase: 2.5 },
+    { sprite: "patient_3", floor: 0, minFx: 0.64, maxFx: 0.90, speed: 0.12, phase: 4.2 },
+  ],
+  exec: [
+    { sprite: "steward_1", floor: 0, minFx: 0.58, maxFx: 0.88, speed: 0.14, phase: 1.9 },
+  ],
+  loco: [],
+};
 
 interface GState{
   started:boolean; paused:boolean; over:string|null; ending:string|null;
@@ -621,7 +707,7 @@ export default function App(){
         for(const n of s.npcs){
           if(n.pauseT>0){ n.pauseT-=dt; continue; }
           const ci=s.carriages.findIndex(c=>c.id===n.car);
-          const lo=ci*CAR_W+44, hi=(ci+1)*CAR_W-44;
+          const lo=ci*CAR_W+44, hi=n.car==="loco"?ci*CAR_W+CAR_W*0.60:(ci+1)*CAR_W-44;
           n.x+=n.dir*26*dt; n.phase+=dt*7;
           if(n.x<lo){n.x=lo;n.dir=1;n.pauseT=1+Math.random()*2.5;}
           if(n.x>hi){n.x=hi;n.dir=-1;n.pauseT=1+Math.random()*2.5;}
@@ -1173,36 +1259,47 @@ export default function App(){
         ctx.fillStyle="#ffb84d";ctx.font="600 11px 'IBM Plex Mono',monospace";ctx.textAlign="center";
         ctx.fillText(st.floor===0?"W ↑ CLIMB":"S ↓ CLIMB",lx,midY-8);
       }
-      /* inhabitants: named npcs + background crowd */
-      const crowdN=c.id==="rear"?6:c.id==="residential"?5:3;
-      for(let p=0;p<crowdN;p++){
-        const seed=i*31+p*17;
-        const floor=p%2;
-        const fy=(floor?midY:lowY)-1;
-        const px=ix+16+((Math.sin(t*0.16+seed)*0.5+0.5)*(iw-32));
-        const moving=Math.abs(Math.cos(t*0.16+seed))>0.25;
-        ctx.fillStyle="rgba(0,0,0,0.42)";ctx.beginPath();ctx.ellipse(px,fy+2,11,3.2,0,0,Math.PI*2);ctx.fill();
-        drawPerson(ctx,px,fy,0.78*scale+0.22,{
-          coat:["#6a5a48","#4a5a66","#7a5040","#55664c","#8a8074","#5c4a5e"][p%6],
-          skin:["#d8b596","#8a5c3c","#e8c8a8","#a06844"][p%4],
-          hair:["#2c1c12","#14100c","#6a5a4a","#c8c8c8"][p%4],hairStyle:p%4,
-        },Math.cos(t*0.16+seed)>0?1:-1,moving?t*8+seed:0,false,lit);
+      /* inhabitants: background crowd + named npcs (3D Blender sprites) */
+      const crowdList=CAR_CROWD[c.id]||[];
+      const crowdDrawH=82*scale+12;
+      const npcDrawH=90*scale+14;
+      for(let p=0;p<crowdList.length;p++){
+        const cm=crowdList[p];
+        const fy=(cm.floor===1?midY:lowY)-1;
+        const osc=Math.sin(t*cm.speed+cm.phase);
+        const vel=Math.cos(t*cm.speed+cm.phase);
+        const fx=cm.minFx+(osc*0.5+0.5)*(cm.maxFx-cm.minFx);
+        const px=ix+12+fx*(iw-24);
+        const moving=Math.abs(vel)>0.22;
+        const dir=vel>=0?1:-1;
+        ctx.fillStyle="rgba(0,0,0,0.42)";ctx.beginPath();ctx.ellipse(px,fy+2,12*scale,3.4,0,0,Math.PI*2);ctx.fill();
+        if(!drawCharSprite(ctx,cm.sprite,px,fy,crowdDrawH,dir,moving?t*5.5+cm.phase:0,lit)){
+          drawPerson(ctx,px,fy,0.78*scale+0.22,{
+            coat:["#6a5a48","#4a5a66","#7a5040","#55664c","#8a8074","#5c4a5e"][p%6],
+            skin:["#d8b596","#8a5c3c","#e8c8a8","#a06844"][p%4],
+            hair:["#2c1c12","#14100c","#6a5a4a","#c8c8c8"][p%4],hairStyle:p%4,
+          },dir,moving?t*8+cm.phase:0,false,lit);
+        }
       }
       for(const n of st.npcs.filter(n=>n.car===c.id)){
         const nx=n.x*scale-camX;
         const fy=(n.floor===1?midY:lowY)-1;
         const isTalkTarget=camNpc?.id===n.id&&st.started;
         if(isTalkTarget){
-          ctx.fillStyle="rgba(255,184,77,0.18)";
-          ctx.beginPath();ctx.ellipse(nx,fy+3,20,6,0,0,Math.PI*2);ctx.fill();
+          ctx.fillStyle="rgba(255,184,77,0.22)";
+          ctx.beginPath();ctx.ellipse(nx,fy+3,22*scale,6.5,0,0,Math.PI*2);ctx.fill();
         }
-        ctx.fillStyle="rgba(0,0,0,0.45)";ctx.beginPath();ctx.ellipse(nx,fy+2,13,3.6,0,0,Math.PI*2);ctx.fill();
-        drawPerson(ctx,nx,fy,0.92*scale+0.26,{coat:n.coat,skin:n.skin,hair:n.hair,hairStyle:n.hairStyle},
-          n.dir,n.pauseT>0?0:n.phase,false,lit);
+        ctx.fillStyle="rgba(0,0,0,0.46)";ctx.beginPath();ctx.ellipse(nx,fy+2,14*scale,3.8,0,0,Math.PI*2);ctx.fill();
+        const spriteId=NPC_SPRITE_MAP[n.id]||n.id;
+        const drewSprite=drawCharSprite(ctx,spriteId,nx,fy,npcDrawH,n.dir,n.pauseT>0?0:n.phase*0.8,lit);
+        if(!drewSprite){
+          drawPerson(ctx,nx,fy,0.92*scale+0.26,{coat:n.coat,skin:n.skin,hair:n.hair,hairStyle:n.hairStyle},
+            n.dir,n.pauseT>0?0:n.phase,false,lit);
+        }
         if(n.leader||isTalkTarget){
-          ctx.fillStyle=isTalkTarget?"#ffb84d":"rgba(232,226,212,0.85)";
+          ctx.fillStyle=isTalkTarget?"#ffb84d":"rgba(232,226,212,0.90)";
           ctx.font="600 10px 'IBM Plex Mono',monospace";ctx.textAlign="center";
-          ctx.fillText(`${n.leader?"◆ ":""}${n.name.split(" ")[0]}`,nx,fy-52*scale-14);
+          ctx.fillText(`${n.leader?"◆ ":""}${n.name.split(" ")[0]}`,nx,fy-(drewSprite?npcDrawH*0.88+4:52*scale+14));
         }
       }
       /* label plate + condition */
@@ -1282,6 +1379,28 @@ export default function App(){
     const vg=ctx.createRadialGradient(W/2,H/2,H*0.42,W/2,H/2,H*0.98);
     vg.addColorStop(0,"rgba(0,0,0,0)");vg.addColorStop(1,"rgba(3,6,9,0.52)");
     ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+  }
+  function drawCharSprite(ctx:CanvasRenderingContext2D,spriteId:string,x:number,y:number,
+    drawH:number,facing:number,walkPhase:number,lit:boolean):boolean{
+    const set=charSprites[spriteId];
+    if(!set) return false;
+    let pose:CharPose="idle";
+    if(walkPhase>0){
+      const beat=Math.floor(walkPhase*1.1)%4;
+      pose=beat===1?"walk1":beat===3?"walk2":"idle";
+    }
+    const img=set[pose]||set.idle;
+    if(!img||!img.complete||img.naturalWidth===0) return false;
+    const drawW=drawH*(img.naturalWidth/img.naturalHeight);
+    ctx.save();
+    if(!lit) ctx.globalAlpha=0.62;
+    ctx.translate(x,y);
+    ctx.scale(facing<0?-1:1,1);
+    ctx.imageSmoothingEnabled=true;
+    ctx.imageSmoothingQuality="high";
+    ctx.drawImage(img,-drawW/2,-drawH*0.968,drawW,drawH);
+    ctx.restore();
+    return true;
   }
   function drawPerson(ctx:CanvasRenderingContext2D,x:number,y:number,sc:number,
     look:{coat:string;skin:string;hair:string;hairStyle:number},facing:number,walkPhase:number,hero:boolean,lit:boolean){
