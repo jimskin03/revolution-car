@@ -114,6 +114,7 @@ export interface SceneSnapshot {
   floor: 0 | 1;
   walking: boolean;
   sprinting: boolean;
+  turning: boolean;
   climb: { from: 0 | 1; to: 0 | 1; t: number; x: number } | null;
   throttleCur: number;
   throttleTarget: number;

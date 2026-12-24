@@ -31,6 +31,12 @@ export interface MeridianSceneCallbacks {
   onDoorEvent?: (open: boolean) => void;
 }
 
+function wrapAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 export class MeridianScene3D {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -46,6 +52,7 @@ export class MeridianScene3D {
   private camPitch = 0.18;
   private camDist = 3.2;
   private camInitialized = false;
+  private manualOrbitCooldown = 0;
   private smoothTarget = new THREE.Vector3(152, 1.8, 0);
   private smoothCamPos = new THREE.Vector3(155, 2.5, 0.3);
 
@@ -156,7 +163,10 @@ export class MeridianScene3D {
         this.callbacks.onCameraModeChange?.("exterior");
       }
 
-      this.camYaw += dx * 0.0048;
+      this.camYaw = wrapAngle(this.camYaw + dx * 0.0048);
+      if (this.mode === "follow") {
+        this.manualOrbitCooldown = 1.8;
+      }
       if (this.mode === "fulltrain") {
         this.camPitch = Math.max(0.04, Math.min(0.95, this.camPitch + dy * 0.0038));
       } else {
@@ -185,6 +195,7 @@ export class MeridianScene3D {
         this.callbacks.onCameraModeChange?.("exterior");
       } else if (this.camDist <= 4.4 && this.mode === "exterior") {
         this.mode = "follow";
+        this.manualOrbitCooldown = 0;
         this.callbacks.onCameraModeChange?.("follow");
       }
     };
@@ -276,11 +287,23 @@ export class MeridianScene3D {
     return this.camYaw;
   }
 
+  clearManualOrbit(): void {
+    this.manualOrbitCooldown = 0;
+  }
+
+  isManualOrbitActive(): boolean {
+    return this.pointerDown || this.manualOrbitCooldown > 0;
+  }
+
   setCameraMode(mode: CameraMode): void {
     this.mode = mode;
     if (mode === "follow") {
       this.camDist = 3.2;
       this.camPitch = 0.18;
+      this.manualOrbitCooldown = 0;
+      if (this.lastSnap) {
+        this.camYaw = wrapAngle(this.lastSnap.playerYaw);
+      }
     } else if (mode === "exterior") {
       this.camDist = 12.0;
       this.camPitch = 0.28;
@@ -305,11 +328,12 @@ export class MeridianScene3D {
   }
 
   snapBehindPlayer(yaw: number): void {
-    this.camYaw = yaw;
+    this.camYaw = wrapAngle(yaw);
     this.camPitch = 0.18;
     this.camDist = 3.2;
     this.mode = "follow";
     this.camInitialized = false;
+    this.manualOrbitCooldown = 0;
     this.callbacks.onCameraModeChange?.("follow");
   }
 
@@ -358,6 +382,24 @@ export class MeridianScene3D {
           ? 2 * s.climb.t * s.climb.t
           : 1 - Math.pow(-2 * s.climb.t + 2, 2) / 2;
       deckY = deckBaseY(s.climb.from) + (deckBaseY(s.climb.to) - deckBaseY(s.climb.from)) * e;
+    }
+
+    if (this.pointerDown && this.dragged) {
+      this.manualOrbitCooldown = 1.8;
+    } else if (this.manualOrbitCooldown > 0) {
+      this.manualOrbitCooldown = Math.max(0, this.manualOrbitCooldown - dt * (s.walking ? 1.5 : 1.0));
+    }
+
+    if (this.mode === "follow" && !this.pointerDown && !s.climb && this.manualOrbitCooldown <= 0) {
+      const yawDiff = wrapAngle(s.playerYaw - this.camYaw);
+      if (s.turning) {
+        this.camYaw = wrapAngle(this.camYaw + yawDiff * (1 - Math.exp(-dt * 11)));
+      } else if (s.walking) {
+        this.camYaw = wrapAngle(this.camYaw + yawDiff * (1 - Math.exp(-dt * 5.8)));
+      }
+      if (s.walking || s.turning) {
+        this.camPitch += (0.18 - this.camPitch) * (1 - Math.exp(-dt * 2.5));
+      }
     }
 
     const fwdX = Math.cos(this.camYaw);
@@ -409,7 +451,7 @@ export class MeridianScene3D {
       this.smoothCamPos.copy(desiredCam);
       this.camInitialized = true;
     } else {
-      const k = Math.min(1, dt * 10);
+      const k = 1 - Math.exp(-dt * 10);
       this.smoothTarget.lerp(desiredTarget, k);
       this.smoothCamPos.lerp(desiredCam, k);
     }
