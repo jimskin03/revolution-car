@@ -4,7 +4,7 @@ import {
   Play, Pause, ChevronLeft, ChevronRight, Hand, Gauge, TrainFront,
   Snowflake, Flame, Package, RotateCcw, Radio, Landmark, Cog,
   MessageCircle, ArrowUp, ArrowDown, Check, Lock, ScrollText, Wind, CloudSnow, Sun,
-  Volume2, VolumeX, PanelRight, Infinity as InfinityIcon, Camera,
+  Volume2, VolumeX, PanelRight, Infinity as InfinityIcon, Camera, Search, MapPin,
 } from "lucide-react";
 // @ts-ignore
 import trainImg from "./assets/train-ref.png";
@@ -54,7 +54,7 @@ interface NpcDef {
   voice:string; lore:string;
   helpLabel:string; helpCost:Partial<Record<ResKey,number>>; helpGain:Partial<Record<ResKey,number>>; helpText:string;
 }
-interface Npc extends NpcDef { x:number; z:number; dir:number; pauseT:number; listenedCh:number; helpedCh:number; phase:number }
+interface Npc extends NpcDef { x:number; z:number; dir:number; pauseT:number; listenedCh:number; helpedCh:number; phase:number; roleId?:string }
 
 const FACTIONS:{key:FactionKey;name:string;leader:string;note:string;color:string}[]=[
   {key:"directorate",name:"The Directorate",leader:"Director Helena Voss",note:"Hierarchy kept us alive. Order first, always.",color:"#c9a86a"},
@@ -181,6 +181,48 @@ const NPC_DEFS:NpcDef[]=[
    helpLabel:"Grant rear families corridor passes",helpCost:{},helpGain:{morale:4,order:-2},helpText:"Rearborn children see the hydroponics for the first time. Lucia cries, then feeds them."},
 ];
 
+interface RoleDef {
+  id:string;
+  title:string;
+  car:string;
+  floor:0|1;
+  effect:string;
+}
+const ROLE_CATALOG:RoleDef[]=[
+  {id:"reactor_tech",title:"Reactor technician",car:"loco",floor:0,effect:"LOCO +8% heat & speed"},
+  {id:"navigator",title:"Navigator",car:"loco",floor:1,effect:"LOCO +8% navigation & speed"},
+  {id:"exec_steward",title:"Executive steward",car:"exec",floor:1,effect:"EXEC +8% order & morale"},
+  {id:"archivist",title:"Archivist",car:"exec",floor:0,effect:"EXEC +8% administration"},
+  {id:"physician",title:"Infirmary medic",car:"medical",floor:0,effect:"MED +8% medicine output"},
+  {id:"ward_nurse",title:"Ward nurse",car:"medical",floor:1,effect:"MED +8% ward care"},
+  {id:"grower",title:"Hydroponics grower",car:"agri",floor:0,effect:"AGRI +8% food output"},
+  {id:"water_tech",title:"Filtration engineer",car:"water",floor:0,effect:"WATER +8% water output"},
+  {id:"machinist",title:"Industrial machinist",car:"industrial",floor:0,effect:"IND +8% parts output"},
+  {id:"engineer",title:"Maintenance engineer",car:"engineering",floor:0,effect:"ENG +8% heat & slower wear"},
+  {id:"commons_coord",title:"Commons organiser",car:"residential",floor:0,effect:"HOMES +8% morale"},
+  {id:"rear_liaison",title:"Rear liaison",car:"rear",floor:0,effect:"REAR +8% rear stability"},
+  {id:"security_off",title:"Security officer",car:"security",floor:0,effect:"SEC +8% order"},
+];
+const BASE_CREW_BY_CAR:Record<string,number>={};
+for(const d of NPC_DEFS) BASE_CREW_BY_CAR[d.car]=(BASE_CREW_BY_CAR[d.car]||0)+1;
+const DEFAULT_NPC_BY_ID:Record<string,NpcDef>=Object.fromEntries(NPC_DEFS.map(d=>[d.id,d]));
+function getCarCrewStats(npcs:Npc[],carId:string){
+  const assigned=npcs.filter(n=>n.car===carId).length;
+  const base=BASE_CREW_BY_CAR[carId]||1;
+  const delta=assigned-base;
+  const mult=clamp(1+delta*0.08,0.72,1.48);
+  return {assigned,base,delta,mult,pct:Math.round((mult-1)*100)};
+}
+function isNpcReassigned(n:Npc):boolean{
+  const def=DEFAULT_NPC_BY_ID[n.id];
+  return !!def&&(n.role!==def.role||n.car!==def.car||n.floor!==def.floor);
+}
+function wrapAngle(a:number):number{
+  while(a>Math.PI) a-=Math.PI*2;
+  while(a<-Math.PI) a+=Math.PI*2;
+  return a;
+}
+
 /* ================= decrees ================= */
 type PolicyKey="ration"|"movement"|"labour";
 const POLICIES:{key:PolicyKey;name:string;options:{id:string;label:string;desc:string}[]}[]=[
@@ -272,7 +314,7 @@ interface GState{
   distance:number; day:number; pop:number; speedBoost:number; pace:number;
   res:Record<ResKey,number>; factions:Record<FactionKey,number>;
   carriages:Carriage[]; npcs:Npc[];
-  playerX:number; playerZ:number; playerYaw:number; facing:number; walking:boolean; sprinting:boolean; floor:0|1;
+  playerX:number; playerZ:number; playerYaw:number; facing:number; walking:boolean; sprinting:boolean; turning:boolean; floor:0|1;
   climb:{from:0|1;to:0|1;t:number;x:number}|null;
   targetX:number|null; targetZ:number|null; targetFloor:(0|1)|null;
   pendingClimb:(0|1)|null; pendingNpcId:string|null;
@@ -299,7 +341,7 @@ function freshState():GState{
     factions:{directorate:55,guild:52,commons:46,rear:34,independents:50},
     carriages:cars,
     npcs:NPC_DEFS.map((d,i)=>({...d,x:carIdx(d.car)*CAR_W+d.fx*CAR_W,z:(i%2===0?1:-1)*(0.85+(i%3)*0.28),dir:i%2?1:-1,pauseT:i*0.7,listenedCh:-1,helpedCh:-1,phase:i*1.7})),
-    playerX:CAR_W*8.5,playerZ:0,playerYaw:Math.PI,facing:-1,walking:false,sprinting:false,floor:0,climb:null,
+    playerX:CAR_W*8.5,playerZ:0,playerYaw:Math.PI,facing:-1,walking:false,sprinting:false,turning:false,floor:0,climb:null,
     targetX:null,targetZ:null,targetFloor:null,pendingClimb:null,pendingNpcId:null,
     chapterIdx:0,phase:"intro",flags:{},
     policies:{ration:"standard",movement:"passes",labour:"standard"},policyCd:0,
@@ -538,7 +580,9 @@ export default function App(){
   const [,setTick]=useState(0);
   const [event,setEvent]=useState<{ev:GameEvent;kind:EventKind}|null>(null);
   const [dialogue,setDialogue]=useState<{npcId:string;message:string|null}|null>(null);
-  const [tab,setTab]=useState<"car"|"story"|"decrees"|"factions">("car");
+  const [tab,setTab]=useState<"car"|"passengers"|"story"|"decrees"|"factions">("car");
+  const [passengerQuery,setPassengerQuery]=useState("");
+  const [passengerCarFilter,setPassengerCarFilter]=useState<string>("all");
   const [flash,setFlash]=useState("");
   const [drawer,setDrawer]=useState(false);
   const [eventMin,setEventMin]=useState(false);
@@ -555,9 +599,14 @@ export default function App(){
   const eventLeftRef=useRef(20);
   const applyChoiceRef=useRef<(i:number)=>void>(()=>{});
   const drawerToggleRef=useRef(()=>{});
+  const openPassengersRef=useRef(()=>{});
   const toastTimerRef=useRef(0);
   const stageRef=useRef<HTMLDivElement|null>(null);
   drawerToggleRef.current=()=>setDrawer(d=>!d);
+  openPassengersRef.current=()=>{
+    if(drawer&&tab==="passengers"){ setDrawer(false); }
+    else { setTab("passengers"); setDrawer(true); }
+  };
   const onSceneClickRef=useRef<(target:ClickTarget3D)=>void>(()=>{});
   const interactLocoObjRef=useRef<(objId:LocoObjectId)=>void>(()=>{});
   const findNearLocoObj=(st:GState)=>{
@@ -582,7 +631,7 @@ export default function App(){
     const nearLoco=findNearLocoObj(st);
     return {
       started:st.started,paused:st.paused,over:st.over,time:st.time,distance:st.distance,weather:st.weather,
-      playerX:st.playerX,playerZ:st.playerZ,playerYaw:st.playerYaw,floor:st.floor,walking:st.walking,sprinting:st.sprinting,
+      playerX:st.playerX,playerZ:st.playerZ,playerYaw:st.playerYaw,floor:st.floor,walking:st.walking,sprinting:st.sprinting,turning:st.turning,
       climb:st.climb,throttleCur:st.throttleCur,throttleTarget:st.throttle,speedBoost:st.speedBoost,
       headlightMode:st.headlightMode,locoValveSpinT:st.locoValveSpinT,locoHornPullT:st.locoHornPullT,
       locoTannoyT:st.locoTannoyT,locoScanT:st.locoScanT,locoSparkT:st.locoSparkT,
@@ -689,7 +738,8 @@ export default function App(){
         if(s.locoTannoyCd>0) s.locoTannoyCd=Math.max(0,s.locoTannoyCd-dt);
         if(s.locoScanT>0) s.locoScanT=Math.max(0,s.locoScanT-dt);
         if(s.locoSparkT>0) s.locoSparkT=Math.max(0,s.locoSparkT-dt);
-        /* 3D camera-relative movement (WASD / Arrows / Shift sprint) */
+        /* 3D movement (follow mode steers + auto-follows; exterior/cutaway stay camera-relative) */
+        const isFollow=engine.getCameraMode()==="follow";
         const fwdIn=(keys.current["w"]||keys.current["arrowup"]||keys.current["fwd"]?1:0)-(keys.current["s"]||keys.current["arrowdown"]||keys.current["back"]?1:0);
         const rightIn=(keys.current["d"]||keys.current["arrowright"]||keys.current["right"]?1:0)-(keys.current["a"]||keys.current["arrowleft"]||keys.current["left"]?1:0);
         const sprint=!!(keys.current["shift"]||keys.current["run"]);
@@ -697,9 +747,27 @@ export default function App(){
         if(hasManual){
           s.targetX=null; s.targetZ=null; s.targetFloor=null; s.pendingClimb=null; s.pendingNpcId=null; s.pendingLocoObjId=null;
         }
-        let vx=0, vz=0;
+        let vx=0, vz=0, turning=false;
         if(!s.climb){
-          if(hasManual){
+          if(hasManual && isFollow){
+            if(rightIn!==0){
+              const turnRate=fwdIn!==0?2.15:2.55;
+              s.playerYaw=wrapAngle(s.playerYaw+rightIn*turnRate*dt);
+              s.facing=Math.cos(s.playerYaw)>=0?1:-1;
+              turning=true;
+              engine.clearManualOrbit();
+            }
+            if(fwdIn>0){
+              if(rightIn===0 && engine.isManualOrbitActive()){
+                s.playerYaw=wrapAngle(s.playerYaw+wrapAngle(engine.getCameraYaw()-s.playerYaw)*Math.min(1,dt*10));
+              }
+              vx=Math.cos(s.playerYaw);
+              vz=Math.sin(s.playerYaw);
+            } else if(fwdIn<0){
+              vx=-Math.cos(s.playerYaw)*0.72;
+              vz=-Math.sin(s.playerYaw)*0.72;
+            }
+          } else if(hasManual){
             const yaw=engine.getCameraYaw();
             vx=Math.cos(yaw)*fwdIn - Math.sin(yaw)*rightIn;
             vz=Math.sin(yaw)*fwdIn + Math.cos(yaw)*rightIn;
@@ -721,6 +789,19 @@ export default function App(){
           } else if(s.targetFloor!==null && s.targetFloor!==s.floor){
             s.pendingClimb=s.targetFloor;
           } else if(s.targetX!==null){
+            if(s.pendingNpcId){
+              const targetNpc=s.npcs.find(n=>n.id===s.pendingNpcId);
+              if(targetNpc){
+                s.targetX=targetNpc.x;
+                s.targetZ=targetNpc.z;
+                s.targetFloor=targetNpc.floor;
+                if(targetNpc.floor!==s.floor){
+                  s.pendingClimb=targetNpc.floor;
+                }
+              } else {
+                s.pendingNpcId=null;
+              }
+            }
             const txW=simToWorldX(s.targetX);
             const tzW=s.targetZ!==null?s.targetZ:0;
             const dx=txW-simToWorldX(s.playerX);
@@ -745,6 +826,7 @@ export default function App(){
         const moving=(Math.abs(vx)>0.01||Math.abs(vz)>0.01) && !s.climb;
         s.walking=moving;
         s.sprinting=moving && sprint;
+        s.turning=turning && !s.climb;
         if(moving){
           const speedMps=sprint?7.6:4.8;
           let wx=simToWorldX(s.playerX)+vx*speedMps*dt;
@@ -757,11 +839,11 @@ export default function App(){
           if(nearDoor){ wz=clamp(wz,-(DOOR_HALF_Z-0.15),DOOR_HALF_Z-0.15); }
           s.playerX=worldToSimX(wx);
           s.playerZ=wz;
-          const targetYaw=Math.atan2(vz,vx);
-          let diff=targetYaw-s.playerYaw;
-          while(diff>Math.PI) diff-=Math.PI*2;
-          while(diff<-Math.PI) diff+=Math.PI*2;
-          s.playerYaw+=diff*Math.min(1,dt*12);
+          if(!(isFollow && hasManual)){
+            const targetYaw=Math.atan2(vz,vx);
+            const diff=wrapAngle(targetYaw-s.playerYaw);
+            s.playerYaw=wrapAngle(s.playerYaw+diff*Math.min(1,dt*12));
+          }
           s.facing=Math.cos(s.playerYaw)>=0?1:-1;
         }
         if(s.climb){
@@ -805,7 +887,11 @@ export default function App(){
         const totalPower=s.carriages.reduce((a,c)=>a+c.power,0);
         const brownout=totalPower>16 && !sandboxRef.current;
         const labourMult=s.policies.labour==="conscription"?1.16:s.policies.labour==="rest"?0.88:1;
-        const eff=(c:Carriage)=>(c.power===0?0.15:c.power===1?0.6:c.power===2?1:1.35)*(0.35+c.condition/130)*(brownout?0.65:1)*labourMult;
+        const eff=(c:Carriage)=>(c.power===0?0.15:c.power===1?0.6:c.power===2?1:1.35)*(0.35+c.condition/130)*(brownout?0.65:1)*labourMult*getCarCrewStats(s.npcs,c.id).mult;
+        const execDelta=getCarCrewStats(s.npcs,"exec").delta;
+        const homeDelta=getCarCrewStats(s.npcs,"residential").delta;
+        const rearDelta=getCarCrewStats(s.npcs,"rear").delta;
+        const engDelta=getCarCrewStats(s.npcs,"engineering").delta;
         const up=(id:string,i:number)=>car(id).upgrades[i].bought&&car(id).power>0?1:0;
         const loco=car("loco");
         const weatherSpeed=s.weather==="whiteout"?0.55:s.weather==="coldsnap"?0.85:1;
@@ -842,10 +928,12 @@ export default function App(){
         const policyMorale=(s.policies.ration==="equal"?0.035:s.policies.ration==="austerity"?-0.045:0)
           +(s.policies.movement==="open"?0.03:s.policies.movement==="curfew"?-0.035:0)
           +(s.policies.labour==="rest"?0.035:s.policies.labour==="conscription"?-0.04:0)
-          +0.02*up("residential",0)+0.015*up("rear",1)+0.015*up("agri",1);
+          +0.02*up("residential",0)+0.015*up("rear",1)+0.015*up("agri",1)
+          +homeDelta*0.014+rearDelta*0.01+execDelta*0.005;
         s.res.morale=clamp(s.res.morale+((avgFaction-50)*0.006-shortage*0.16+policyMorale)*dt);
         const policyOrder=(s.policies.movement==="curfew"?0.04:s.policies.movement==="open"?-0.03:0)
-          +0.02*up("exec",0)+0.015*up("security",0)+0.015*up("exec",1);
+          +0.02*up("exec",0)+0.015*up("security",0)+0.015*up("exec",1)
+          +execDelta*0.014;
         s.res.order=clamp(s.res.order+((s.res.morale-48)*0.008+0.18*eff(car("security"))-0.16+policyOrder)*dt);
         /* faction drift from decrees */
         const drift:Partial<Record<FactionKey,number>>={};
@@ -856,9 +944,10 @@ export default function App(){
         if(s.policies.movement==="curfew"){add("directorate",0.015);add("rear",-0.02);}
         if(s.policies.labour==="conscription"){add("commons",-0.02);add("guild",0.01);}
         if(s.policies.labour==="rest"){add("commons",0.015);}
+        if(rearDelta>0){add("rear",rearDelta*0.008);}
         for(const k in drift) s.factions[k as FactionKey]=clamp(s.factions[k as FactionKey]+(drift[k as FactionKey]||0)*dt);
         /* wear */
-        const wearMult=1-0.35*up("engineering",0);
+        const wearMult=clamp(1-0.35*up("engineering",0)-Math.max(0,engDelta)*0.06,0.45,1.2);
         s.carriages.forEach(c=>{ c.condition=clamp(c.condition-dt*(0.025+c.power*0.013)*wearMult*(c.id==="loco"&&c.upgrades[1].bought?0.6:1)); });
         if(s.res.food<=1||s.res.water<=1||s.res.heat<=1) s.pop=Math.max(0,s.pop-dt*14);
         else if(s.res.morale>55&&s.res.food>40) s.pop=Math.min(8600,s.pop+dt*1.2);
@@ -964,10 +1053,11 @@ export default function App(){
       const k=e.key.toLowerCase();
       sound.unlock();
       const tag=(e.target as HTMLElement|null)?.tagName;
-      if(tag==="INPUT"||tag==="TEXTAREA"){ keys.current[k]=true; return; }
+      if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT") return;
       keys.current[k]=true;
       if(["arrowleft","arrowright","arrowup","arrowdown"," ","tab"].includes(k)) e.preventDefault();
       if(k==="tab"){ sound.play("drawer"); drawerToggleRef.current(); return; }
+      if(k==="p"){ sound.play("drawer"); openPassengersRef.current(); return; }
       if(k==="b"){ sound.play("biome"); cycleBiome(); setTick(t=>t+1); return; }
       if(k==="v"){
         sound.play("camera");
@@ -1163,6 +1253,7 @@ export default function App(){
       if(npc.floor===st.floor && Math.hypot(simToWorldX(npc.x-st.playerX),npc.z-st.playerZ)<2.6){
         openDialogue(npc);
       } else {
+        scene3dRef.current?.clearManualOrbit();
         st.targetX=npc.x; st.targetZ=npc.z; st.targetFloor=npc.floor;
         st.pendingClimb=npc.floor!==st.floor?npc.floor:null;
         st.pendingNpcId=npc.id; st.pendingLocoObjId=null;
@@ -1177,6 +1268,7 @@ export default function App(){
       if(spec.floor===st.floor && dist<2.8){
         interactLocoObj(spec.id);
       } else {
+        scene3dRef.current?.clearManualOrbit();
         st.targetX=worldToSimX(9*CAR_LEN+spec.standX);
         st.targetZ=spec.standZ;
         st.targetFloor=spec.floor;
@@ -1196,11 +1288,13 @@ export default function App(){
       if(car && target.carIdx===clamp(Math.floor(st.playerX/CAR_W),0,st.carriages.length-1)){
         runAction(car);
       } else if(car) {
+        scene3dRef.current?.clearManualOrbit();
         st.targetX=(target.carIdx+0.5)*CAR_W; st.targetZ=-0.6; st.targetFloor=0; st.pendingNpcId=null; st.pendingLocoObjId=null;
         setTick(t=>t+1);
       }
       return;
     }
+    scene3dRef.current?.clearManualOrbit();
     st.targetX=clamp(worldToSimX(target.worldX),36,CAR_W*st.carriages.length-36);
     st.targetZ=clamp(target.worldZ,-WALK_HALF_Z,WALK_HALF_Z);
     st.targetFloor=target.floor;
@@ -1321,6 +1415,7 @@ export default function App(){
     if(sandboxRef.current) applySandboxSustain(g.current,1,true);
     scene3dRef.current?.snapBehindPlayer(g.current.playerYaw);
     setDialogue(null); setFlash(""); setAutoToast(""); setTab("car"); setDrawer(false);
+    setPassengerQuery(""); setPassengerCarFilter("all");
     openChapterEvent(0,"intro"); setTick(t=>t+1);
   }
   function setThrottle(v:number){
@@ -1340,7 +1435,83 @@ export default function App(){
   }
   function walkToCarriage(i:number){
     const st=g.current;
-    st.targetX=i*CAR_W+CAR_W/2; st.targetZ=0; st.targetFloor=st.floor; st.pendingNpcId=null;
+    scene3dRef.current?.clearManualOrbit();
+    st.targetX=i*CAR_W+CAR_W/2; st.targetZ=0; st.targetFloor=st.floor; st.pendingNpcId=null; st.pendingLocoObjId=null;
+    setTick(t=>t+1);
+  }
+  function reassignNpcRole(npcId:string,roleKey:string){
+    const st=g.current;
+    const npc=st.npcs.find(n=>n.id===npcId);
+    const def=DEFAULT_NPC_BY_ID[npcId];
+    if(!npc||!def) return;
+    if(roleKey==="__default__"){
+      npc.role=def.role;
+      npc.car=def.car;
+      npc.floor=def.floor;
+      npc.roleId=undefined;
+    } else {
+      const roleDef=ROLE_CATALOG.find(r=>r.id===roleKey);
+      if(!roleDef) return;
+      npc.role=roleDef.title;
+      npc.car=roleDef.car;
+      npc.floor=roleDef.floor;
+      npc.roleId=roleDef.id;
+    }
+    const ci=Math.max(0,st.carriages.findIndex(c=>c.id===npc.car));
+    const maxFx=npc.car==="loco"?0.54:0.78;
+    const safeFx=clamp(npc.fx,0.22,maxFx);
+    npc.x=ci*CAR_W+safeFx*CAR_W;
+    npc.pauseT=0.5;
+    const car=st.carriages[ci];
+    const deckLabel=npc.floor===1?"upper":"lower";
+    sound.play("confirm");
+    say(`Reassigned ${npc.name} → ${npc.role} (${car.short}, ${deckLabel} deck).`);
+    if(dialogueRef.current?.npcId===npc.id){
+      setDialogue({npcId:npc.id,message:`Understood, Commander. I'll report to ${car.name} (${deckLabel} deck) as ${npc.role}.`});
+    }
+    setTick(t=>t+1);
+  }
+  function resetAllRoles(){
+    const st=g.current;
+    let changed=0;
+    for(const npc of st.npcs){
+      if(!isNpcReassigned(npc)) continue;
+      const def=DEFAULT_NPC_BY_ID[npc.id];
+      if(!def) continue;
+      npc.role=def.role;
+      npc.car=def.car;
+      npc.floor=def.floor;
+      npc.roleId=undefined;
+      const ci=Math.max(0,st.carriages.findIndex(c=>c.id===npc.car));
+      npc.x=ci*CAR_W+def.fx*CAR_W;
+      npc.pauseT=0.5;
+      changed++;
+    }
+    if(changed>0){
+      sound.play("confirm");
+      say("Restored all passengers to their original posts.");
+      setTick(t=>t+1);
+    }
+  }
+  function goToNpc(npc:Npc){
+    const st=g.current;
+    if(scene3dRef.current?.getCameraMode()==="fulltrain"){
+      scene3dRef.current.setCameraMode("follow");
+    }
+    scene3dRef.current?.clearManualOrbit();
+    if(npc.floor===st.floor && Math.hypot(simToWorldX(npc.x-st.playerX),npc.z-st.playerZ)<2.6){
+      openDialogue(npc);
+    } else {
+      st.targetX=npc.x;
+      st.targetZ=npc.z;
+      st.targetFloor=npc.floor;
+      st.pendingClimb=npc.floor!==st.floor?npc.floor:null;
+      st.pendingNpcId=npc.id;
+      st.pendingLocoObjId=null;
+      const car=st.carriages.find(c=>c.id===npc.car);
+      say(`Walking to ${npc.name} (${car?.short??npc.car}, ${npc.floor===1?"upper":"lower"} deck)…`);
+    }
+    if(window.innerWidth<640) setDrawer(false);
     setTick(t=>t+1);
   }
 
@@ -1360,6 +1531,17 @@ export default function App(){
   const WeatherIcon=weatherInfo.icon;
   const dlgNpc=dialogue?s.npcs.find(n=>n.id===dialogue.npcId):undefined;
   const peopleHere=s.npcs.filter(n=>n.car===near.id);
+  const carShortById=Object.fromEntries(s.carriages.map(c=>[c.id,c.short]));
+  const nearCrewStats=getCarCrewStats(s.npcs,near.id);
+  const reassignedCount=s.npcs.filter(n=>isNpcReassigned(n)).length;
+  const qNorm=passengerQuery.trim().toLowerCase();
+  const filteredNpcs=s.npcs.filter(n=>{
+    if(passengerCarFilter==="here" && n.car!==near.id) return false;
+    if(passengerCarFilter!=="all" && passengerCarFilter!=="here" && n.car!==passengerCarFilter) return false;
+    if(!qNorm) return true;
+    const carLabel=`${carShortById[n.car]??""} ${s.carriages.find(c=>c.id===n.car)?.name??""}`;
+    return `${n.name} ${n.role} ${factionName(n.faction)} ${carLabel}`.toLowerCase().includes(qNorm);
+  });
   const nextObjective=chapter.objectives.find(o=>!o.check(s));
 
   function npcLine(n:Npc):string{
@@ -1385,7 +1567,7 @@ export default function App(){
         <section className="absolute inset-0">
           <div className="absolute inset-0 overflow-hidden bg-[#141d26]">
             <div ref={sceneHostRef} className="absolute inset-0 w-full h-full"
-              aria-label="3D third-person view of the Meridian. WASD walks relative to the camera. Drag to orbit, wheel to zoom. Space climbs ladders between decks. E talks or acts. V cycles camera views including Full Train Exterior."/>
+              aria-label="3D third-person view of the Meridian. WASD or Arrow keys walk and steer with an auto-following camera. Drag optionally to look around, wheel to zoom. Space climbs ladders. E talks or acts. P opens Passengers. V cycles camera views."/>
             {s.started&&!s.over&&(
               <div className="absolute bottom-14 left-2 z-20 flex items-end gap-2 pointer-events-none">
                 <div className="grid grid-cols-3 gap-1 pointer-events-auto">
@@ -1397,7 +1579,7 @@ export default function App(){
                     onPointerLeave={()=>keys.current["fwd"]=false}
                     onPointerCancel={()=>keys.current["fwd"]=false}>W</button>
                   <div/>
-                  <button aria-label="Walk left"
+                  <button aria-label="Turn left"
                     className="w-8 h-8 rounded bg-black/55 border border-white/20 flex items-center justify-center font-mono2 text-xs active:bg-[var(--amber)] active:text-black select-none touch-none"
                     onPointerDown={e=>{e.preventDefault();keys.current["left"]=true;}}
                     onPointerUp={()=>keys.current["left"]=false}
@@ -1409,7 +1591,7 @@ export default function App(){
                     onPointerUp={()=>keys.current["back"]=false}
                     onPointerLeave={()=>keys.current["back"]=false}
                     onPointerCancel={()=>keys.current["back"]=false}>S</button>
-                  <button aria-label="Walk right"
+                  <button aria-label="Turn right"
                     className="w-8 h-8 rounded bg-black/55 border border-white/20 flex items-center justify-center font-mono2 text-xs active:bg-[var(--amber)] active:text-black select-none touch-none"
                     onPointerDown={e=>{e.preventDefault();keys.current["right"]=true;}}
                     onPointerUp={()=>keys.current["right"]=false}
@@ -1439,8 +1621,8 @@ export default function App(){
                       to the final decision. Every solution creates a new dependency.
                     </p>
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-3 font-mono2 text-[10px] text-center">
-                      <div className="border border-[var(--line)] rounded py-2 px-1">WASD<br/><span className="text-[var(--muted)]">Shift run</span></div>
-                      <div className="border border-[var(--line)] rounded py-2 px-1">DRAG / WHEEL<br/><span className="text-[var(--muted)]">3D camera</span></div>
+                      <div className="border border-[var(--line)] rounded py-2 px-1">WASD / ARROWS<br/><span className="text-[var(--muted)]">walk &amp; turn · auto-cam</span></div>
+                      <div className="border border-[var(--line)] rounded py-2 px-1">P / TAB<br/><span className="text-[var(--muted)]">passengers · cmd</span></div>
                       <div className="border border-[var(--line)] rounded py-2 px-1">SPACE<br/><span className="text-[var(--muted)]">climb decks</span></div>
                       <div className="border border-[var(--line)] rounded py-2 px-1">E<br/><span className="text-[var(--muted)]">talk · act</span></div>
                       <div className="border border-[var(--line)] rounded py-2 px-1 col-span-2 sm:col-span-1">V<br/><span className="text-[var(--muted)]">camera view</span></div>
@@ -1502,12 +1684,17 @@ export default function App(){
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="flex border-b border-[var(--line)]" role="tablist" aria-label="Command panels">
-            {([["car","Carriage"],["story","Story"],["decrees","Decrees"],["factions","Factions"]] as const).map(([id,label])=>(
+            {([["car","Car"],["passengers","Passengers"],["story","Story"],["decrees","Decrees"],["factions","Factions"]] as const).map(([id,label])=>(
               <button key={id} role="tab" aria-selected={tab===id} onClick={()=>setTab(id)}
-                className={`flex-1 px-2 py-2.5 font-cond font-bold tracking-wider text-base relative ${tab===id?"text-[var(--amber)] bg-[#1d1710]":"text-[var(--muted)] hover:text-[var(--paper)]"}`}>
+                className={`flex-1 px-1.5 py-2.5 font-cond font-bold tracking-wider text-sm whitespace-nowrap relative ${tab===id?"text-[var(--amber)] bg-[#1d1710]":"text-[var(--muted)] hover:text-[var(--paper)]"}`}>
                 {label}
+                {id==="passengers"&&reassignedCount>0&&(
+                  <span className="ml-1 font-mono2 text-[9px] bg-[var(--amber)]/25 text-[#ffd9a0] border border-[var(--amber)]/50 rounded-full px-1 py-0.5 align-middle">
+                    {reassignedCount}
+                  </span>
+                )}
                 {id==="story"&&s.started&&s.phase==="objectives"&&(
-                  <span className="ml-1 font-mono2 text-[10px] bg-[var(--amber)] text-black rounded-full px-1.5 py-0.5">
+                  <span className="ml-1 font-mono2 text-[9px] bg-[var(--amber)] text-black rounded-full px-1 py-0.5 align-middle">
                     {objectivesDone}/{chapter.objectives.length}
                   </span>
                 )}
@@ -1524,7 +1711,14 @@ export default function App(){
                   fallback={<span className="flex h-14 w-14 shrink-0 items-center justify-center rounded border border-white/10 bg-black/40"><CarIcon size={22} className="text-[var(--amber)]"/></span>}/>
                 <div className="min-w-0 flex-1">
                   <h2 className="font-cond text-2xl font-bold leading-none [overflow-wrap:anywhere]">{near.name}</h2>
-                  <p className="font-mono2 text-[11px] text-[var(--muted)] mt-1">{near.pop.toLocaleString()} people · condition {Math.round(near.condition)}%</p>
+                  <p className="font-mono2 text-[11px] text-[var(--muted)] mt-1">
+                    {near.pop.toLocaleString()} people · cond {Math.round(near.condition)}% · {nearCrewStats.assigned} crew
+                    {nearCrewStats.pct!==0&&(
+                      <span className={nearCrewStats.pct>0?"text-[var(--green)]":"text-[var(--red)]"}>
+                        {` (${nearCrewStats.pct>0?"+":""}${nearCrewStats.pct}%)`}
+                      </span>
+                    )}
+                  </p>
                 </div>
                 <span className={`font-mono2 text-[10px] px-2 py-1 rounded border shrink-0 ${near.power===0?"border-[var(--red)] text-[var(--red)]":"border-[var(--line)] text-[var(--amber)]"}`}>
                   {near.power===0?"NO POWER":`POWER ${near.power}/3`}
@@ -1535,20 +1729,19 @@ export default function App(){
               </div>
               <p className="text-sm text-[#c8cfd4] leading-relaxed mt-2">{near.desc}</p>
 
-              {peopleHere.length>0&&(
-                <div className="mt-3">
-                  <p className="font-mono2 text-[10px] tracking-widest text-[var(--muted)]">PEOPLE HERE</p>
+              <div className="mt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-mono2 text-[10px] tracking-widest text-[var(--muted)]">PEOPLE HERE ({peopleHere.length})</p>
+                  <button type="button" onClick={()=>setTab("passengers")}
+                    className="font-mono2 text-[10px] text-[var(--amber)] hover:underline">
+                    All passengers →
+                  </button>
+                </div>
+                {peopleHere.length>0?(
                   <div className="mt-1.5 space-y-1.5">
                     {peopleHere.map(n=>(
                       <button key={n.id}
-                        onClick={()=>{
-                          if(Math.hypot(simToWorldX(n.x-s.playerX),n.z-s.playerZ)<2.6 && n.floor===s.floor){ openDialogue(n); }
-                          else {
-                            s.targetX=n.x; s.targetZ=n.z; s.targetFloor=n.floor;
-                            s.pendingClimb=n.floor!==s.floor?n.floor:null; s.pendingNpcId=n.id;
-                            say(`Walking to ${n.name} (${n.floor===1?"upper":"lower"} deck)…`); setTick(t=>t+1);
-                          }
-                        }}
+                        onClick={()=>goToNpc(n)}
                         className="w-full flex items-center gap-2.5 border border-[var(--line)] hover:border-[var(--amber)] rounded px-2.5 py-2 text-left">
                         <span className="w-8 h-8 rounded-full flex items-center justify-center font-cond font-bold shrink-0 text-black"
                           style={{background:n.coat,color:"#f2ead8"}}>{n.name.split(" ").map(p=>p[0]).slice(0,2).join("")}</span>
@@ -1560,8 +1753,10 @@ export default function App(){
                       </button>
                     ))}
                   </div>
-                </div>
-              )}
+                ):(
+                  <p className="mt-1 text-xs text-[var(--muted)]">No key personnel stationed in this carriage.</p>
+                )}
+              </div>
 
               <button onClick={()=>runAction(near)} disabled={!s.started||!!s.over}
                 className="mt-3 w-full text-left bg-[var(--amber)] hover:bg-[var(--amber2)] text-black rounded p-3">
@@ -1599,6 +1794,142 @@ export default function App(){
                     <span className="block text-[11px] text-[var(--muted)] mt-0.5">{u.desc}</span>
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {tab==="passengers"&&(
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-cond text-2xl font-bold leading-none flex items-center gap-2">
+                    <Users size={18} className="text-[var(--amber)] shrink-0"/>Passenger Manifest
+                  </h2>
+                  <p className="font-mono2 text-[10px] text-[var(--muted)] mt-1">
+                    {Math.round(s.pop).toLocaleString()} aboard · {s.npcs.length} key personnel
+                    {reassignedCount>0?` · ${reassignedCount} reassigned`:""}
+                  </p>
+                </div>
+                {reassignedCount>0&&(
+                  <button type="button" onClick={resetAllRoles}
+                    className="shrink-0 flex items-center gap-1 rounded border border-[var(--line)] hover:border-[var(--amber)] px-2 py-1 font-mono2 text-[10px] text-[#ffd9a0]">
+                    <RotateCcw size={11}/>Reset all
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-3 grid grid-cols-5 gap-1">
+                {s.carriages.map(c=>{
+                  const cs=getCarCrewStats(s.npcs,c.id);
+                  const active=passengerCarFilter===c.id;
+                  return (
+                    <button key={c.id} type="button"
+                      onClick={()=>setPassengerCarFilter(prev=>prev===c.id?"all":c.id)}
+                      title={`${c.name}: ${cs.assigned} crew${cs.pct!==0?` (${cs.pct>0?"+":""}${cs.pct}% eff.)`:""}`}
+                      className={`rounded border px-1 py-1 text-center transition-colors ${active?"border-[var(--amber)] bg-[#241b0e]":"border-[var(--line)] bg-black/30 hover:border-white/30"}`}>
+                      <span className="block truncate font-mono2 text-[9px] font-semibold">{c.short}</span>
+                      <span className="block font-mono2 text-[10px] text-[#e8e2d4]">{cs.assigned}</span>
+                      <span className={`block font-mono2 text-[8px] leading-none ${cs.pct>0?"text-[var(--green)]":cs.pct<0?"text-[var(--red)]":"text-[var(--muted)]"}`}>
+                        {cs.pct===0?"base":`${cs.pct>0?"+":""}${cs.pct}%`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 flex gap-1.5">
+                <label className="relative flex-1 min-w-0">
+                  <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[var(--muted)]"/>
+                  <input type="text" value={passengerQuery}
+                    onChange={e=>setPassengerQuery(e.target.value)}
+                    placeholder="Search name, role, faction…"
+                    className="w-full rounded border border-[var(--line)] bg-black/45 pl-7 pr-2 py-1.5 text-xs text-[var(--paper)] placeholder:text-[var(--muted)] focus:border-[var(--amber)] focus:outline-none"/>
+                </label>
+                <select aria-label="Filter passengers by carriage" value={passengerCarFilter}
+                  onChange={e=>setPassengerCarFilter(e.target.value)}
+                  className="max-w-[138px] rounded border border-[var(--line)] bg-[#0f161e] px-2 py-1.5 font-mono2 text-[10px] text-[var(--paper)] focus:border-[var(--amber)] focus:outline-none">
+                  <option value="all">All cars ({s.npcs.length})</option>
+                  <option value="here">Here ({near.short} · {peopleHere.length})</option>
+                  {s.carriages.map(c=>{
+                    const cnt=s.npcs.filter(n=>n.car===c.id).length;
+                    return <option key={c.id} value={c.id}>{c.short} ({cnt} · {c.pop.toLocaleString()})</option>;
+                  })}
+                </select>
+              </div>
+
+              <div className="mt-3 space-y-2">
+                {filteredNpcs.length>0?filteredNpcs.map(n=>{
+                  const def=DEFAULT_NPC_BY_ID[n.id];
+                  const reassigned=isNpcReassigned(n);
+                  const activeRole=n.roleId?ROLE_CATALOG.find(r=>r.id===n.roleId):undefined;
+                  const fObj=FACTIONS.find(f=>f.key===n.faction)!;
+                  const defCarShort=carShortById[def.car]??def.car.toUpperCase();
+                  const curCarShort=carShortById[n.car]??n.car.toUpperCase();
+                  return (
+                    <div key={n.id} className={`rounded border p-2.5 ${reassigned?"border-[var(--amber)]/55 bg-[#19150d]":"border-[var(--line)] bg-black/25"}`}>
+                      <div className="flex items-start gap-2.5">
+                        <span className="w-8 h-8 rounded-full flex items-center justify-center font-cond font-bold shrink-0 text-sm"
+                          style={{background:n.coat,color:"#f2ead8"}}>
+                          {n.name.split(" ").map(p=>p[0]).slice(0,2).join("")}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-sm font-semibold truncate">{n.leader?"◆ ":""}{n.name}</span>
+                            <button type="button" onClick={()=>goToNpc(n)}
+                              className="shrink-0 flex items-center gap-1 rounded border border-[var(--line)] hover:border-[var(--amber)] px-1.5 py-0.5 font-mono2 text-[9px] text-[#ffd9a0]">
+                              <MapPin size={11}/>Go to
+                            </button>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono2 text-[9px]">
+                            <span className="rounded border border-white/10 bg-black/40 px-1.5 py-0.5 text-[#dbe6ee]">
+                              {curCarShort} · {n.floor===1?"Upper":"Lower"}
+                            </span>
+                            <span className="rounded px-1.5 py-0.5 border border-white/10" style={{color:fObj.color}}>
+                              {fObj.name}
+                            </span>
+                            {reassigned&&(
+                              <span className="rounded border border-[var(--amber)]/60 bg-[var(--amber)]/15 px-1.5 py-0.5 text-[#ffd9a0]">
+                                REASSIGNED
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2">
+                        <div className="flex items-center gap-1.5">
+                          <label htmlFor={`role-${n.id}`} className="font-mono2 text-[9px] tracking-widest text-[var(--muted)] shrink-0">ROLE</label>
+                          <select id={`role-${n.id}`} value={n.roleId??"__default__"}
+                            onChange={e=>reassignNpcRole(n.id,e.target.value)}
+                            className="min-w-0 flex-1 rounded border border-[var(--line)] bg-[#0f161e] px-2 py-1 text-[11px] text-[var(--paper)] focus:border-[var(--amber)] focus:outline-none">
+                            <option value="__default__">{def.role} (Default · {defCarShort})</option>
+                            {ROLE_CATALOG.map(r=>(
+                              <option key={r.id} value={r.id}>
+                                {r.title} · {carShortById[r.car]??r.car.toUpperCase()} ({r.floor===1?"Upper":"Lower"})
+                              </option>
+                            ))}
+                          </select>
+                          {reassigned&&(
+                            <button type="button" title="Restore original role" onClick={()=>reassignNpcRole(n.id,"__default__")}
+                              className="shrink-0 rounded border border-[var(--line)] hover:border-[var(--amber)] p-1 text-[var(--muted)] hover:text-[#ffd9a0]">
+                              <RotateCcw size={11}/>
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-1 font-mono2 text-[9px] text-[var(--muted)]">
+                          {activeRole?activeRole.effect:`Default post (${defCarShort}, ${def.floor===1?"upper":"lower"} deck)`}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                }):(
+                  <div className="rounded border border-[var(--line)] p-4 text-center">
+                    <p className="text-xs text-[var(--muted)]">No passengers match this filter.</p>
+                    <button type="button" onClick={()=>{setPassengerQuery("");setPassengerCarFilter("all");}}
+                      className="mt-2 rounded border border-[var(--amber)]/60 px-2.5 py-1 font-mono2 text-[10px] text-[#ffd9a0] hover:bg-[#241b0e]">
+                      Clear filters
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1807,9 +2138,18 @@ export default function App(){
             <HeartPulse size={12} className={s.health<25?"text-[var(--red)]":s.health<60?"text-[var(--amber)]":"text-[var(--muted)]"}/>
             <span className={`font-mono2 text-[11px] font-semibold ${s.health<25?"text-[var(--red)]":s.health<60?"text-[var(--amber)]":""}`}>{Math.round(s.health)}</span>
           </div>
+          <button type="button" data-testid="hud-passengers"
+            aria-label="Open passenger manifest and role assignments"
+            title="Passenger manifest & role assignments (P)"
+            onClick={()=>{sound.play("drawer");openPassengersRef.current();}}
+            className={`flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-mono2 backdrop-blur ${drawer&&tab==="passengers"?"border-[var(--amber)] bg-[#241b0e] text-[var(--amber)]":"border-white/15 bg-black/60 hover:border-[var(--amber)]"}`}>
+            <Users size={13}/>
+            <span className="hidden sm:inline">PASSENGERS</span>
+            <span className="sm:hidden">CREW</span>
+          </button>
           <button aria-label={drawer?"Close command drawer":"Open command drawer"} title="Command drawer (Tab)"
             onClick={()=>{sound.play("drawer");setDrawer(d=>!d);}}
-            className={`flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-mono2 backdrop-blur ${drawer?"border-[var(--amber)] bg-[#241b0e] text-[var(--amber)]":"border-white/15 bg-black/60 hover:border-[var(--amber)]"}`}>
+            className={`flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-mono2 backdrop-blur ${drawer&&tab!=="passengers"?"border-[var(--amber)] bg-[#241b0e] text-[var(--amber)]":"border-white/15 bg-black/60 hover:border-[var(--amber)]"}`}>
             <PanelRight size={13}/>
             {s.started&&s.phase==="objectives"?`${objectivesDone}/${chapter.objectives.length}`:"CMD"}
           </button>
@@ -1923,6 +2263,29 @@ export default function App(){
                     {dlgNpc.helpedCh===s.chapterIdx?"Done, this chapter.":`Costs: ${costText(dlgNpc.helpCost)} · ${factionName(dlgNpc.faction)} +4`}
                   </span>
                 </button>
+                <div className="border border-[var(--line)] rounded p-3 bg-black/25">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="dlg-role-select" className="font-mono2 text-[10px] tracking-widest text-[var(--muted)] shrink-0">
+                      RE-ASSIGN ROLE
+                    </label>
+                    <select id="dlg-role-select" value={dlgNpc.roleId??"__default__"}
+                      onChange={e=>reassignNpcRole(dlgNpc.id,e.target.value)}
+                      className="min-w-0 flex-1 rounded border border-[var(--line)] bg-[#0f161e] px-2 py-1 text-xs text-[var(--paper)] focus:border-[var(--amber)] focus:outline-none">
+                      <option value="__default__">{DEFAULT_NPC_BY_ID[dlgNpc.id].role} (Default · {carShortById[DEFAULT_NPC_BY_ID[dlgNpc.id].car]??DEFAULT_NPC_BY_ID[dlgNpc.id].car.toUpperCase()})</option>
+                      {ROLE_CATALOG.map(r=>(
+                        <option key={r.id} value={r.id}>
+                          {r.title} · {carShortById[r.car]??r.car.toUpperCase()} ({r.floor===1?"Upper":"Lower"})
+                        </option>
+                      ))}
+                    </select>
+                    {isNpcReassigned(dlgNpc)&&(
+                      <button type="button" title="Restore original role" onClick={()=>reassignNpcRole(dlgNpc.id,"__default__")}
+                        className="shrink-0 rounded border border-[var(--line)] hover:border-[var(--amber)] p-1.5 text-[var(--muted)] hover:text-[#ffd9a0]">
+                        <RotateCcw size={12}/>
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <button onClick={()=>setDialogue(null)}
                   className="w-full bg-[var(--amber)] hover:bg-[var(--amber2)] text-black font-cond font-bold tracking-[0.12em] text-lg rounded py-2.5">
                   BACK TO THE TRAIN

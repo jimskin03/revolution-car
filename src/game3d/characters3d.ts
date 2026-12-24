@@ -1115,12 +1115,12 @@ export class CharactersManager3D {
       this.hero.body.rotation.y = -s.playerYaw;
     }
     this.hero.root.visible = s.started;
-    const speedNorm = s.walking ? (s.sprinting ? 1.0 : 0.65) : 0;
-    const heroPhase = s.walking ? t * (s.sprinting ? 13 : 9.5) : 0;
+    const speedNorm = s.walking ? (s.sprinting ? 1.0 : 0.65) : s.turning ? 0.32 : 0;
+    const heroPhase = s.walking ? t * (s.sprinting ? 13 : 9.5) : s.turning ? t * 7.0 : 0;
     if (this.hero.colabApplied) {
       setColabAnim(
         this.hero,
-        s.climb ? "climb" : s.walking ? (s.sprinting ? "run" : "walk") : "idle",
+        s.climb ? "climb" : s.walking ? (s.sprinting ? "run" : "walk") : s.turning ? "walk" : "idle",
         dt
       );
     } else {
