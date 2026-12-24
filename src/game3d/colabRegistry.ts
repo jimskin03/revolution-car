@@ -1,7 +1,7 @@
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { ColabManifest } from "./types3d";
 
-const MIN_CARRIAGE_VERSION = 2;
+const MIN_CARRIAGE_VERSION = 3;
 const MIN_CHARACTER_VERSION = 2;
 const MIN_BIOME_VERSION = 2;
 

@@ -51,6 +51,7 @@ export class MeridianScene3D {
   private camYaw = Math.PI; // looking toward -X (rear of train from Executive)
   private camPitch = 0.18;
   private camDist = 3.2;
+  private targetCamDist = 3.2;
   private camInitialized = false;
   private manualOrbitCooldown = 0;
   private smoothTarget = new THREE.Vector3(152, 1.8, 0);
@@ -159,6 +160,7 @@ export class MeridianScene3D {
       if (this.mode === "cutaway" && Math.abs(e.clientX - this.downX) > 18) {
         this.mode = "exterior";
         this.camDist = 12.0;
+        this.targetCamDist = 12.0;
         this.camPitch = 0.28;
         this.callbacks.onCameraModeChange?.("exterior");
       }
@@ -186,14 +188,18 @@ export class MeridianScene3D {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       if (this.mode === "fulltrain") {
-        this.camDist = Math.max(24.0, Math.min(185.0, this.camDist + e.deltaY * 0.065));
+        this.targetCamDist = Math.max(24.0, Math.min(185.0, this.targetCamDist + e.deltaY * 0.065));
         return;
       }
-      this.camDist = Math.max(1.9, Math.min(22.0, this.camDist + e.deltaY * 0.006));
-      if (this.camDist > 5.0 && this.mode === "follow") {
+      if (this.mode === "cutaway") {
+        this.targetCamDist = Math.max(6.0, Math.min(32.0, this.targetCamDist + e.deltaY * 0.012));
+        return;
+      }
+      this.targetCamDist = Math.max(1.9, Math.min(24.0, this.targetCamDist + e.deltaY * 0.006));
+      if (this.targetCamDist > 5.0 && this.mode === "follow") {
         this.mode = "exterior";
         this.callbacks.onCameraModeChange?.("exterior");
-      } else if (this.camDist <= 4.4 && this.mode === "exterior") {
+      } else if (this.targetCamDist <= 4.4 && this.mode === "exterior") {
         this.mode = "follow";
         this.manualOrbitCooldown = 0;
         this.callbacks.onCameraModeChange?.("follow");
@@ -295,10 +301,41 @@ export class MeridianScene3D {
     return this.pointerDown || this.manualOrbitCooldown > 0;
   }
 
+  zoomBy(direction: -1 | 1): void {
+    if (this.mode === "fulltrain") {
+      const step = Math.max(10, this.targetCamDist * 0.22);
+      this.targetCamDist = Math.max(24.0, Math.min(185.0, this.targetCamDist + direction * step));
+      return;
+    }
+    if (this.mode === "cutaway") {
+      this.targetCamDist = Math.max(6.0, Math.min(32.0, this.targetCamDist + direction * 2.8));
+      return;
+    }
+    const step = this.targetCamDist <= 5.5 ? 0.85 : 2.4;
+    this.targetCamDist = Math.max(1.9, Math.min(24.0, this.targetCamDist + direction * step));
+    if (this.targetCamDist > 5.0 && this.mode === "follow") {
+      this.mode = "exterior";
+      this.callbacks.onCameraModeChange?.("exterior");
+    } else if (this.targetCamDist <= 4.4 && this.mode === "exterior") {
+      this.mode = "follow";
+      this.manualOrbitCooldown = 0;
+      this.callbacks.onCameraModeChange?.("follow");
+    }
+  }
+
+  zoomIn(): void {
+    this.zoomBy(-1);
+  }
+
+  zoomOut(): void {
+    this.zoomBy(1);
+  }
+
   setCameraMode(mode: CameraMode): void {
     this.mode = mode;
     if (mode === "follow") {
       this.camDist = 3.2;
+      this.targetCamDist = 3.2;
       this.camPitch = 0.18;
       this.manualOrbitCooldown = 0;
       if (this.lastSnap) {
@@ -306,15 +343,18 @@ export class MeridianScene3D {
       }
     } else if (mode === "exterior") {
       this.camDist = 12.0;
+      this.targetCamDist = 12.0;
       this.camPitch = 0.28;
     } else if (mode === "cutaway") {
       this.camYaw = -Math.PI / 2;
       this.camDist = 16.5;
+      this.targetCamDist = 16.5;
       this.camPitch = 0.15;
     } else {
       // Full Train Exterior View: wide dramatic 3/4 view framing the entire 180m Snowpiercer
       this.camYaw = -Math.PI * 0.62;
       this.camDist = 86.0;
+      this.targetCamDist = 86.0;
       this.camPitch = 0.22;
     }
     this.callbacks.onCameraModeChange?.(mode);
@@ -331,6 +371,7 @@ export class MeridianScene3D {
     this.camYaw = wrapAngle(yaw);
     this.camPitch = 0.18;
     this.camDist = 3.2;
+    this.targetCamDist = 3.2;
     this.mode = "follow";
     this.camInitialized = false;
     this.manualOrbitCooldown = 0;
@@ -348,6 +389,8 @@ export class MeridianScene3D {
       this.camera.lookAt(focusX - 4, 4.0, 0);
       return;
     }
+
+    this.camDist += (this.targetCamDist - this.camDist) * (1 - Math.exp(-dt * 12));
 
     if (this.mode === "fulltrain") {
       const desiredTarget = new THREE.Vector3(TRAIN_TOTAL_LEN * 0.5, ROOF_Y * 0.50, 0);

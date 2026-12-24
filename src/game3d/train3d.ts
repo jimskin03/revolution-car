@@ -159,6 +159,60 @@ function makeMuralMesh(): THREE.Mesh {
   return mesh;
 }
 
+function makeMeridianCrestTex(): THREE.CanvasTexture {
+  const cv = document.createElement("canvas");
+  cv.width = 256;
+  cv.height = 256;
+  const ctx = cv.getContext("2d")!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Subtle dark medallion backing
+  ctx.fillStyle = "rgba(10, 14, 19, 0.88)";
+  ctx.beginPath();
+  ctx.arc(128, 128, 114, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Outer burnished gold ring
+  ctx.strokeStyle = "#e8c06e";
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.arc(128, 128, 102, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255, 226, 152, 0.55)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(128, 128, 86, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Geometric Art-Deco monogram matching the circular emblem in the reference photo
+  ctx.strokeStyle = "#f2cf84";
+  ctx.lineWidth = 13;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(64, 82);
+  ctx.lineTo(94, 186);
+  ctx.lineTo(128, 92);
+  ctx.lineTo(162, 186);
+  ctx.lineTo(192, 82);
+  ctx.stroke();
+
+  // Central compass pinnacle accent
+  ctx.fillStyle = "#ffe39d";
+  ctx.beginPath();
+  ctx.moveTo(128, 52);
+  ctx.lineTo(138, 88);
+  ctx.lineTo(128, 78);
+  ctx.lineTo(118, 88);
+  ctx.closePath();
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class Train3D {
   readonly group = new THREE.Group();
   readonly pickMeshes: THREE.Object3D[] = [];
@@ -172,26 +226,27 @@ export class Train3D {
   private headlightR: THREE.Mesh;
   private onDoorEvent?: (open: boolean) => void;
   private carCount = 10;
+  private crestMat: THREE.MeshBasicMaterial;
 
-  // Shared armored Snowpiercer materials
-  private steelDark = new THREE.MeshStandardMaterial({ color: 0x161c22, roughness: 0.56, metalness: 0.78 });
-  private steelMid = new THREE.MeshStandardMaterial({ color: 0x2f3a44, roughness: 0.48, metalness: 0.74 });
-  private steelBrushed = new THREE.MeshStandardMaterial({ color: 0x5c6874, roughness: 0.36, metalness: 0.86 });
-  private bellowsMat = new THREE.MeshStandardMaterial({ color: 0x111519, roughness: 0.84, metalness: 0.32 });
-  private brassMat = new THREE.MeshStandardMaterial({ color: 0xc99c4e, roughness: 0.32, metalness: 0.84 });
-  private snowMat = new THREE.MeshStandardMaterial({ color: 0xdce6ee, roughness: 0.92, metalness: 0.02 });
+  // Shared obsidian matte-gunmetal Snowpiercer materials (matching reference photo)
+  private steelDark = new THREE.MeshStandardMaterial({ color: 0x0b0f14, roughness: 0.44, metalness: 0.80 });
+  private steelMid = new THREE.MeshStandardMaterial({ color: 0x151b23, roughness: 0.42, metalness: 0.78 });
+  private steelBrushed = new THREE.MeshStandardMaterial({ color: 0x5c6874, roughness: 0.30, metalness: 0.88 });
+  private bellowsMat = new THREE.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.84, metalness: 0.32 });
+  private brassMat = new THREE.MeshStandardMaterial({ color: 0xd6a856, roughness: 0.28, metalness: 0.88 });
+  private snowMat = new THREE.MeshStandardMaterial({ color: 0xe2eaf2, roughness: 0.92, metalness: 0.02 });
   private glassMat = new THREE.MeshStandardMaterial({
     color: 0xaad0e6,
     emissive: 0x203546,
     emissiveIntensity: 0.22,
     transparent: true,
-    opacity: 0.26,
+    opacity: 0.24,
     roughness: 0.14,
     metalness: 0.28,
     side: THREE.DoubleSide,
   });
-  private grateMat = new THREE.MeshStandardMaterial({ color: 0x232930, roughness: 0.68, metalness: 0.60 });
-  private woodMat = new THREE.MeshStandardMaterial({ color: 0x563f2a, roughness: 0.78, metalness: 0.06 });
+  private grateMat = new THREE.MeshStandardMaterial({ color: 0x1c2228, roughness: 0.62, metalness: 0.64 });
+  private woodMat = new THREE.MeshStandardMaterial({ color: 0x3f2d1e, roughness: 0.68, metalness: 0.08 });
 
   constructor(
     scene: THREE.Scene,
@@ -200,6 +255,11 @@ export class Train3D {
   ) {
     this.onDoorEvent = onDoorEvent;
     this.carCount = carriages.length;
+    this.crestMat = new THREE.MeshBasicMaterial({
+      map: makeMeridianCrestTex(),
+      transparent: true,
+      depthWrite: false,
+    });
 
     // Fixed light pool (<= 8 total scene lights): 5 interior PointLights + 1 Commander Lantern
     for (let i = 0; i < 5; i++) {
@@ -218,8 +278,8 @@ export class Train3D {
       this.group.add(rig.group);
     });
 
-    // Iconic Snowpiercer long-range volumetric floodlight cones cutting forward through the blizzard
-    const beamGeo = new THREE.ConeGeometry(3.4, 38, 18, 1, true);
+    // Iconic Snowpiercer long-range volumetric floodlight cones aligned to cyclops pod & V-slash LEDs
+    const beamGeo = new THREE.ConeGeometry(3.1, 38, 18, 1, true);
     beamGeo.rotateZ(Math.PI / 2);
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0xffe4a8,
@@ -229,23 +289,24 @@ export class Train3D {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const centerBeamGeo = new THREE.ConeGeometry(3.8, 44, 18, 1, true);
+    const centerBeamGeo = new THREE.ConeGeometry(3.6, 48, 18, 1, true);
     centerBeamGeo.rotateZ(Math.PI / 2);
     const centerBeamMat = new THREE.MeshBasicMaterial({
       color: 0xfff0c8,
       transparent: true,
-      opacity: 0.17,
+      opacity: 0.18,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const locoBase = CAR_LEN * carriages.length;
     this.headlightCenter = new THREE.Mesh(centerBeamGeo, centerBeamMat);
-    this.headlightCenter.position.set(locoBase + 25.4, 3.2, 0);
+    this.headlightCenter.position.set(locoBase + 25.0, ROOF_Y + 0.10, 0);
+    this.headlightCenter.rotation.z = -0.09;
     this.headlightL = new THREE.Mesh(beamGeo, beamMat);
-    this.headlightL.position.set(locoBase + 21.8, 2.45, -2.1);
+    this.headlightL.position.set(locoBase + 22.8, 2.55, -1.75);
     this.headlightR = new THREE.Mesh(beamGeo, beamMat);
-    this.headlightR.position.set(locoBase + 21.8, 2.45, 2.1);
+    this.headlightR.position.set(locoBase + 22.8, 2.55, 1.75);
     this.group.add(this.headlightCenter, this.headlightL, this.headlightR);
 
     // Twin locomotive exhaust stack steam plumes
@@ -286,39 +347,42 @@ export class Train3D {
     extSealGroup.visible = false;
     group.add(extSealGroup);
 
-    const hullColor = new THREE.Color(c.color).lerp(new THREE.Color(0x232b34), 0.28);
+    // Unified obsidian matte-gunmetal hull matching the reference photo across all 10 carriages
+    const hullColor = new THREE.Color(0x141920).lerp(new THREE.Color(c.color), 0.14);
     const hullMat = new THREE.MeshStandardMaterial({
       color: hullColor,
-      roughness: 0.56,
-      metalness: 0.68,
+      roughness: 0.44,
+      metalness: 0.78,
     });
     const innerMat = new THREE.MeshStandardMaterial({
       color:
         c.id === "exec"
-          ? 0x4e3322
+          ? 0x261e18
           : c.id === "medical"
-          ? 0x5c7068
+          ? 0x3b4d48
           : c.id === "agri"
-          ? 0x2f432b
-          : 0x3b352d,
-      roughness: 0.84,
-      metalness: 0.14,
+          ? 0x223320
+          : 0x1d1f22,
+      roughness: 0.68,
+      metalness: 0.18,
     });
     const floorMat = new THREE.MeshStandardMaterial({
-      color: c.id === "exec" ? 0x422b1d : c.id === "medical" ? 0x4a5753 : 0x2b2824,
-      roughness: 0.80,
-      metalness: 0.16,
+      color: c.id === "exec" ? 0x1b1612 : c.id === "medical" ? 0x333e3c : 0x17181a,
+      roughness: 0.30,
+      metalness: 0.36,
     });
 
-    // Opaque exterior lit frosted window material (swapped onto windowMeshes in fulltrain mode)
+    // Opaque exterior lit frosted window material (warm golden amber vs crisp cool ice contrast matching Panel 1!)
+    const isCoolCar = c.id === "medical" || c.id === "water" || c.id === "security";
+    const winGlowHex = isCoolCar ? 0xd8f1ff : 0xffd27a;
     const extWindowMat = new THREE.MeshStandardMaterial({
-      color: 0x243442,
-      emissive: new THREE.Color(c.glow),
-      emissiveIntensity: c.power > 0 ? 0.65 : 0.04,
+      color: isCoolCar ? 0x355064 : 0x4b3818,
+      emissive: new THREE.Color(winGlowHex),
+      emissiveIntensity: c.power > 0 ? 0.78 : 0.04,
       transparent: false,
       opacity: 1.0,
-      roughness: 0.22,
-      metalness: 0.45,
+      roughness: 0.20,
+      metalness: 0.38,
       side: THREE.DoubleSide,
     });
     const windowMeshes: THREE.Mesh[] = [];
@@ -659,194 +723,177 @@ export class Train3D {
     interiorGroup.add(ladHit);
     this.pickMeshes.push(ladHit);
 
-    // 5. Snowpiercer Armored Side Walls with Tumblehome Eaves & Continuous Window Ribbons
+    // 5. Photo-accurate Obsidian Armored Side Walls (9-bay passenger windows vs solid armored locomotive flank)
     const buildSideWall = (side: -1 | 1, name: string) => {
       const zPos = side * CAR_HALF_W;
       const wg = new THREE.Group();
       wg.name = name;
       const wallLen = isLoco ? CAR_LEN - 0.8 : CAR_LEN;
       const cx = wallLen * 0.5;
+      const eaveH = 0.86;
+      const eaveTilt = side * Math.atan2(0.46, 0.72);
 
-      // Lower armored hull band
-      const skirt = new THREE.Mesh(
-        new THREE.BoxGeometry(wallLen, 1.25, 0.24),
-        hullMat
-      );
-      skirt.position.set(cx, LOWER_Y + 0.625, zPos);
-
-      // Horizontal armored mid-deck belt + brushed-steel Snowpiercer livery stripe
-      const midBand = new THREE.Mesh(
-        new THREE.BoxGeometry(wallLen, 1.38, 0.26),
-        hullMat
-      );
-      midBand.position.set(cx, UPPER_Y - 0.16, zPos);
-
-      const beltStripe = new THREE.Mesh(
-        new THREE.BoxGeometry(wallLen + 0.04, 0.34, 0.10),
-        this.steelBrushed
-      );
-      beltStripe.position.set(cx, UPPER_Y + 0.12, zPos + side * 0.14);
-
-      const brassPin = new THREE.Mesh(
-        new THREE.BoxGeometry(wallLen + 0.04, 0.06, 0.12),
-        this.brassMat
-      );
-      brassPin.position.set(cx, UPPER_Y - 0.10, zPos + side * 0.15);
-
-      // Upper fascia plate
-      const topBand = new THREE.Mesh(
-        new THREE.BoxGeometry(wallLen, 0.64, 0.24),
-        hullMat
-      );
-      topBand.position.set(cx, ROOF_Y - 0.90, zPos);
-
-      // Inward-canted Snowpiercer tumblehome eaves angling inward by ~0.42m to ROOF_Y
-      const eaveH = 0.84;
-      const eaveTilt = side * Math.atan2(0.42, 0.72);
-      const eave = new THREE.Mesh(
-        new THREE.BoxGeometry(wallLen + 0.02, eaveH, 0.26),
-        this.steelDark
-      );
-      eave.position.set(cx, ROOF_Y - 0.36, zPos - side * 0.21);
-      eave.rotation.x = eaveTilt;
-
-      wg.add(skirt, midBand, beltStripe, brassPin, topBand, eave);
-
-      // Heavy protruding external exoskeleton buttress ribs
-      const ribCount = isLoco ? 5 : 6;
-      for (let r = 0; r <= ribCount; r++) {
-        const rx = (r / ribCount) * wallLen;
-        const ribMain = new THREE.Mesh(
-          new THREE.BoxGeometry(0.34, ROOF_Y - LOWER_Y - 0.68, 0.36),
-          this.steelDark
+      if (isLoco) {
+        // Solid obsidian locomotive armor flank with louver vents + 2 compact aft engineering windows (Panel 1!)
+        const loArmor = new THREE.Mesh(
+          new THREE.BoxGeometry(wallLen, 3.60, 0.30),
+          hullMat
         );
-        ribMain.position.set(rx, LOWER_Y + (ROOF_Y - LOWER_Y - 0.68) * 0.5, zPos + side * 0.04);
-        const ribEave = new THREE.Mesh(
-          new THREE.BoxGeometry(0.34, 0.88, 0.38),
-          this.steelDark
-        );
-        ribEave.position.set(rx, ROOF_Y - 0.36, zPos - side * 0.18);
-        ribEave.rotation.x = eaveTilt;
-        wg.add(ribMain, ribEave);
-      }
+        loArmor.position.set(cx, LOWER_Y + 1.80, zPos);
 
-      // Continuous double-deck armored panoramic window ribbons with steel mullions
-      for (const wy of [LOWER_Y + 1.98, UPPER_Y + 1.68]) {
-        const win = new THREE.Mesh(
-          new THREE.BoxGeometry(wallLen - 0.36, 1.42, 0.08),
-          this.glassMat
-        );
-        win.position.set(cx, wy, zPos);
-        wg.add(win);
+        const aftTop = new THREE.Mesh(new THREE.BoxGeometry(2.10, 3.00, 0.30), hullMat);
+        aftTop.position.set(1.05, UPPER_Y + 1.50, zPos);
+        const aftSill = new THREE.Mesh(new THREE.BoxGeometry(3.10, 1.00, 0.30), hullMat);
+        aftSill.position.set(3.65, UPPER_Y + 0.50, zPos);
+        const aftHdr = new THREE.Mesh(new THREE.BoxGeometry(3.10, 0.90, 0.30), hullMat);
+        aftHdr.position.set(3.65, ROOF_Y - 0.80, zPos);
+        const fwdArmor = new THREE.Mesh(new THREE.BoxGeometry(12.00, 3.00, 0.32), hullMat);
+        fwdArmor.position.set(11.20, UPPER_Y + 1.50, zPos);
+
+        const win = new THREE.Mesh(new THREE.BoxGeometry(3.08, 1.44, 0.08), this.glassMat);
+        win.position.set(3.65, UPPER_Y + 1.72, zPos);
         windowMeshes.push(win);
+        const wMull = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.48, 0.30), this.steelDark);
+        wMull.position.set(3.65, UPPER_Y + 1.72, zPos);
 
-        // Dark steel window sill & header frame
-        const sill = new THREE.Mesh(
-          new THREE.BoxGeometry(wallLen - 0.1, 0.10, 0.30),
-          this.steelMid
-        );
-        sill.position.set(cx, wy - 0.72, zPos);
-        const hdr = new THREE.Mesh(
-          new THREE.BoxGeometry(wallLen - 0.1, 0.10, 0.30),
-          this.steelDark
-        );
-        hdr.position.set(cx, wy + 0.72, zPos);
-        wg.add(sill, hdr);
+        wg.add(loArmor, aftTop, aftSill, aftHdr, fwdArmor, win, wMull);
 
-        // Secondary vertical mullions between bays
-        const mCount = ribCount * 2;
-        for (let m = 1; m < mCount; m++) {
-          if (m % 2 === 0) continue;
-          const mx = (m / mCount) * wallLen;
-          const mullion = new THREE.Mesh(
-            new THREE.BoxGeometry(0.11, 1.44, 0.18),
-            this.steelDark
-          );
-          mullion.position.set(mx, wy, zPos);
-          wg.add(mullion);
+        // Recessed industrial louver exhaust vents
+        for (const lxPos of [6.8, 9.6, 12.6, 15.2]) {
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(1.95, 2.55, 0.10), this.steelDark);
+          frame.position.set(lxPos, UPPER_Y + 0.65, zPos + side * 0.14);
+          wg.add(frame);
+          for (let sl = 0; sl < 7; sl++) {
+            const slat = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.11, 0.08), this.steelBrushed);
+            slat.position.set(lxPos, UPPER_Y - 0.35 + sl * 0.32, zPos + side * 0.17);
+            wg.add(slat);
+          }
+        }
+
+        // Heavy vertical armor panel buttress ribs
+        const ribH = ROOF_Z_LEN(ROOF_Y, LOWER_Y);
+        for (const rx of [0.18, 5.3, 8.2, 11.1, 14.0, 17.0]) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.34, ribH, 0.38), this.steelDark);
+          rib.position.set(rx, LOWER_Y + ribH * 0.5, zPos + side * 0.08);
+          wg.add(rib);
+        }
+      } else {
+        // Double-deck obsidian passenger flank with 9 crisp framed rectangular window bays per deck
+        const bayCount = 9;
+        const skirt = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 1.20, 0.26), hullMat);
+        skirt.position.set(cx, LOWER_Y + 0.60, zPos);
+
+        const midBand = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 1.24, 0.28), hullMat);
+        midBand.position.set(cx, UPPER_Y - 0.18, zPos);
+
+        const topBand = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 0.58, 0.26), hullMat);
+        topBand.position.set(cx, ROOF_Y - 0.88, zPos);
+
+        wg.add(skirt, midBand, topBand);
+
+        const ribH = ROOF_Z_LEN(ROOF_Y, LOWER_Y);
+        for (const ex of [0.14, wallLen - 0.14]) {
+          const endRib = new THREE.Mesh(new THREE.BoxGeometry(0.30, ribH, 0.36), this.steelDark);
+          endRib.position.set(ex, LOWER_Y + ribH * 0.5, zPos + side * 0.05);
+          wg.add(endRib);
+        }
+
+        for (let b = 1; b < bayCount; b++) {
+          const mx = (b / bayCount) * wallLen;
+          const isMajor = b % 3 === 0;
+          const mW = isMajor ? 0.26 : 0.14;
+          const mD = isMajor ? 0.34 : 0.24;
+          const mull = new THREE.Mesh(new THREE.BoxGeometry(mW, ribH, mD), this.steelDark);
+          mull.position.set(mx, LOWER_Y + ribH * 0.5, zPos + side * (isMajor ? 0.04 : 0.01));
+          wg.add(mull);
+          if (isMajor) {
+            const mEave = new THREE.Mesh(new THREE.BoxGeometry(mW + 0.02, eaveH, 0.36), this.steelDark);
+            mEave.position.set(mx, ROOF_Y - 0.34, zPos - side * 0.21);
+            mEave.rotation.x = eaveTilt;
+            wg.add(mEave);
+          }
+        }
+
+        // Continuous recessed panoramic window ribbons with crisp steel sills & headers
+        for (const wy of [LOWER_Z_WIN(LOWER_Y), UPPER_Z_WIN(UPPER_Y)]) {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(wallLen - 0.32, 1.54, 0.07), this.glassMat);
+          win.position.set(cx, wy, zPos);
+          wg.add(win);
+          windowMeshes.push(win);
+
+          const sill = new THREE.Mesh(new THREE.BoxGeometry(wallLen - 0.10, 0.08, 0.32), this.steelBrushed);
+          sill.position.set(cx, wy - 0.79, zPos + side * 0.03);
+          const hdr = new THREE.Mesh(new THREE.BoxGeometry(wallLen - 0.10, 0.08, 0.30), this.steelDark);
+          hdr.position.set(cx, wy + 0.79, zPos + side * 0.02);
+          wg.add(sill, hdr);
         }
       }
 
+      // Shared brushed-steel beltline, Art-Deco gold brow pinstripe & rounded tumblehome eave
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(wallLen + 0.04, 0.14, 0.09), this.steelBrushed);
+      belt.position.set(cx, UPPER_Y - 0.04, zPos + side * 0.15);
+      const pinMid = new THREE.Mesh(new THREE.BoxGeometry(wallLen + 0.04, 0.04, 0.06), this.brassMat);
+      pinMid.position.set(cx, UPPER_Y - 0.16, zPos + side * 0.16);
+      const pinBrow = new THREE.Mesh(new THREE.BoxGeometry(wallLen + 0.06, 0.06, 0.08), this.brassMat);
+      pinBrow.position.set(cx, ROOF_Y - 0.62, zPos + side * 0.13);
+      const eave = new THREE.Mesh(new THREE.BoxGeometry(wallLen + 0.02, eaveH, 0.28), this.steelDark);
+      eave.position.set(cx, ROOF_Y - 0.34, zPos - side * 0.23);
+      eave.rotation.x = eaveTilt;
+      wg.add(belt, pinMid, pinBrow, eave);
+
       return wg;
     };
+
+    const ROOF_Z_LEN = (ry: number, ly: number) => ry - ly - 0.62;
+    const LOWER_Z_WIN = (ly: number) => ly + 2.02;
+    const UPPER_Z_WIN = (uy: number) => uy + 1.66;
 
     const wallNegZ = buildSideWall(-1, "Wall_NegZ");
     const wallPosZ = buildSideWall(1, "Wall_PosZ");
     procShellGroup.add(wallNegZ, wallPosZ);
 
-    // 6. Vaulted Snowpiercer Roof Shell with Continuous Dorsal Armored Mechanical Spine
+    // 6. Sleek Low-Profile Aerodynamic Roof Shell (matches Panel 1 curved roofline)
     const roofShell = new THREE.Group();
     roofShell.name = "Roof_Shell";
     const roofLen = isLoco ? CAR_LEN - 0.8 : CAR_LEN + 0.16;
     const crownW = (CAR_HALF_W - 0.36) * 2;
 
-    const roofPanel = new THREE.Mesh(
-      new THREE.BoxGeometry(roofLen, 0.28, crownW),
-      this.steelDark
-    );
-    roofPanel.position.set(roofLen * 0.5, ROOF_Y + 0.12, 0);
-    roofShell.add(roofPanel);
+    const roofPanel = new THREE.Mesh(new THREE.BoxGeometry(roofLen, 0.24, crownW), this.steelDark);
+    roofPanel.position.set(roofLen * 0.5, ROOF_Y + 0.10, 0);
+    const roofFairing = new THREE.Mesh(new THREE.BoxGeometry(roofLen + 0.04, 0.26, crownW - 1.35), hullMat);
+    roofFairing.position.set(roofLen * 0.5, ROOF_Y + 0.30, 0);
+    roofShell.add(roofPanel, roofFairing);
 
-    // Continuous raised central dorsal clerestory / mechanical spine (~ROOF_Y + 0.74 => 8.39m!)
-    const spineW = 2.35;
-    const spine = new THREE.Mesh(
-      new THREE.BoxGeometry(roofLen + 0.08, 0.62, spineW),
-      this.steelMid
-    );
-    spine.position.set(roofLen * 0.5, ROOF_Y + 0.48, 0);
-    const spineCap = new THREE.Mesh(
-      new THREE.BoxGeometry(roofLen + 0.12, 0.16, spineW + 0.36),
-      this.steelDark
-    );
-    spineCap.position.set(roofLen * 0.5, ROOF_Y + 0.80, 0);
-    roofShell.add(spine, spineCap);
-
-    // Transverse armor ribs across roof spine
-    for (let rx = 1.5; rx < roofLen - 0.8; rx += 3.0) {
-      const rRib = new THREE.Mesh(
-        new THREE.BoxGeometry(0.26, 0.22, crownW + 0.1),
-        this.steelDark
-      );
-      rRib.position.set(rx, ROOF_Y + 0.28, 0);
-      roofShell.add(rRib);
-    }
-
-    // Shoulder snowdrifts hugging the roof ledges
-    for (const side of [-1, 1]) {
-      const snowCap = new THREE.Mesh(
-        new THREE.BoxGeometry(roofLen * 0.90, 0.14, 1.45),
-        this.snowMat
-      );
-      snowCap.position.set(roofLen * 0.48, ROOF_Y + 0.30, side * (CAR_HALF_W - 1.38));
-      roofShell.add(snowCap);
-    }
-
-    // Ribbed radiator louver vents along dorsal spine
-    for (const vx of [4.2, 11.4]) {
-      if (isLoco && vx > 10.5) continue;
-      const vent = new THREE.Mesh(
-        new THREE.BoxGeometry(2.4, 0.34, 1.75),
-        this.steelBrushed
-      );
-      vent.position.set(vx, ROOF_Y + 0.92, 0);
+    // Low flush HVAC cowlings
+    for (const vx of [4.5, 13.0]) {
+      if (isLoco && vx > 11.5) continue;
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.20, 1.8), this.steelBrushed);
+      vent.position.set(vx, ROOF_Y + 0.48, 0);
       roofShell.add(vent);
+    }
+
+    // Crisp wind-swept shoulder snowdrifts hugging the roof ledges
+    for (const side of [-1, 1]) {
+      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(roofLen * 0.90, 0.10, 1.25), this.snowMat);
+      snowCap.position.set(roofLen * 0.48, ROOF_Y + 0.25, side * (CAR_HALF_W - 1.32));
+      roofShell.add(snowCap);
     }
 
     if (c.id === "agri" || c.id === "exec") {
       const panel = new THREE.Mesh(
-        new THREE.BoxGeometry(6.8, 0.10, 2.8),
-        new THREE.MeshStandardMaterial({ color: 0x1e3a58, roughness: 0.25, metalness: 0.7 })
+        new THREE.BoxGeometry(6.4, 0.08, 2.5),
+        new THREE.MeshStandardMaterial({ color: 0x162b42, roughness: 0.24, metalness: 0.72 })
       );
-      panel.position.set(9.0, ROOF_Y + 0.98, 0);
-      panel.rotation.x = 0.22;
+      panel.position.set(9.0, ROOF_Y + 0.50, 0);
+      panel.rotation.x = 0.16;
       roofShell.add(panel);
     }
     if (c.id === "exec") {
       const dish = new THREE.Mesh(
-        new THREE.SphereGeometry(1.15, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.45),
+        new THREE.SphereGeometry(0.95, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.45),
         this.steelBrushed
       );
-      dish.position.set(14.5, ROOF_Y + 1.45, 0);
+      dish.position.set(14.5, ROOF_Y + 0.95, 0);
       dish.rotation.x = -0.6;
       roofShell.add(dish);
     }
@@ -930,43 +977,84 @@ export class Train3D {
       buildBulkhead(CAR_LEN, true);
     }
 
-    // Rear pulsing red tail lights on carriage 0
+    // Rear sloped armored tail fairing & pulsing red tail bars on carriage 0 (matching Panel 1)
     let tailLightMat: THREE.MeshStandardMaterial | undefined;
     if (isRear) {
+      const tailShape = new THREE.Shape();
+      tailShape.moveTo(-1.65, 0.25);
+      tailShape.lineTo(0.05, 0.25);
+      tailShape.lineTo(0.05, ROOF_Y + 0.18);
+      tailShape.lineTo(-0.65, ROOF_Y - 0.18);
+      tailShape.lineTo(-1.45, UPPER_Y + 0.40);
+      tailShape.closePath();
+      const tailGeo = new THREE.ExtrudeGeometry(tailShape, {
+        depth: CAR_HALF_W * 1.92,
+        bevelEnabled: true,
+        bevelThickness: 0.08,
+        bevelSize: 0.06,
+        bevelSegments: 2,
+      });
+      tailGeo.translate(0, 0, -CAR_HALF_W * 0.96);
+      const tailFairing = new THREE.Mesh(tailGeo, hullMat);
+      procShellGroup.add(tailFairing);
+
       tailLightMat = new THREE.MeshStandardMaterial({
         color: 0xff5a42,
         emissive: 0xff3b24,
         emissiveIntensity: 1.9,
       });
-      for (const tz of [-2.15, 2.15]) {
-        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), tailLightMat);
-        lamp.position.set(-0.22, 2.95, tz);
-        group.add(lamp);
+      for (const tz of [-2.05, 2.05]) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.72), tailLightMat);
+        bar.position.set(-1.52, 2.95, tz);
+        group.add(bar);
       }
     }
 
-    // Compact flat carriage number plaques above doorway archways on both decks
+    // Compact flat carriage number plaques above doorway archways + circular gold Meridian crests on bulkheads
     const plaqueTex = makeLintelPlaqueTex(`${String(idx + 1).padStart(2, "0")} · ${c.short}`);
     const plaqueMat = new THREE.MeshBasicMaterial({ map: plaqueTex });
     const plaqueGeo = new THREE.PlaneGeometry(1.36, 0.28);
+    const crestBackGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.04, 24).rotateZ(Math.PI / 2);
+    const crestRingGeo = new THREE.TorusGeometry(0.40, 0.03, 8, 24).rotateY(Math.PI / 2);
+    const crestFaceGeo = new THREE.CircleGeometry(0.38, 24);
     for (const fy of [LOWER_Y + 3.15, UPPER_Y + 3.15]) {
+      const crestY = fy - 1.30; // LOWER_Y + 1.85 / UPPER_Y + 1.85 matching Blender BulkCrest
       if (idx > 0) {
         const pRear = new THREE.Mesh(plaqueGeo, plaqueMat);
         pRear.position.set(0.18, fy, 0);
         pRear.rotation.y = Math.PI / 2;
         interiorGroup.add(pRear);
+
+        const cBack = new THREE.Mesh(crestBackGeo, this.steelDark);
+        cBack.position.set(0.14, crestY, -2.25);
+        const cRing = new THREE.Mesh(crestRingGeo, this.brassMat);
+        cRing.position.set(0.165, crestY, -2.25);
+        const cFace = new THREE.Mesh(crestFaceGeo, this.crestMat);
+        cFace.position.set(0.175, crestY, -2.25);
+        cFace.rotation.y = Math.PI / 2;
+        interiorGroup.add(cBack, cRing, cFace);
       }
       if (idx < total - 1) {
         const pFront = new THREE.Mesh(plaqueGeo, plaqueMat);
         pFront.position.set(CAR_LEN - 0.18, fy, 0);
         pFront.rotation.y = -Math.PI / 2;
         interiorGroup.add(pFront);
+
+        const cBack = new THREE.Mesh(crestBackGeo, this.steelDark);
+        cBack.position.set(CAR_LEN - 0.14, crestY, -2.25);
+        const cRing = new THREE.Mesh(crestRingGeo, this.brassMat);
+        cRing.position.set(CAR_LEN - 0.165, crestY, -2.25);
+        const cFace = new THREE.Mesh(crestFaceGeo, this.crestMat);
+        cFace.position.set(CAR_LEN - 0.175, crestY, -2.25);
+        cFace.rotation.y = -Math.PI / 2;
+        interiorGroup.add(cBack, cRing, cFace);
       }
     }
 
-    // 8. Ceiling emissive lamp strips (both decks, interior only)
+    // 8. Ceiling emissive lamp strips + indirect warm amber ceiling cove strips (Panels 3 & 4)
     const lampMats: THREE.MeshStandardMaterial[] = [];
     const lampGeo = new THREE.BoxGeometry(2.0, 0.09, 0.38);
+    const coveGeo = new THREE.BoxGeometry(3.8, 0.06, 0.10);
     for (const lxPos of [3.5, 9.0, 14.2]) {
       if (isLoco && lxPos > 13.5) continue;
       for (const lyPos of [UPPER_Y - 0.18, ROOF_Y - 0.16]) {
@@ -980,6 +1068,12 @@ export class Train3D {
         const strip = new THREE.Mesh(lampGeo, mat);
         strip.position.set(lxPos, lyPos, 0);
         interiorGroup.add(strip);
+
+        for (const side of [-1, 1]) {
+          const cove = new THREE.Mesh(coveGeo, mat);
+          cove.position.set(lxPos, lyPos - 0.04, side * (CAR_HALF_W - 0.45));
+          interiorGroup.add(cove);
+        }
       }
     }
 
@@ -1028,7 +1122,7 @@ export class Train3D {
       procShellGroup.add(procNose);
     }
 
-    // Progressive v2 Colab GPU carriage upgrade (gated to schema version >= 2 in colabRegistry.ts)
+    // Progressive v3 Colab GPU carriage upgrade (gated to schema version >= 3 in colabRegistry.ts)
     void loadColabCarriage(c.id).then((gltf) => {
       if (!gltf || rig.colabApplied) return;
       rig.colabApplied = true;
@@ -1038,17 +1132,22 @@ export class Train3D {
       const rf = root.getObjectByName("Roof_Shell");
 
       const innerPalette: Record<string, number> = {
-        exec: 0x63432e,
-        medical: 0x647b74,
-        agri: 0x3d5738,
-        water: 0x365260,
-        loco: 0x524434,
+        exec: 0x261e18,
+        medical: 0x3b4d48,
+        agri: 0x223320,
+        water: 0x1d2d36,
+        loco: 0x2a221c,
       };
-      const innerHex = innerPalette[c.id] ?? 0x4d4339;
-      const hullTint = new THREE.Color(c.color).lerp(new THREE.Color(0x2d3741), 0.25);
+      const floorPalette: Record<string, number> = {
+        exec: 0x1b1612,
+        medical: 0x333e3c,
+      };
+      const innerHex = innerPalette[c.id] ?? 0x1d1f22;
+      const floorHex = floorPalette[c.id] ?? 0x17181a;
+      const hullTint = new THREE.Color(0x141920).lerp(new THREE.Color(c.color), 0.14);
 
       root.traverse((obj) => {
-        if (obj.name.startsWith("Lamp_")) {
+        if (obj.name.startsWith("Lamp_") || obj.name.startsWith("LampCove_")) {
           obj.visible = false;
           return;
         }
@@ -1062,9 +1161,13 @@ export class Train3D {
               rig.windowMeshes.push(mesh);
               sm.color.setHex(0xaad0e6);
               sm.transparent = true;
-              sm.opacity = 0.26;
+              sm.opacity = 0.24;
               sm.depthWrite = false;
               sm.side = THREE.DoubleSide;
+              sm.needsUpdate = true;
+              return sm;
+            }
+            if (/headlight|emblem|glow|tail_red/i.test(sm.name)) {
               sm.needsUpdate = true;
               return sm;
             }
@@ -1076,9 +1179,17 @@ export class Train3D {
             }
             if (/hull/i.test(sm.name)) sm.color.copy(hullTint);
             else if (/inner/i.test(sm.name)) sm.color.setHex(innerHex);
-            else if (/trim/i.test(sm.name)) sm.color.setHex(0x1f2832);
-            else if (/snow/i.test(sm.name)) sm.color.setHex(0xdce6ee);
-            else if (/brass/i.test(sm.name)) sm.color.setHex(0xc99c4e);
+            else if (/floor/i.test(sm.name)) {
+              sm.color.setHex(floorHex);
+              sm.roughness = 0.28;
+              sm.metalness = 0.36;
+            } else if (/trim/i.test(sm.name)) sm.color.setHex(0x0b0f14);
+            else if (/stripe/i.test(sm.name)) sm.color.setHex(0x5c6874);
+            else if (/snow/i.test(sm.name)) {
+              sm.color.setHex(0xe2eaf2);
+              sm.roughness = 0.92;
+              sm.metalness = 0.02;
+            } else if (/brass/i.test(sm.name)) sm.color.setHex(0xd6a856);
             sm.needsUpdate = true;
             return sm;
           });
@@ -1102,11 +1213,29 @@ export class Train3D {
     hullMat: THREE.MeshStandardMaterial
   ): THREE.Object3D | null {
     const g = rig.interiorGroup;
-    const extG = rig.group;
     const lo = LOWER_Y;
     const up = UPPER_Y;
     const sideZ = 2.65; // wide Snowpiercer flanking bay offset
     let procNose: THREE.Object3D | null = null;
+
+    const addTableLantern = (x: number, y: number, z: number) => {
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.11, 0.06, 8),
+        this.brassMat
+      );
+      base.position.set(x, y + 0.03, z);
+      const glass = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.062, 0.062, 0.22, 8),
+        new THREE.MeshBasicMaterial({ color: 0xffd27a })
+      );
+      glass.position.set(x, y + 0.17, z);
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.105, 0.07, 8),
+        this.brassMat
+      );
+      cap.position.set(x, y + 0.315, z);
+      g.add(base, glass, cap);
+    };
 
     switch (c.id) {
       case "security": {
@@ -1158,6 +1287,8 @@ export class Train3D {
         const tableTop = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.12, 1.25), this.woodMat);
         tableTop.position.set(9.0, lo + 0.78, sideZ);
         g.add(tableTop);
+        addTableLantern(7.65, lo + 0.84, sideZ);
+        addTableLantern(10.35, lo + 0.84, sideZ);
         const board = makeChalkboard();
         board.position.set(9.0, up + 1.85, -CAR_HALF_W + 0.24);
         g.add(board);
@@ -1301,6 +1432,8 @@ export class Train3D {
 
       case "exec": {
         attachGlbProp(g, "council-table", 1.2, [9.0, lo, sideZ], 0);
+        addTableLantern(7.2, lo + 0.86, sideZ);
+        addTableLantern(10.8, lo + 0.86, sideZ);
         attachGlbProp(g, "morale", 0.95, [13.5, up, -sideZ], 0);
         const trimMat = new THREE.MeshStandardMaterial({ color: 0x6e472a, roughness: 0.55 });
         for (let px = 2.5; px <= 15.5; px += 3.2) {
@@ -1325,223 +1458,273 @@ export class Train3D {
         // Art-Deco Brutalist Eternal Engine Sanctuary & 10 interactive stations
         rig.locoInterior = new LocoInterior3D(g, this.pickMeshes, rig.index);
 
-        // ===== ICONIC ORIGINAL SNOWPIERCER LOCOMOTIVE EXTERIOR =====
+        // ===== PHOTO-ACCURATE OBSIDIAN SNOWPIERCER LOCOMOTIVE EXTERIOR (Panel 2) =====
+        // Starts at CAR_LEN - 0.8 = 17.2m so LocoInterior3D flywheel & helm stay unobstructed.
         const locoExt = new THREE.Group();
         locoExt.name = "Snowpiercer_Loco_Armor";
+        const hoodStart = CAR_LEN - 0.8; // 17.2m
+        const lensMat = new THREE.MeshBasicMaterial({ color: 0xffecc2 });
 
-        // Lower armored wedge prow (starts at CAR_LEN - 0.8 = 17.2m so flywheel & helm stay unobstructed!)
-        const lowerShape = new THREE.Shape();
-        lowerShape.moveTo(CAR_LEN - 0.8, 0.05);
-        lowerShape.lineTo(CAR_LEN + 4.8, 0.05);
-        lowerShape.lineTo(CAR_LEN + 4.2, 2.1);
-        lowerShape.lineTo(CAR_LEN + 2.5, 4.4);
-        lowerShape.lineTo(CAR_LEN + 1.2, UPPER_Y + 1.40);
-        lowerShape.lineTo(CAR_LEN - 0.8, UPPER_Y + 1.40);
-        lowerShape.closePath();
-        const lowerGeo = new THREE.ExtrudeGeometry(lowerShape, {
-          depth: CAR_HALF_W * 1.98,
-          bevelEnabled: true,
-          bevelThickness: 0.12,
-          bevelSize: 0.10,
-          bevelSegments: 2,
-        });
-        lowerGeo.translate(0, 0, -CAR_HALF_W * 0.99);
-        const lowerMesh = new THREE.Mesh(lowerGeo, hullMat);
-        locoExt.add(lowerMesh);
-
-        // Upper armored brow roof cap overhanging the open panoramic cockpit glass (y = 7.15..8.50)
-        const browShape = new THREE.Shape();
-        browShape.moveTo(CAR_LEN - 0.8, ROOF_Y - 0.50);
-        browShape.lineTo(CAR_LEN + 0.45, ROOF_Y - 0.50);
-        browShape.lineTo(CAR_LEN + 0.15, ROOF_Y + 0.15);
-        browShape.lineTo(CAR_LEN - 0.45, ROOF_Y + 0.45);
-        browShape.lineTo(CAR_LEN - 0.8, ROOF_Y + 0.85);
-        browShape.closePath();
-        const browGeo = new THREE.ExtrudeGeometry(browShape, {
+        // 1. Stepped aerodynamic sloped obsidian hood shield (x = 17.2..22.9m, y = 0.05..7.62m)
+        const hoodShape = new THREE.Shape();
+        hoodShape.moveTo(hoodStart, 0.05);
+        hoodShape.lineTo(22.9, 0.05);
+        hoodShape.lineTo(22.75, 1.85);
+        hoodShape.lineTo(22.0, 2.85);
+        hoodShape.lineTo(20.6, 4.95);
+        hoodShape.lineTo(19.15, 6.75);
+        hoodShape.lineTo(hoodStart, 7.62);
+        hoodShape.closePath();
+        const hoodGeo = new THREE.ExtrudeGeometry(hoodShape, {
           depth: CAR_HALF_W * 1.98,
           bevelEnabled: true,
           bevelThickness: 0.10,
           bevelSize: 0.08,
           bevelSegments: 2,
         });
-        browGeo.translate(0, 0, -CAR_HALF_W * 0.99);
-        const browCap = new THREE.Mesh(browGeo, this.steelDark);
-        locoExt.add(browCap);
+        hoodGeo.translate(0, 0, -CAR_HALF_W * 0.99);
+        const hoodMesh = new THREE.Mesh(hoodGeo, hullMat);
+        locoExt.add(hoodMesh);
 
-        // Slanted armored cockpit A-pillars & 2 sleek center mullions framing the panoramic windshield
-        for (const pz of [-(CAR_HALF_W - 0.16), -1.15, 1.15, CAR_HALF_W - 0.16]) {
-          const isOuter = Math.abs(pz) > 2.0;
-          const pillar = new THREE.Mesh(
-            new THREE.BoxGeometry(isOuter ? 0.42 : 0.16, 1.92, isOuter ? 0.36 : 0.14),
-            this.steelDark
-          );
-          pillar.position.set(CAR_LEN + 0.82, UPPER_Y + 2.25, pz);
-          pillar.rotation.z = 0.42;
-          locoExt.add(pillar);
-        }
+        // Raised central chamfered armor shield face + longitudinal brushed-steel crease ribs
+        const slopeAngle = Math.atan2(22.0 - 19.15, 6.75 - 2.85);
+        const centerShield = new THREE.Mesh(
+          new THREE.BoxGeometry(0.46, 4.65, 3.65),
+          this.steelDark
+        );
+        centerShield.position.set(20.62, 4.82, 0);
+        centerShield.rotation.z = slopeAngle;
+        locoExt.add(centerShield);
 
-        // Angled armored cheek plates framing the prow with brushed-steel chevron trim
         for (const side of [-1, 1]) {
-          const cheek = new THREE.Mesh(
-            new THREE.BoxGeometry(5.6, 3.6, 0.36),
-            this.steelDark
-          );
-          cheek.position.set(CAR_LEN + 1.0, 2.5, side * (CAR_HALF_W - 0.12));
-          cheek.rotation.y = side * -0.18;
-          cheek.rotation.z = -0.22;
-          locoExt.add(cheek);
-
-          const chevron = new THREE.Mesh(
-            new THREE.BoxGeometry(5.4, 0.34, 0.14),
-            this.brassMat
-          );
-          chevron.position.set(CAR_LEN + 1.2, 3.65, side * (CAR_HALF_W + 0.06));
-          chevron.rotation.y = side * -0.18;
-          chevron.rotation.z = -0.34;
-          locoExt.add(chevron);
-
-          // Hydraulic stabilizer cylinders along prow flank
-          const cyl = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.14, 0.14, 3.2, 8).rotateZ(Math.PI * 0.38),
+          const rib = new THREE.Mesh(
+            new THREE.BoxGeometry(0.32, 4.85, 0.24),
             this.steelBrushed
           );
-          cyl.position.set(CAR_LEN + 2.5, 1.35, side * 2.5);
-          locoExt.add(cyl);
-        }
+          rib.position.set(20.52, 4.85, side * 1.92);
+          rib.rotation.z = slopeAngle;
+          locoExt.add(rib);
 
-        // Colossal V-shaped serrated armored snowplow / ice-ram sweeping to CAR_LEN + 6.4 down to rail level
-        const plowGroup = new THREE.Group();
-        for (const side of [-1, 1]) {
-          const blade = new THREE.Mesh(
-            new THREE.BoxGeometry(4.8, 2.25, 0.32),
-            this.steelDark
+          const cheek = new THREE.Mesh(
+            new THREE.BoxGeometry(3.4, 4.4, 1.55),
+            hullMat
           );
-          blade.position.set(CAR_LEN + 4.35, 0.38, side * 1.72);
-          blade.rotation.y = side * -0.78;
-          blade.rotation.z = 0.28;
-          plowGroup.add(blade);
+          cheek.position.set(20.15, 4.10, side * 2.82);
+          cheek.rotation.set(side * -0.08, side * -0.24, slopeAngle * 0.88);
+          locoExt.add(cheek);
 
-          // Serrated horizontal ice-cleaver ribs across plow blade
-          for (let gRow = 0; gRow < 4; gRow++) {
-            const tooth = new THREE.Mesh(
-              new THREE.BoxGeometry(4.9, 0.14, 0.44),
-              this.steelBrushed
-            );
-            tooth.position.set(CAR_LEN + 4.45 - gRow * 0.12, -0.35 + gRow * 0.48, side * 1.76);
-            tooth.rotation.y = side * -0.78;
-            plowGroup.add(tooth);
-          }
+          // Gold shoulder brow pinstripe running from roof edge into sloped prow
+          const browPin = new THREE.Mesh(
+            new THREE.BoxGeometry(3.2, 0.06, 0.08),
+            this.brassMat
+          );
+          browPin.position.set(19.05, 6.90, side * (CAR_HALF_W - 0.14));
+          browPin.rotation.z = -0.34;
+          locoExt.add(browPin);
         }
-        // Central steel ramming keel spine at rail height
-        const keel = new THREE.Mesh(
-          new THREE.BoxGeometry(3.4, 2.6, 0.46),
+
+        // 2. Flush Circular Gold Meridian Crest Medallion on upper sloped shield face
+        const emblemGroup = new THREE.Group();
+        emblemGroup.position.set(20.18, 5.88, 0);
+        emblemGroup.rotation.z = slopeAngle;
+        const emblemBack = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.76, 0.76, 0.10, 24).rotateZ(Math.PI / 2),
+          this.steelDark
+        );
+        const emblemRim = new THREE.Mesh(
+          new THREE.TorusGeometry(0.74, 0.05, 8, 28).rotateY(Math.PI / 2),
+          this.brassMat
+        );
+        emblemRim.position.x = 0.055;
+        const emblemFace = new THREE.Mesh(
+          new THREE.CircleGeometry(0.70, 28),
+          this.crestMat
+        );
+        emblemFace.position.x = 0.065;
+        emblemFace.rotation.y = Math.PI / 2;
+        emblemGroup.add(emblemBack, emblemRim, emblemFace);
+        locoExt.add(emblemGroup);
+
+        // 3. Roof-crown Cyclops Searchlight Pod (x = 17.95, y = ROOF_Y + 0.32)
+        const pod = new THREE.Mesh(
+          new THREE.BoxGeometry(2.45, 0.92, 2.25),
+          this.steelDark
+        );
+        pod.position.set(17.95, ROOF_Y + 0.32, 0);
+        const podBrow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.68, 0.22, 1.95),
           this.steelBrushed
         );
-        keel.position.set(CAR_LEN + 5.2, 0.58, 0);
-        keel.rotation.z = 0.32;
-        plowGroup.add(keel);
-        locoExt.add(plowGroup);
+        podBrow.position.set(19.05, ROOF_Y + 0.56, 0);
+        podBrow.rotation.z = -0.26;
+        const cycBezel = new THREE.Mesh(
+          new THREE.TorusGeometry(0.36, 0.05, 8, 20).rotateY(Math.PI / 2),
+          this.brassMat
+        );
+        cycBezel.position.set(19.22, ROOF_Y + 0.28, 0);
+        const cycLens = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.34, 0.34, 0.18, 20).rotateZ(Math.PI / 2),
+          lensMat
+        );
+        cycLens.position.set(19.16, ROOF_Y + 0.28, 0);
+        locoExt.add(pod, podBrow, cycBezel, cycLens);
 
-        // Glowing orange de-icer heat grilles along lower prow cheeks
+        // 4. Swept V-Slash Diagonal Emissive Headlight Bars + Twin Inner Lower Projector Bulbs
+        const upAxis = new THREE.Vector3(0, 1, 0);
+        for (const side of [-1, 1]) {
+          const pOuter = new THREE.Vector3(21.22, 3.66, side * 3.05);
+          const pInner = new THREE.Vector3(22.38, 2.48, side * 1.48);
+          const dir = pInner.clone().sub(pOuter);
+          const slashLen = dir.length();
+          const mid = pOuter.clone().add(pInner).multiplyScalar(0.5);
+          const zAxis = dir.clone().normalize();
+          const xAxis = upAxis.clone().cross(zAxis).normalize();
+          const yAxis = zAxis.clone().cross(xAxis);
+          const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+
+          const slashGroup = new THREE.Group();
+          slashGroup.position.copy(mid);
+          slashGroup.quaternion.setFromRotationMatrix(basis);
+          const slashBezel = new THREE.Mesh(
+            new THREE.BoxGeometry(0.28, 0.22, slashLen + 0.08),
+            this.steelDark
+          );
+          const slashLed = new THREE.Mesh(
+            new THREE.BoxGeometry(0.34, 0.10, slashLen * 0.96),
+            lensMat
+          );
+          slashGroup.add(slashBezel, slashLed);
+          locoExt.add(slashGroup);
+
+          const lampHousing = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.28, 0.28, 0.24, 16).rotateZ(Math.PI / 2),
+            this.steelDark
+          );
+          lampHousing.position.set(22.26, 2.48, side * 1.48);
+          const bulb = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.22, 0.22, 0.26, 16).rotateZ(Math.PI / 2),
+            lensMat
+          );
+          bulb.position.set(22.32, 2.48, side * 1.48);
+          locoExt.add(lampHousing, bulb);
+        }
+
+        // 5. Recessed 14-Bar Vertical-Slat Air Intake Grille (x = 22.32, y = 1.78)
+        const grilleFrame = new THREE.Mesh(
+          new THREE.BoxGeometry(0.58, 1.04, 3.62),
+          this.steelDark
+        );
+        grilleFrame.position.set(22.32, 1.78, 0);
+        const grilleRecess = new THREE.Mesh(
+          new THREE.BoxGeometry(0.34, 0.84, 3.30),
+          new THREE.MeshBasicMaterial({ color: 0x050709 })
+        );
+        grilleRecess.position.set(22.42, 1.78, 0);
+        locoExt.add(grilleFrame, grilleRecess);
+
         const deicerMat = new THREE.MeshStandardMaterial({
           color: 0xffaa52,
           emissive: 0xff6218,
-          emissiveIntensity: 1.6,
+          emissiveIntensity: 1.5,
           roughness: 0.3,
         });
         rig.deicerMat = deicerMat;
-        for (const side of [-1, 1]) {
-          for (let k = 0; k < 3; k++) {
-            const bar = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 0.12), deicerMat);
-            bar.position.set(CAR_LEN + 2.8, 0.95 + k * 0.28, side * (CAR_HALF_W - 0.32));
-            bar.rotation.y = side * -0.32;
-            locoExt.add(bar);
-          }
+        for (const dy of [-0.18, 0.18]) {
+          const heatBar = new THREE.Mesh(
+            new THREE.BoxGeometry(0.10, 0.08, 3.0),
+            deicerMat
+          );
+          heatBar.position.set(22.48, 1.78 + dy, 0);
+          locoExt.add(heatBar);
         }
-
-        // Signature vertical recessed tri-beam floodlight visor in prow center
-        const visorFrame = new THREE.Mesh(
-          new THREE.BoxGeometry(0.45, 2.95, 1.35),
-          this.steelDark
-        );
-        visorFrame.position.set(CAR_LEN + 3.65, 3.25, 0);
-        visorFrame.rotation.z = 0.42;
-        const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
-        const centerLens = new THREE.Mesh(
-          new THREE.BoxGeometry(0.28, 2.45, 0.72),
-          lensMat
-        );
-        centerLens.position.set(CAR_LEN + 3.82, 3.25, 0);
-        centerLens.rotation.z = 0.42;
-        locoExt.add(visorFrame, centerLens);
-
-        // Twin flanking armored side floodlights
-        for (const lz of [-2.1, 2.1]) {
-          const pod = new THREE.Mesh(
-            new THREE.BoxGeometry(0.75, 0.72, 0.78),
-            this.steelDark
-          );
-          pod.position.set(CAR_LEN + 3.4, 2.45, lz);
-          const lens = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.26, 0.26, 0.16, 12).rotateZ(Math.PI / 2),
-            lensMat
-          );
-          lens.position.set(CAR_LEN + 3.76, 2.45, lz);
-          locoExt.add(pod, lens);
-        }
-
-        // Open panoramic armored cockpit windshield (transparent in interior view; opaque dark in fulltrain via rig.windowMeshes!)
-        const cockpitVisor = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, 1.92, CAR_HALF_W * 1.88),
-          this.glassMat
-        );
-        cockpitVisor.position.set(CAR_LEN + 0.82, UPPER_Y + 2.25, 0);
-        cockpitVisor.rotation.z = 0.42;
-        extG.add(cockpitVisor);
-        rig.windowMeshes.push(cockpitVisor);
-
-        // Solid dark backing inside extSealGroup so fulltrain exterior shows zero interior through windshield
-        const cockpitSeal = new THREE.Mesh(
-          new THREE.BoxGeometry(0.22, 1.96, CAR_HALF_W * 1.90),
-          this.steelDark
-        );
-        cockpitSeal.position.set(CAR_LEN + 0.68, UPPER_Y + 2.25, 0);
-        cockpitSeal.rotation.z = 0.42;
-        rig.extSealGroup.add(cockpitSeal);
-
-        // Flanking wrap-around side-cockpit glazing bridging x = 17.2m to the windshield A-pillars
-        for (const side of [-1, 1]) {
-          const sideGlass = new THREE.Mesh(
-            new THREE.BoxGeometry(1.85, 1.72, 0.10),
-            this.glassMat
-          );
-          sideGlass.position.set(CAR_LEN + 0.10, UPPER_Y + 2.25, side * (CAR_HALF_W - 0.12));
-          extG.add(sideGlass);
-          rig.windowMeshes.push(sideGlass);
-
-          const sideSeal = new THREE.Mesh(
-            new THREE.BoxGeometry(1.90, 1.76, 0.20),
-            this.steelDark
-          );
-          sideSeal.position.set(CAR_LEN + 0.10, UPPER_Y + 2.25, side * (CAR_HALF_W - 0.18));
-          rig.extSealGroup.add(sideSeal);
-        }
-
-        // Twin angled armored exhaust stacks + dorsal turbine vents behind cockpit
-        for (const sz of [-1.3, 1.3]) {
-          const stack = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.42, 0.56, 1.75, 12),
-            this.steelDark
-          );
-          stack.position.set(CAR_LEN - 4.2, ROOF_Y + 1.05, sz);
-          stack.rotation.z = 0.22;
-          const rim = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.48, 0.48, 0.16, 12),
+        for (let i = 0; i < 14; i++) {
+          const gz = -1.50 + (i / 13) * 3.0;
+          const slat = new THREE.Mesh(
+            new THREE.BoxGeometry(0.14, 0.78, 0.08),
             this.steelBrushed
           );
-          rim.position.set(CAR_LEN - 4.4, ROOF_Y + 1.88, sz);
-          rim.rotation.z = 0.22;
-          extG.add(stack, rim);
+          slat.position.set(22.58, 1.78, gz);
+          locoExt.add(slat);
+        }
+
+        // 6. Colossal Vertical-Ribbed Snow-Encrusted V-Plow Cowcatcher (16 steel strakes + snow crust)
+        const plowGroup = new THREE.Group();
+        const vAngle = Math.atan2(2.35, 3.25);
+        for (const side of [-1, 1]) {
+          const wingGroup = new THREE.Group();
+          wingGroup.position.set(23.48, 0.40, side * 1.66);
+          wingGroup.rotation.y = side * -vAngle;
+          wingGroup.rotation.z = 0.44; // bottom edge leans forward toward +X
+
+          const plate = new THREE.Mesh(
+            new THREE.BoxGeometry(0.28, 2.20, 4.00),
+            this.steelDark
+          );
+          wingGroup.add(plate);
+
+          // 8 bold vertical steel rib strakes per wing = 16 cowcatcher ribs matching Panel 2
+          for (let k = 0; k < 8; k++) {
+            const rz = -1.72 + (k / 7) * 3.44;
+            const strake = new THREE.Mesh(
+              new THREE.BoxGeometry(0.28, 2.26, 0.14),
+              this.steelBrushed
+            );
+            strake.position.set(0.16, 0.02, rz);
+            wingGroup.add(strake);
+          }
+
+          // Packed snow crust along lower edge & outer cheek wedge
+          const lowerSnow = new THREE.Mesh(
+            new THREE.BoxGeometry(0.46, 0.56, 3.92),
+            this.snowMat
+          );
+          lowerSnow.position.set(0.20, -0.78, 0);
+          const flankSnow = new THREE.Mesh(
+            new THREE.BoxGeometry(0.52, 1.10, 1.35),
+            this.snowMat
+          );
+          flankSnow.position.set(0.24, -0.35, side * 1.28);
+          wingGroup.add(lowerSnow, flankSnow);
+          plowGroup.add(wingGroup);
+        }
+
+        const keel = new THREE.Mesh(
+          new THREE.BoxGeometry(0.56, 2.36, 0.36),
+          this.steelBrushed
+        );
+        keel.position.set(24.58, 0.46, 0);
+        keel.rotation.z = 0.46;
+        const noseSnow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.95, 0.50, 0.90),
+          this.snowMat
+        );
+        noseSnow.position.set(24.82, -0.32, 0);
+        plowGroup.add(keel, noseSnow);
+        locoExt.add(plowGroup);
+
+        // Interior seal backing inside extSealGroup so fulltrain exterior shows zero interior bleed
+        const cockpitSeal = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, ROOF_Y - LOWER_Y, CAR_HALF_W * 1.92),
+          this.steelDark
+        );
+        cockpitSeal.position.set(hoodStart - 0.08, (ROOF_Y + LOWER_Y) * 0.5, 0);
+        rig.extSealGroup.add(cockpitSeal);
+
+        // 7. Sleek low-profile sloped roof cowling + flush angled exhaust vents behind cyclops pod
+        const cowl = new THREE.Mesh(
+          new THREE.BoxGeometry(3.8, 0.58, 3.6),
+          this.steelDark
+        );
+        cowl.position.set(CAR_LEN - 4.1, ROOF_Y + 0.46, 0);
+        locoExt.add(cowl);
+        for (const sz of [-1.25, 1.25]) {
+          const vent = new THREE.Mesh(
+            new THREE.BoxGeometry(1.55, 0.24, 0.72),
+            this.steelBrushed
+          );
+          vent.position.set(CAR_LEN - 4.2, ROOF_Y + 0.76, sz);
+          vent.rotation.z = -0.14;
+          locoExt.add(vent);
         }
 
         procNose = locoExt;
@@ -1622,8 +1805,11 @@ export class Train3D {
         rig.interiorGroup.visible = false;
         rig.extSealGroup.visible = true;
 
-        rig.extWindowMat.emissive.set(c.condition < 38 ? "#ff5c42" : c.glow);
-        rig.extWindowMat.emissiveIntensity = lit ? (0.42 + c.power * 0.24) * flick : 0.03;
+        const isCoolCar = c.id === "medical" || c.id === "water" || c.id === "security";
+        rig.extWindowMat.emissive.set(
+          c.condition < 38 ? "#ff5c42" : isCoolCar ? "#d8f1ff" : "#ffd27a"
+        );
+        rig.extWindowMat.emissiveIntensity = lit ? (0.48 + c.power * 0.22) * flick : 0.03;
         for (const wm of rig.windowMeshes) {
           if (wm.material !== rig.extWindowMat) wm.material = rig.extWindowMat;
         }
@@ -1701,7 +1887,7 @@ export class Train3D {
       }
     }
 
-    // Twin exhaust steam plumes trailing back from locomotive angled stacks (boosted when foghorn blasts!)
+    // Twin exhaust steam plumes trailing back from sleek dorsal exhaust vents (boosted when foghorn blasts!)
     const hornBoost = s.locoHornPullT > 0 ? 1.55 : 1.0;
     const steamDriver = s.started ? s.steamT : t;
     const baseX = CAR_LEN * this.carCount - 4.4;
@@ -1709,7 +1895,7 @@ export class Train3D {
       const ph = (steamDriver * 0.38 + p.phase) % 1;
       p.mesh.position.set(
         baseX - ph * 26.0,
-        ROOF_Y + 1.95 + ph * 6.2 * hornBoost,
+        ROOF_Y + 0.85 + ph * 6.2 * hornBoost,
         p.stackOffset + Math.sin(t * 1.4 + p.phase * 12) * 0.85
       );
       p.mesh.scale.setScalar((0.85 + ph * 3.8) * hornBoost);
