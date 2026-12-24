@@ -10,6 +10,12 @@ import {
 import trainImg from "./assets/train-ref.png";
 import { sound } from "./sound";
 import { cycleBiome, getBiomeHud } from "./biomes";
+import { CONTINENTS, type WeatherId } from "./game3d/continents";
+import {
+  generateDynamicEvent,
+  rollDynamicWeather,
+  type DynamicWeatherState,
+} from "./dynamicEvents";
 import { MeridianScene3D } from "./game3d/MeridianScene3D";
 import { getColabStatus } from "./game3d/colabRegistry";
 import { LOCO_INTERACTABLES } from "./game3d/locoInterior3d";
@@ -31,7 +37,7 @@ import {
 /* ================= types ================= */
 type ResKey = "food"|"water"|"heat"|"medicine"|"parts"|"morale"|"order";
 type FactionKey = "directorate"|"guild"|"commons"|"rear"|"independents";
-type Weather = "clear"|"snow"|"whiteout"|"coldsnap";
+type Weather = WeatherId;
 interface Upgrade { name:string; desc:string; cost:number; bought:boolean }
 interface Carriage {
   id:string; name:string; short:string; pop:number; desc:string;
@@ -320,7 +326,7 @@ interface GState{
   pendingClimb:(0|1)|null; pendingNpcId:string|null;
   chapterIdx:number; phase:"intro"|"objectives"|"climax"|"done";
   flags:Record<string,boolean>; policies:Record<PolicyKey,string>; policyCd:number;
-  weather:Weather; weatherT:number; nextEventIn:number; log:string[]; time:number;
+  weather:Weather; weatherState:DynamicWeatherState; weatherT:number; nextEventIn:number; seenEventSeeds:Set<string>; log:string[]; time:number;
   throttle:number; throttleCur:number; resumeThrottle:number; stopLeft:number; steamT:number;
   health:number; // crew & passenger health, 0-100 (drains while stopped in normal mode)
   headlightMode:0|1|2;
@@ -334,6 +340,7 @@ interface GState{
 function freshState():GState{
   const cars=initialCarriages();
   const carIdx=(id:string)=>cars.findIndex(c=>c.id===id);
+  const initWeather=rollDynamicWeather(CONTINENTS.europe.config);
   return {
     started:false,paused:false,over:null,ending:null,
     distance:0,day:1,pop:8000,speedBoost:0,pace:0,
@@ -345,7 +352,7 @@ function freshState():GState{
     targetX:null,targetZ:null,targetFloor:null,pendingClimb:null,pendingNpcId:null,
     chapterIdx:0,phase:"intro",flags:{},
     policies:{ration:"standard",movement:"passes",labour:"standard"},policyCd:0,
-    weather:"snow",weatherT:40,nextEventIn:55,
+    weather:initWeather.id,weatherState:initWeather,weatherT:34+Math.random()*20,nextEventIn:48,seenEventSeeds:new Set<string>(),
     log:["Day 1 — You take command of the Meridian."],time:0,
     throttle:1,throttleCur:1,resumeThrottle:1,stopLeft:0,steamT:0,
     health:100,
@@ -588,6 +595,7 @@ export default function App(){
   const [eventMin,setEventMin]=useState(false);
   const [eventBodyOpen,setEventBodyOpen]=useState(false);
   const [autoToast,setAutoToast]=useState("");
+  const [landmarkBanner,setLandmarkBanner]=useState<{icon:string;name:string;region:string;landmark:string;tagline:string}|null>(null);
   const [vol,setVol]=useState(sound.volume);
   const [muted,setMuted]=useState(sound.muted);
   const [sandbox,setSandbox]=useState<boolean>(()=>readSandboxPref());
@@ -601,6 +609,7 @@ export default function App(){
   const drawerToggleRef=useRef(()=>{});
   const openPassengersRef=useRef(()=>{});
   const toastTimerRef=useRef(0);
+  const bannerTimerRef=useRef(0);
   const stageRef=useRef<HTMLDivElement|null>(null);
   drawerToggleRef.current=()=>setDrawer(d=>!d);
   openPassengersRef.current=()=>{
@@ -869,17 +878,16 @@ export default function App(){
           if(n.x>hi){n.x=hi;n.dir=-1;n.pauseT=1+Math.random()*2.5;}
           if(Math.random()<dt*0.08) n.pauseT=1+Math.random()*3;
         }
-        /* weather */
+        /* dynamic continent-aware weather */
         s.weatherT-=dt;
         if(s.weatherT<=0){
-          const roll=Math.random();
-          s.weather=roll<0.3?"clear":roll<0.62?"snow":roll<0.82?"whiteout":"coldsnap";
-          s.weatherT=38+Math.random()*30;
-          sound.playWeather(s.weather);
-          say(s.weather==="whiteout"?"Whiteout. The world ends at the windows."
-            :s.weather==="coldsnap"?"Cold snap: −58°C. Heat is bleeding from every seam."
-            :s.weather==="clear"?"The sky clears. Aurora over the white."
-            :"Snowfall settles over the line.");
+          const curCont=CONTINENTS[getBiomeHud().id].config;
+          const nextW=rollDynamicWeather(curCont,s.weather);
+          s.weather=nextW.id;
+          s.weatherState=nextW;
+          s.weatherT=32+Math.random()*26;
+          sound.playWeather(nextW.id);
+          say(nextW.forecast);
         }
         if(s.policyCd>0) s.policyCd-=dt;
         /* systems */
@@ -894,7 +902,7 @@ export default function App(){
         const engDelta=getCarCrewStats(s.npcs,"engineering").delta;
         const up=(id:string,i:number)=>car(id).upgrades[i].bought&&car(id).power>0?1:0;
         const loco=car("loco");
-        const weatherSpeed=s.weather==="whiteout"?0.55:s.weather==="coldsnap"?0.85:1;
+        const weatherSpeed=s.weatherState.speedMult;
         /* throttle: smooth ease toward the target multiplier */
         if(s.throttle===0 && s.stopLeft>0){
           s.stopLeft-=dt;
@@ -919,7 +927,7 @@ export default function App(){
         const rationFood=s.policies.ration==="austerity"?0.07:s.policies.ration==="equal"?-0.05:0;
         s.res.food=clamp(s.res.food+(0.68*eff(car("agri"))*(1+0.3*up("agri",0)+0.2*up("agri",1))-0.62+rationFood)*dt);
         s.res.water=clamp(s.res.water+(0.66*eff(car("water"))*(1+0.3*up("water",0)+0.2*up("water",1))-0.55)*dt);
-        const coldDrain=s.weather==="coldsnap"?0.16:s.weather==="whiteout"?0.05:0;
+        const coldDrain=s.weatherState.heatDrain;
         s.res.heat=clamp(s.res.heat+(0.50*eff(loco)+0.15*eff(car("engineering"))+0.10*up("loco",0)+0.06*up("rear",0)-0.68-coldDrain)*dt);
         s.res.medicine=clamp(s.res.medicine+(0.18*eff(car("medical"))*(1+0.6*up("medical",0))-0.16)*dt);
         s.res.parts=clamp(s.res.parts+(0.38*eff(car("industrial"))*(1+0.3*up("industrial",0)+0.2*up("industrial",1))-0.14)*dt);
@@ -929,7 +937,7 @@ export default function App(){
           +(s.policies.movement==="open"?0.03:s.policies.movement==="curfew"?-0.035:0)
           +(s.policies.labour==="rest"?0.035:s.policies.labour==="conscription"?-0.04:0)
           +0.02*up("residential",0)+0.015*up("rear",1)+0.015*up("agri",1)
-          +homeDelta*0.014+rearDelta*0.01+execDelta*0.005;
+          +homeDelta*0.014+rearDelta*0.01+execDelta*0.005+s.weatherState.moraleDelta;
         s.res.morale=clamp(s.res.morale+((avgFaction-50)*0.006-shortage*0.16+policyMorale)*dt);
         const policyOrder=(s.policies.movement==="curfew"?0.04:s.policies.movement==="open"?-0.03:0)
           +0.02*up("exec",0)+0.015*up("security",0)+0.015*up("exec",1)
@@ -947,7 +955,7 @@ export default function App(){
         if(rearDelta>0){add("rear",rearDelta*0.008);}
         for(const k in drift) s.factions[k as FactionKey]=clamp(s.factions[k as FactionKey]+(drift[k as FactionKey]||0)*dt);
         /* wear */
-        const wearMult=clamp(1-0.35*up("engineering",0)-Math.max(0,engDelta)*0.06,0.45,1.2);
+        const wearMult=clamp(1-0.35*up("engineering",0)-Math.max(0,engDelta)*0.06,0.45,1.2)*s.weatherState.wearMult;
         s.carriages.forEach(c=>{ c.condition=clamp(c.condition-dt*(0.025+c.power*0.013)*wearMult*(c.id==="loco"&&c.upgrades[1].bought?0.6:1)); });
         if(s.res.food<=1||s.res.water<=1||s.res.heat<=1) s.pop=Math.max(0,s.pop-dt*14);
         else if(s.res.morale>55&&s.res.food>40) s.pop=Math.min(8600,s.pop+dt*1.2);
@@ -969,13 +977,13 @@ export default function App(){
             openChapterEvent(s.chapterIdx,"climax");
           }
         }
-        /* random / demand events */
+        /* random / continent-driven / demand events */
         if(!s.over && !eventRef.current && s.phase==="objectives" && !sandboxRef.current){
           s.nextEventIn-=dt;
           if(s.nextEventIn<=0){
-            s.nextEventIn=55+Math.random()*35;
+            s.nextEventIn=46+Math.random()*30;
             const hostile=FACTIONS.filter(f=>s.factions[f.key]<32);
-            if(hostile.length && Math.random()<0.55){
+            if(hostile.length && Math.random()<0.42){
               const f=hostile[Math.floor(Math.random()*hostile.length)];
               raiseEvent({
                 kicker:"A demand arrives",title:`${f.name} demand an audience`,
@@ -985,6 +993,20 @@ export default function App(){
                   {label:"Promise, vaguely",detail:"Words are cheaper than soup",res:{order:-2},faction:{[f.key]:3} as Partial<Record<FactionKey,number>>},
                   {label:"Refuse, publicly",detail:"No faction dictates to command",res:{order:5,morale:-4},faction:{[f.key]:-9,directorate:3} as Partial<Record<FactionKey,number>>},
                 ]},"demand");
+            } else if(Math.random()<0.72){
+              const curCont=CONTINENTS[getBiomeHud().id].config;
+              const lowEntry=(Object.entries(s.res) as [ResKey,number][]).sort((a,b)=>a[1]-b[1])[0];
+              const worstCar=s.carriages.slice().sort((a,b)=>a.condition-b.condition)[0];
+              const hFac=hostile[0];
+              const dyn=generateDynamicEvent({
+                continent:curCont,
+                weather:s.weatherState,
+                lowestRes:lowEntry?lowEntry[0]:"heat",
+                worstCarName:worstCar?worstCar.name:"the hull",
+                hostileFaction:hFac?{key:hFac.key,name:hFac.name,leader:hFac.leader}:undefined,
+                seenSeedIds:s.seenEventSeeds,
+              });
+              raiseEvent(dyn.ev,"random");
             } else {
               raiseEvent(RANDOM_EVENTS[Math.floor(Math.random()*RANDOM_EVENTS.length)],"random");
             }
@@ -994,9 +1016,28 @@ export default function App(){
         if(uiAcc>0.15){uiAcc=0;setTick(t=>t+1);}
       }
       const runningNow=s.started && !s.paused && !s.over && !dialogueBusy;
-      const biomeIdNow=getBiomeHud().id;
+      const biomeHudNow=getBiomeHud();
+      const biomeIdNow=biomeHudNow.id;
       const brownoutNow=s.carriages.reduce((a,c)=>a+c.power,0)>16 && !sandboxRef.current;
-      if(runningNow && biomeIdNow!==prevBiomeId) sound.play("biome");
+      if(s.started && biomeIdNow!==prevBiomeId){
+        sound.play("biome");
+        const cfg=CONTINENTS[biomeIdNow].config;
+        const contWeather=rollDynamicWeather(cfg,s.weather);
+        s.weather=contWeather.id;
+        s.weatherState=contWeather;
+        s.weatherT=30+Math.random()*24;
+        setLandmarkBanner({
+          icon:cfg.icon,
+          name:cfg.name,
+          region:cfg.region,
+          landmark:cfg.landmarkName,
+          tagline:cfg.landmarkTagline,
+        });
+        window.clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current=window.setTimeout(()=>setLandmarkBanner(null),6200);
+        say(`Entering ${cfg.name} — Landmark: ${cfg.landmarkName} (${contWeather.label}, ${contWeather.tempC}°C).`);
+        setTick(t=>t+1);
+      }
       if(runningNow && brownoutNow && !prevBrownout) sound.play("brownout");
       prevBiomeId=biomeIdNow; prevBrownout=brownoutNow;
       const activeCarId=s.carriages[clamp(Math.floor(s.playerX/CAR_W),0,s.carriages.length-1)]?.id;
@@ -1236,7 +1277,7 @@ export default function App(){
         sound.play("biome");
         const bh=getBiomeHud();
         const spur=st.flags.talk_ilya?" Ilya's hidden spur flashes faint amber.":" Faint unmapped spur line visible near the pass.";
-        say(`4,100 km Loop: ${st.distance.toFixed(1)}/${GOAL_KM} km · ${bh.label} · ${weatherInfo.temp}.${spur}`);
+        say(`World Loop: ${st.distance.toFixed(1)}/${GOAL_KM} km · ${bh.label} (${bh.landmarkName}) · ${st.weatherState.label}, ${st.weatherState.tempC}°C, ${st.weatherState.windKmh} km/h.${spur}`);
         setTick(t=>t+1);
         return;
       }
@@ -1407,14 +1448,24 @@ export default function App(){
     scene3dRef.current?.snapBehindPlayer(st.playerYaw);
     sound.unlock();
     sound.play("horn");
-    say("Day 1 — You take command of the Meridian.");
+    const bh=getBiomeHud();
+    setLandmarkBanner({
+      icon:bh.icon,
+      name:bh.label,
+      region:bh.region,
+      landmark:bh.landmarkName,
+      tagline:bh.landmarkTagline,
+    });
+    window.clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current=window.setTimeout(()=>setLandmarkBanner(null),6200);
+    say(`Day 1 — You take command of the Meridian in ${bh.label} (${bh.landmarkName}).`);
     openChapterEvent(0,"intro"); setTick(t=>t+1);
   }
   function restart(){
     g.current=freshState(); g.current.started=true;
     if(sandboxRef.current) applySandboxSustain(g.current,1,true);
     scene3dRef.current?.snapBehindPlayer(g.current.playerYaw);
-    setDialogue(null); setFlash(""); setAutoToast(""); setTab("car"); setDrawer(false);
+    setDialogue(null); setFlash(""); setAutoToast(""); setLandmarkBanner(null); setTab("car"); setDrawer(false);
     setPassengerQuery(""); setPassengerCarFilter("all");
     openChapterEvent(0,"intro"); setTick(t=>t+1);
   }
@@ -1524,10 +1575,21 @@ export default function App(){
     {k:"order",label:"Order",icon:Shield},
   ];
   const costText=(c:Partial<Record<ResKey,number>>)=>Object.entries(c).map(([k,v])=>`${v} ${k}`).join(" · ")||"No supplies";
-  const weatherInfo={clear:{label:"Clear · aurora",icon:Sun,temp:"-38°C"},
-    snow:{label:"Snowfall",icon:CloudSnow,temp:"-41°C"},
-    whiteout:{label:"Whiteout",icon:Wind,temp:"-46°C"},
-    coldsnap:{label:"Cold snap",icon:Snowflake,temp:"-58°C"}}[s.weather];
+  const weatherIconMap:Record<WeatherId,typeof Sun>={
+    clear:Sun,
+    snow:CloudSnow,
+    whiteout:Wind,
+    coldsnap:Snowflake,
+    duststorm:Wind,
+    icestorm:Snowflake,
+    aurora_storm:Sun,
+  };
+  const weatherInfo={
+    label:s.weatherState.label,
+    icon:weatherIconMap[s.weather],
+    temp:`${s.weatherState.tempC}°C`,
+    wind:`${s.weatherState.windKmh} km/h`,
+  };
   const WeatherIcon=weatherInfo.icon;
   const dlgNpc=dialogue?s.npcs.find(n=>n.id===dialogue.npcId):undefined;
   const peopleHere=s.npcs.filter(n=>n.car===near.id);
@@ -1548,7 +1610,9 @@ export default function App(){
     const low=(Object.entries(s.res) as [ResKey,number][]).filter(([k])=>["food","water","heat","medicine"].includes(k)).sort((a,b)=>a[1]-b[1])[0];
     if(s.factions[n.faction]<32) return `${n.voice} …And Commander? ${factionName(n.faction)} are done being patient.`;
     if(low&&low[1]<28) return `${n.voice} But hear me — ${low[0]} is running out, and everyone can feel it.`;
-    if(s.weather==="coldsnap") return `${n.voice} Mind the cold tonight. It gets into the bones of the train.`;
+    if(s.weather==="coldsnap"||s.weather==="icestorm") return `${n.voice} Mind the cold tonight — ${s.weatherState.tempC}°C outside gets into the bones of the train.`;
+    if(s.weather==="duststorm") return `${n.voice} Can you hear that dust scouring the hull? The filters won't love it.`;
+    if(s.weather==="aurora_storm") return `${n.voice} Look out the glass — the whole sky is burning green.`;
     return n.voice;
   }
 
@@ -2051,7 +2115,7 @@ export default function App(){
           <div className="min-w-0 leading-none">
             <div className="truncate font-cond text-[13px] font-bold tracking-wide">CH {Math.min(s.chapterIdx,4)+1} · DAY {s.day}</div>
             <div className="truncate font-mono2 text-[10px] text-[var(--muted)]">
-              {s.distance.toFixed(1)} km · {s.started?(s.pace>0||s.throttle===0?`${paceKmh} km/h`:"pace —"):"pace —"} · <WeatherIcon size={10} className="inline"/> {weatherInfo.temp}
+              {s.distance.toFixed(1)} km · {s.started?(s.pace>0||s.throttle===0?`${paceKmh} km/h`:"pace —"):"pace —"} · <WeatherIcon size={10} className="inline"/> {weatherInfo.temp} · {weatherInfo.wind}
               {totalPower>16&&!sandbox?" · BROWNOUT":""}
             </div>
           </div>
@@ -2094,9 +2158,13 @@ export default function App(){
         </div>
         <div className="pointer-events-auto flex items-center gap-1">
           {(()=>{const bh=getBiomeHud();return (
-            <button onClick={()=>{sound.play("biome");cycleBiome();setTick(t=>t+1);}} title="Current biome — transitions automatically as the train travels (click or press B to skip)"
-              className="flex items-center gap-1 rounded-full border border-white/15 bg-black/50 px-2 py-0.5 font-mono2 text-[10px] text-[#dbe6ee] backdrop-blur hover:border-[var(--amber)]">
-              <span aria-hidden>{bh.icon}</span><span className="whitespace-nowrap">{bh.label}</span>
+            <button data-testid="hud-continent"
+              onClick={()=>{sound.play("biome");cycleBiome();setTick(t=>t+1);}}
+              title={`${bh.label} (${bh.region}) — Landmark: ${bh.landmarkName}. Click or press B to jump to the next continent.`}
+              className="flex items-center gap-1 rounded-full border border-white/15 bg-black/55 px-2 py-0.5 font-mono2 text-[10px] text-[#dbe6ee] backdrop-blur hover:border-[var(--amber)]">
+              <span aria-hidden>{bh.icon}</span>
+              <span className="whitespace-nowrap font-semibold text-[#ffd9a0]">{bh.label}</span>
+              <span className="hidden md:inline whitespace-nowrap text-[var(--muted)]">· {bh.landmarkName}</span>
             </button>
           );})()}
           <button type="button" data-testid="hud-camera"
@@ -2155,6 +2223,19 @@ export default function App(){
           </button>
         </div>
         </div>
+
+        {landmarkBanner&&s.started&&!s.over&&(
+          <div data-testid="landmark-banner"
+            className="toast-in self-center rounded-lg border border-[var(--amber)]/65 bg-[#0d1218]/85 px-4 py-2 text-center shadow-2xl backdrop-blur-md">
+            <p className="font-mono2 text-[9px] tracking-[0.22em] text-[var(--amber)]">
+              NOW ENTERING · {landmarkBanner.name.toUpperCase()} — {landmarkBanner.region.toUpperCase()}
+            </p>
+            <p className="font-cond text-xl font-bold tracking-wide text-[#f2ead8] leading-tight">
+              <span className="mr-1.5" aria-hidden>{landmarkBanner.icon}</span>{landmarkBanner.landmark}
+            </p>
+            <p className="font-mono2 text-[10px] text-[#c8cfd4]">{landmarkBanner.tagline}</p>
+          </div>
+        )}
 
         {s.started&&!s.over&&s.phase==="objectives"&&nextObjective&&(
           <button onClick={()=>{setTab("story");setDrawer(true);}}

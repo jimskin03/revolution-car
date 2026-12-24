@@ -3,11 +3,13 @@ import type { ColabManifest } from "./types3d";
 
 const MIN_CARRIAGE_VERSION = 2;
 const MIN_CHARACTER_VERSION = 2;
+const MIN_BIOME_VERSION = 2;
 
 const DEFAULT_MANIFEST: ColabManifest = {
   version: 1,
   carriageVersion: 1,
   characterVersion: 1,
+  biomeVersion: 1,
   generatedBy: "builtin-hybrid",
   carriages: [],
   characters: [],
@@ -33,6 +35,8 @@ export function loadColabManifest(): Promise<ColabManifest> {
           typeof data.carriageVersion === "number" ? data.carriageVersion : 1,
         characterVersion:
           typeof data.characterVersion === "number" ? data.characterVersion : 1,
+        biomeVersion:
+          typeof data.biomeVersion === "number" ? data.biomeVersion : 1,
         generatedBy:
           typeof data.generatedBy === "string"
             ? data.generatedBy
@@ -65,7 +69,12 @@ export function getColabStatus(): {
     (manifest.characterVersion ?? 1) >= MIN_CHARACTER_VERSION
       ? manifest.characters.length
       : 0;
-  const count = carCount + charCount + manifest.biomes.length;
+  const biomeCount = manifest.biomes.filter(
+    (id) =>
+      !id.startsWith("landmark_") ||
+      (manifest.biomeVersion ?? 1) >= MIN_BIOME_VERSION
+  ).length;
+  const count = carCount + charCount + biomeCount;
   return {
     active: count > 0,
     count,
@@ -107,6 +116,9 @@ export async function loadColabCharacter(id: string): Promise<GLTF | null> {
 
 export async function loadColabBiomeProp(id: string): Promise<GLTF | null> {
   const m = await loadColabManifest();
+  if (id.startsWith("landmark_") && (m.biomeVersion ?? 1) < MIN_BIOME_VERSION) {
+    return null;
+  }
   if (!m.biomes.includes(id)) return null;
   return loadCached(biomeCache, `./models/3d/biomes/${id}.glb`);
 }

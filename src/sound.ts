@@ -265,6 +265,18 @@ class SoundEngine {
       weatherWind = 1.35;
       weatherFreq = 1480;
       weatherQ = 2.1;
+    } else if (opts.weather === "duststorm") {
+      weatherWind = 1.95;
+      weatherFreq = 560;
+      weatherQ = 1.65;
+    } else if (opts.weather === "icestorm") {
+      weatherWind = 1.75;
+      weatherFreq = 1620;
+      weatherQ = 1.9;
+    } else if (opts.weather === "aurora_storm") {
+      weatherWind = 1.15;
+      weatherFreq = 820;
+      weatherQ = 2.4;
     } else if (opts.weather === "clear") {
       weatherWind = 0.55;
       weatherFreq = 520;
@@ -332,7 +344,7 @@ class SoundEngine {
       this.clackAcc += dt;
       if (this.clackAcc >= interval) {
         this.clackAcc %= interval;
-        const onBridge = opts.biomeId === "bridge";
+        const onBridge = opts.biomeId === "north_america" || opts.biomeId === "bridge";
         this.clack(
           (0.88 + (this.clackPhase++ % 2) * 0.24) * (isWide ? 1.18 : 1.0),
           onBridge
@@ -442,6 +454,20 @@ class SoundEngine {
       this.tone(440, 0.72, 0.035, "sine", 0);
       this.tone(659.25, 0.78, 0.03, "sine", 0.08);
       this.tone(880, 0.82, 0.025, "sine", 0.16);
+    } else if (weather === "duststorm") {
+      // Low desert roar & sand grit sweep
+      this.sweepNoise(280, 920, 0.9, 0.11, 1.8);
+      this.tone(86, 0.65, 0.04, "sawtooth", 0);
+    } else if (weather === "icestorm") {
+      // Sharp sleet lash + icy chime
+      this.sweepNoise(1400, 3200, 0.65, 0.09, 2.2);
+      this.blip({ noise: 4600, dur: 0.05, gain: 0.075, q: 3.2 });
+    } else if (weather === "aurora_storm") {
+      // Geomagnetic resonant harmonic chord
+      this.tone(293.66, 0.95, 0.032, "sine", 0);
+      this.tone(440, 0.95, 0.028, "triangle", 0.1);
+      this.tone(587.33, 1.0, 0.024, "sine", 0.22);
+      this.tone(880, 1.05, 0.018, "sine", 0.34);
     } else {
       this.sweepNoise(900, 520, 0.5, 0.06, 0.9);
     }

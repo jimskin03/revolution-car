@@ -269,7 +269,119 @@ def update_manifest(
             data["carriageVersion"] = int(schema_version)
         elif section == "characters":
             data["characterVersion"] = int(schema_version)
+        elif section == "biomes":
+            data["biomeVersion"] = int(schema_version)
     MANIFEST_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def render_continent_panorama_gpu(
+    out_paths: List[Path],
+    sky_top: tuple = (0.04, 0.08, 0.16),
+    sky_mid: tuple = (0.14, 0.22, 0.34),
+    sky_horizon: tuple = (0.48, 0.56, 0.66),
+    samples: int = 32,
+    width: int = 1600,
+    height: int = 900,
+    cam_dist: Optional[float] = None,
+) -> None:
+    """Render a widescreen Cycles GPU horizon panorama framing the active continent landmark."""
+    import shutil
+    from mathutils import Vector
+
+    scene = bpy.context.scene
+    mesh_objs = [o for o in scene.objects if o.type == "MESH"]
+    if not mesh_objs:
+        print("[Panorama] No mesh objects in scene; skipping panorama render.", flush=True)
+        return
+
+    # Compute combined world bounding box
+    mins = Vector((1e9, 1e9, 1e9))
+    maxs = Vector((-1e9, -1e9, -1e9))
+    for obj in mesh_objs:
+        for corner in obj.bound_box:
+            wc = obj.matrix_world @ Vector(corner)
+            mins.x = min(mins.x, wc.x)
+            mins.y = min(mins.y, wc.y)
+            mins.z = min(mins.z, wc.z)
+            maxs.x = max(maxs.x, wc.x)
+            maxs.y = max(maxs.y, wc.y)
+            maxs.z = max(maxs.z, wc.z)
+    center = (mins + maxs) * 0.5
+    size = maxs - mins
+    span = max(size.x, size.y, size.z, 10.0)
+    dist = float(cam_dist) if cam_dist is not None else span * 1.95
+
+    # Build vertical sky gradient world shader
+    world = bpy.data.worlds.new("ContinentPanoramaWorld")
+    scene.world = world
+    world.use_nodes = True
+    nt = world.node_tree
+    nt.nodes.clear()
+    tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = 0.0
+    ramp.color_ramp.elements[0].color = (*sky_horizon[:3], 1.0)
+    mid_el = ramp.color_ramp.elements.new(0.28)
+    mid_el.color = (*sky_mid[:3], 1.0)
+    ramp.color_ramp.elements[-1].position = 0.72
+    ramp.color_ramp.elements[-1].color = (*sky_top[:3], 1.0)
+    bg = nt.nodes.new("ShaderNodeBackground")
+    bg.inputs["Strength"].default_value = 1.35
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    nt.links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
+    nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+    # Soft frozen snow ground plane for horizon continuity
+    bpy.ops.mesh.primitive_plane_add(size=span * 24.0, location=(center.x, center.y, mins.z - 0.05))
+    gnd = bpy.context.active_object
+    gnd.data.materials.append(make_pbr_mat("panorama_ground", sky_horizon[:3], roughness=0.92))
+
+    # Key sunlight + rim light
+    bpy.ops.object.light_add(type="SUN", location=(dist, -dist * 0.8, dist * 0.9))
+    sun = bpy.context.active_object
+    sun.data.energy = 3.2
+    sun.data.color = (1.0, 0.93, 0.84)
+    sun.rotation_euler = (1.05, 0.25, 0.65)
+
+    # Frame from front-3/4 (+Y/-Y in Blender maps to +Z/-Z in Three.js)
+    cam_pos = Vector((center.x + dist * 0.28, center.y - dist, max(mins.z + span * 0.22, center.z * 0.65)))
+    bpy.ops.object.camera_add(location=cam_pos)
+    cam = bpy.context.active_object
+    cam.data.lens = 26.0
+    cam.data.clip_end = max(1000.0, span * 40.0)
+    direction = Vector((center.x, center.y, center.z * 0.92)) - cam_pos
+    cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    scene.camera = cam
+
+    prev_samples = scene.cycles.samples
+    scene.cycles.samples = max(12, int(samples))
+    scene.render.resolution_x = int(width)
+    scene.render.resolution_y = int(height)
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+
+    if not out_paths:
+        scene.cycles.samples = prev_samples
+        return
+
+    primary = Path(out_paths[0])
+    primary.parent.mkdir(parents=True, exist_ok=True)
+    scene.render.filepath = str(primary)
+    try:
+        bpy.ops.render.render(write_still=True)
+        print(f"[Panorama] Rendered {primary} ({width}x{height}, {samples} spp)", flush=True)
+        for extra in out_paths[1:]:
+            ep = Path(extra)
+            ep.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(primary, ep)
+            print(f"[Panorama] Copied -> {ep}", flush=True)
+    except Exception as exc:
+        print(f"[Panorama] Render skipped ({exc})", flush=True)
+    finally:
+        scene.cycles.samples = prev_samples
 
 
 def parse_script_args() -> List[str]:
