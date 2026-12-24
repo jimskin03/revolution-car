@@ -4,15 +4,15 @@ export const CAR_LEN = 18.0; // meters per carriage; 10 carriages span [0, 180]
 export const TRAIN_TOTAL_LEN = CAR_LEN * CAR_COUNT;
 export const SCALE_X = CAR_LEN / CAR_SIM_W;
 
-export const CAR_HALF_W = 2.6; // 5.2m hull width, z in [-2.6, +2.6]
-export const LOWER_Y = 0.22;
-export const UPPER_Y = 3.02;
-export const ROOF_Y = 5.76;
-export const DECK_HEIGHT = UPPER_Y - LOWER_Y; // 2.80m
+export const CAR_HALF_W = 3.55; // 7.10m super-gauge Snowpiercer hull width, z in [-3.55, +3.55]
+export const LOWER_Y = 0.45; // raised clearance for heavy armored undercarriage & triple-axle bogies
+export const UPPER_Y = 4.05; // 3.60m lower deck height
+export const ROOF_Y = 7.65; // 3.60m upper deck height; vaulted crown & spine rise to ~8.55m
+export const DECK_HEIGHT = UPPER_Y - LOWER_Y; // 3.60m
 
-export const WALK_HALF_Z = 1.18; // central walkthrough aisle z in [-1.18, +1.18]
-export const DOOR_HALF_Z = 0.90; // 1.80m wide gangway doorway on both decks
-export const LADDER_Z = -1.16;
+export const WALK_HALF_Z = 1.95; // grand central walkthrough hall z in [-1.95, +1.95]
+export const DOOR_HALF_Z = 1.15; // 2.30m wide double-leaf armored gangway doors on both decks
+export const LADDER_Z = -1.92;
 
 export const simToWorldX = (simX: number): number => simX * SCALE_X;
 export const worldToSimX = (worldX: number): number => worldX / SCALE_X;
@@ -26,7 +26,7 @@ export const ladderWorldX = (carIdx: number): number =>
 export const deckBaseY = (floor: 0 | 1): number =>
   floor === 1 ? UPPER_Y : LOWER_Y;
 
-export type CameraMode = "follow" | "exterior" | "cutaway";
+export type CameraMode = "follow" | "exterior" | "cutaway" | "fulltrain";
 
 export type ClickTarget3D =
   | { kind: "floor"; worldX: number; worldZ: number; floor: 0 | 1 }
@@ -45,6 +45,8 @@ export interface PromptAnchor3D {
 
 export interface ColabManifest {
   version: number;
+  carriageVersion?: number;
+  characterVersion?: number;
   generatedBy: string;
   carriages: string[];
   characters: string[];

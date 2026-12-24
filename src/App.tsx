@@ -14,6 +14,7 @@ import { MeridianScene3D } from "./game3d/MeridianScene3D";
 import { getColabStatus } from "./game3d/colabRegistry";
 import {
   CAR_LEN,
+  DOOR_HALF_Z,
   LADDER_Z,
   WALK_HALF_Z,
   ladderWorldX,
@@ -289,7 +290,7 @@ function freshState():GState{
     res:{food:62,water:58,heat:55,medicine:48,parts:42,morale:52,order:58},
     factions:{directorate:55,guild:52,commons:46,rear:34,independents:50},
     carriages:cars,
-    npcs:NPC_DEFS.map((d,i)=>({...d,x:carIdx(d.car)*CAR_W+d.fx*CAR_W,z:(i%2===0?1:-1)*(0.58+(i%3)*0.16),dir:i%2?1:-1,pauseT:i*0.7,listenedCh:-1,helpedCh:-1,phase:i*1.7})),
+    npcs:NPC_DEFS.map((d,i)=>({...d,x:carIdx(d.car)*CAR_W+d.fx*CAR_W,z:(i%2===0?1:-1)*(0.85+(i%3)*0.28),dir:i%2?1:-1,pauseT:i*0.7,listenedCh:-1,helpedCh:-1,phase:i*1.7})),
     playerX:CAR_W*8.5,playerZ:0,playerYaw:Math.PI,facing:-1,walking:false,sprinting:false,floor:0,climb:null,
     targetX:null,targetZ:null,targetFloor:null,pendingClimb:null,pendingNpcId:null,
     chapterIdx:0,phase:"intro",flags:{},
@@ -576,6 +577,7 @@ export default function App(){
 
   const openChapterEvent=useCallback((idx:number,kind:EventKind)=>{
     const s=g.current; s.phase=kind==="intro"?"intro":"climax";
+    if(kind==="climax") sound.play("chapter");
     raiseEvent(kind==="intro"?CHAPTERS[idx].intro:CHAPTERS[idx].climax, kind);
   },[raiseEvent]);
 
@@ -604,6 +606,7 @@ export default function App(){
       say(`${CHAPTERS[s.chapterIdx].title} — objectives in the Story tab.`);
     } else if(cur.kind==="climax"){
       s.chapterIdx++; setEvent(null);
+      sound.play("chapter");
       if(s.chapterIdx<5) setTimeout(()=>openChapterEvent(s.chapterIdx,"intro"),60);
     } else setEvent(null);
     setTick(t=>t+1);
@@ -617,9 +620,11 @@ export default function App(){
     const engine=new MeridianScene3D(host,makeSnapshot(g.current),CARRIAGE_ORDER,CAR_CROWD,{
       onSceneClick:(target)=>onSceneClickRef.current(target),
       onCameraModeChange:(m)=>setCamMode(m),
+      onDoorEvent:(open)=>sound.play(open?"doorOpen":"doorClose"),
     });
     scene3dRef.current=engine;
-    let raf=0,last=performance.now(),uiAcc=0,lastCar=-1;
+    let raf=0,last=performance.now(),lastRender=0,uiAcc=0,lastCar=-1;
+    let prevBiomeId=getBiomeHud().id, prevBrownout=false;
     const loop=(now:number)=>{
       raf=requestAnimationFrame(loop);
       const dt=Math.min(0.05,(now-last)/1000); last=now;
@@ -706,7 +711,7 @@ export default function App(){
           const localX=((wx%CAR_LEN)+CAR_LEN)%CAR_LEN;
           const nearDoor=localX<0.75 || localX>CAR_LEN-0.75;
           wz=clamp(wz,-WALK_HALF_Z,WALK_HALF_Z);
-          if(nearDoor){ wz=clamp(wz,-0.78,0.78); }
+          if(nearDoor){ wz=clamp(wz,-(DOOR_HALF_Z-0.15),DOOR_HALF_Z-0.15); }
           s.playerX=worldToSimX(wx);
           s.playerZ=wz;
           const targetYaw=Math.atan2(vz,vx);
@@ -745,6 +750,7 @@ export default function App(){
           const roll=Math.random();
           s.weather=roll<0.3?"clear":roll<0.62?"snow":roll<0.82?"whiteout":"coldsnap";
           s.weatherT=38+Math.random()*30;
+          sound.playWeather(s.weather);
           say(s.weather==="whiteout"?"Whiteout. The world ends at the windows."
             :s.weather==="coldsnap"?"Cold snap: −58°C. Heat is bleeding from every seam."
             :s.weather==="clear"?"The sky clears. Aurora over the white."
@@ -855,11 +861,27 @@ export default function App(){
         uiAcc+=dt;
         if(uiAcc>0.15){uiAcc=0;setTick(t=>t+1);}
       }
+      const runningNow=s.started && !s.paused && !s.over && !dialogueBusy;
+      const biomeIdNow=getBiomeHud().id;
+      const brownoutNow=s.carriages.reduce((a,c)=>a+c.power,0)>16 && !sandboxRef.current;
+      if(runningNow && biomeIdNow!==prevBiomeId) sound.play("biome");
+      if(runningNow && brownoutNow && !prevBrownout) sound.play("brownout");
+      prevBiomeId=biomeIdNow; prevBrownout=brownoutNow;
+      const activeCarId=s.carriages[clamp(Math.floor(s.playerX/CAR_W),0,s.carriages.length-1)]?.id;
       sound.sync(dt,{
-        running:s.started && !s.paused && !s.over && !dialogueBusy,
-        pace:s.started && !s.paused && !s.over && !dialogueBusy ? paceNow : 0,
-        walking:s.walking && s.started && !s.paused && !s.over && !dialogueBusy,
+        running:runningNow,
+        pace:runningNow ? paceNow : 0,
+        walking:s.walking && runningNow,
+        sprinting:s.sprinting,
+        climbing:!!s.climb,
+        carriageId:activeCarId,
+        weather:s.weather,
+        biomeId:biomeIdNow,
+        cameraMode:engine.getCameraMode(),
+        brownout:brownoutNow,
       });
+      if(s.paused && now-lastRender<160) return;
+      lastRender=now;
       const anchor=engine.renderFrame(makeSnapshot(s),dt);
       promptAnchorRef.current=anchor;
       const pb=promptBtnRef.current;
@@ -902,12 +924,13 @@ export default function App(){
       if(tag==="INPUT"||tag==="TEXTAREA"){ keys.current[k]=true; return; }
       keys.current[k]=true;
       if(["arrowleft","arrowright","arrowup","arrowdown"," ","tab"].includes(k)) e.preventDefault();
-      if(k==="tab"){ drawerToggleRef.current(); return; }
-      if(k==="b"){ cycleBiome(); setTick(t=>t+1); return; }
+      if(k==="tab"){ sound.play("drawer"); drawerToggleRef.current(); return; }
+      if(k==="b"){ sound.play("biome"); cycleBiome(); setTick(t=>t+1); return; }
       if(k==="v"){
+        sound.play("camera");
         const next=scene3dRef.current?.cycleCameraMode();
         if(next){
-          const label=next==="follow"?"3rd-Person View":next==="exterior"?"Exterior 3D View":"3D Cutaway View";
+          const label=next==="follow"?"3rd-Person View":next==="exterior"?"Exterior 3D View":next==="cutaway"?"3D Cutaway View":"Full Train Exterior";
           setFlash(`Camera: ${label}`);
         }
         return;
@@ -1010,11 +1033,12 @@ export default function App(){
     const st=g.current;
     st.flags[`talk_${npc.id}`]=true; st.counters.talks++;
     st.facing=npc.x>=st.playerX?1:-1;
+    sound.playTalk(npc.id);
     setDialogue({npcId:npc.id,message:null}); setTick(t=>t+1);
   }
   function runAction(c:Carriage){
     const st=g.current; const a=c.action;
-    if(!canAfford(a.cost)){ say(`Not enough supplies for: ${a.label}.`); setTick(t=>t+1); return; }
+    if(!canAfford(a.cost)){ sound.play("deny"); say(`Not enough supplies for: ${a.label}.`); setTick(t=>t+1); return; }
     if(!sandboxRef.current) for(const k in a.cost) st.res[k as ResKey]=clamp(st.res[k as ResKey]-(a.cost[k as ResKey]||0));
     applyRes(st,a.gain); applyFaction(st,a.faction);
     if(a.cond) c.condition=clamp(c.condition+a.cond);
@@ -1022,12 +1046,12 @@ export default function App(){
     if(c.id==="loco") st.speedBoost=18;
     if(c.id==="medical") st.pop=Math.min(8600,st.pop+26);
     st.flags[`action_${c.id}`]=true; st.counters.actions++;
-    sound.play("confirm");
+    sound.play(c.id==="loco"?"steam":"confirm");
     say(`${c.short}: ${a.label}.`); setTick(t=>t+1);
   }
   function repair(c:Carriage){
     const st=g.current;
-    if(st.res.parts<8 && !sandboxRef.current){ say("Repair needs 8 parts. Forge more in Industrial."); setTick(t=>t+1); return; }
+    if(st.res.parts<8 && !sandboxRef.current){ sound.play("deny"); say("Repair needs 8 parts. Forge more in Industrial."); setTick(t=>t+1); return; }
     if(!sandboxRef.current) st.res.parts-=8; c.condition=clamp(c.condition+20);
     st.factions.guild=clamp(st.factions.guild+2);
     st.flags[`repair_${c.id}`]=true; st.counters.repairs++;
@@ -1037,12 +1061,13 @@ export default function App(){
   function buyUpgrade(c:Carriage,i:number){
     const st=g.current; const u=c.upgrades[i];
     if(u.bought) return;
-    if(st.res.parts<u.cost && !sandboxRef.current){ say(`${u.name} needs ${u.cost} parts.`); setTick(t=>t+1); return; }
+    if(st.res.parts<u.cost && !sandboxRef.current){ sound.play("deny"); say(`${u.name} needs ${u.cost} parts.`); setTick(t=>t+1); return; }
     if(!sandboxRef.current) st.res.parts-=u.cost; u.bought=true; st.counters.upgrades++;
     st.flags.upgrade_bought=true;
     if(c.id==="rear") st.factions.rear=clamp(st.factions.rear+6);
     if(c.id==="residential") st.factions.commons=clamp(st.factions.commons+5);
     if(c.id==="engineering") st.factions.guild=clamp(st.factions.guild+5);
+    sound.play("upgrade");
     say(`Built: ${u.name} (${c.short}).`); setTick(t=>t+1);
   }
   function setPower(c:Carriage,d:number){ c.power=clamp(c.power+d,0,3); sound.play("power"); setTick(t=>t+1); }
@@ -1053,6 +1078,7 @@ export default function App(){
     st.flags.policy_changed=true; st.flags[`policy_${key}`]=true;
     st.res.order=clamp(st.res.order-1);
     const pol=POLICIES.find(p=>p.key===key)!;
+    sound.play("decree");
     say(`Decree — ${pol.name}: ${pol.options.find(o=>o.id===id)!.label}.`);
     setTick(t=>t+1);
   }
@@ -1074,6 +1100,8 @@ export default function App(){
     const st=g.current; st.started=true;
     if(sandboxRef.current) applySandboxSustain(st,1,true);
     scene3dRef.current?.snapBehindPlayer(st.playerYaw);
+    sound.unlock();
+    sound.play("horn");
     say("Day 1 — You take command of the Meridian.");
     openChapterEvent(0,"intro"); setTick(t=>t+1);
   }
@@ -1086,14 +1114,18 @@ export default function App(){
   }
   function setThrottle(v:number){
     const st=g.current;
+    const wasStopped=st.throttle===0;
     if(v===0){
       if(st.throttle!==0){ st.resumeThrottle=st.throttle>0?st.throttle:1; st.stopLeft=STOP_AUTO_RESUME; }
       st.throttle=0;
+      sound.play("brake");
       say("Brakes applied — the Meridian glides to a halt. Auto-resume in 5:00.");
     } else {
       st.throttle=v; st.resumeThrottle=v; st.stopLeft=0;
+      if(wasStopped){ sound.play("horn"); }
+      sound.play("throttle");
     }
-    sound.play("power"); setTick(t=>t+1);
+    setTick(t=>t+1);
   }
   function walkToCarriage(i:number){
     const st=g.current;
@@ -1130,7 +1162,7 @@ export default function App(){
   const locoCar=s.carriages.find(c=>c.id==="loco")!;
   const CarIcon=CAR_ICON[near.id]||Package;
   const colabStatus=getColabStatus();
-  const camModeLabel=camMode==="follow"?"3RD PERSON":camMode==="exterior"?"EXTERIOR 3D":"3D CUTAWAY";
+  const camModeLabel=camMode==="follow"?"3RD PERSON":camMode==="exterior"?"EXTERIOR 3D":camMode==="cutaway"?"3D CUTAWAY":"FULL TRAIN";
   const defaultChoice=event?event.ev.choices.findIndex(c=>!(c.lockedFlag&&!s.flags[c.lockedFlag])):-1;
   const countdown=event?eventLeftRef.current:20;
   const paceKmh=Math.round((s.pace||0)*3600);
@@ -1142,7 +1174,7 @@ export default function App(){
         <section className="absolute inset-0">
           <div className="absolute inset-0 overflow-hidden bg-[#141d26]">
             <div ref={sceneHostRef} className="absolute inset-0 w-full h-full"
-              aria-label="3D third-person view of the Meridian. WASD walks relative to the camera. Drag to orbit, wheel to zoom. Space climbs ladders between decks. E talks or acts. V cycles camera views."/>
+              aria-label="3D third-person view of the Meridian. WASD walks relative to the camera. Drag to orbit, wheel to zoom. Space climbs ladders between decks. E talks or acts. V cycles camera views including Full Train Exterior."/>
             {s.started&&!s.over&&(
               <div className="absolute bottom-14 left-2 z-20 flex items-end gap-2 pointer-events-none">
                 <div className="grid grid-cols-3 gap-1 pointer-events-auto">
@@ -1520,20 +1552,21 @@ export default function App(){
         </div>
         <div className="pointer-events-auto flex items-center gap-1">
           {(()=>{const bh=getBiomeHud();return (
-            <button onClick={()=>{cycleBiome();setTick(t=>t+1);}} title="Current biome — transitions automatically as the train travels (click or press B to skip)"
+            <button onClick={()=>{sound.play("biome");cycleBiome();setTick(t=>t+1);}} title="Current biome — transitions automatically as the train travels (click or press B to skip)"
               className="flex items-center gap-1 rounded-full border border-white/15 bg-black/50 px-2 py-0.5 font-mono2 text-[10px] text-[#dbe6ee] backdrop-blur hover:border-[var(--amber)]">
               <span aria-hidden>{bh.icon}</span><span className="whitespace-nowrap">{bh.label}</span>
             </button>
           );})()}
           <button type="button" data-testid="hud-camera"
             onClick={()=>{
+              sound.play("camera");
               const next=scene3dRef.current?.cycleCameraMode();
               if(next){
                 setCamMode(next);
-                setFlash(`Camera: ${next==="follow"?"3rd-Person View":next==="exterior"?"Exterior 3D View":"3D Cutaway View"}`);
+                setFlash(`Camera: ${next==="follow"?"3rd-Person View":next==="exterior"?"Exterior 3D View":next==="cutaway"?"3D Cutaway View":"Full Train Exterior"}`);
               }
             }}
-            title="Cycle 3D camera view (V): 3rd-Person / Exterior 3D / 3D Cutaway"
+            title="Cycle 3D camera view (V): 3rd-Person / Exterior 3D / 3D Cutaway / Full Train Exterior"
             className="flex items-center gap-1 rounded-full border border-[var(--amber)]/50 bg-black/55 px-2 py-0.5 font-mono2 text-[10px] text-[#ffd9a0] backdrop-blur hover:border-[var(--amber)]">
             <Camera size={11} className="text-[var(--amber)]"/>
             <span className="whitespace-nowrap">{camModeLabel}</span>
@@ -1564,7 +1597,7 @@ export default function App(){
             <span className={`font-mono2 text-[11px] font-semibold ${s.health<25?"text-[var(--red)]":s.health<60?"text-[var(--amber)]":""}`}>{Math.round(s.health)}</span>
           </div>
           <button aria-label={drawer?"Close command drawer":"Open command drawer"} title="Command drawer (Tab)"
-            onClick={()=>setDrawer(d=>!d)}
+            onClick={()=>{sound.play("drawer");setDrawer(d=>!d);}}
             className={`flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-mono2 backdrop-blur ${drawer?"border-[var(--amber)] bg-[#241b0e] text-[var(--amber)]":"border-white/15 bg-black/60 hover:border-[var(--amber)]"}`}>
             <PanelRight size={13}/>
             {s.started&&s.phase==="objectives"?`${objectivesDone}/${chapter.objectives.length}`:"CMD"}
