@@ -28,11 +28,30 @@ export const deckBaseY = (floor: 0 | 1): number =>
 
 export type CameraMode = "follow" | "exterior" | "cutaway" | "fulltrain";
 
+export type LocoObjectId =
+  | "reactor_overdrive"
+  | "coolant_valve"
+  | "breaker_panel"
+  | "diagnostic_bench"
+  | "work_bench"
+  | "throttle_quadrant"
+  | "foghorn_pull"
+  | "headlight_switch"
+  | "tannoy_mic"
+  | "nav_map";
+
 export type ClickTarget3D =
   | { kind: "floor"; worldX: number; worldZ: number; floor: 0 | 1 }
   | { kind: "npc"; npcId: string }
   | { kind: "ladder"; carIdx: number }
-  | { kind: "action"; carIdx: number };
+  | { kind: "action"; carIdx: number }
+  | {
+      kind: "locoObj";
+      objId: LocoObjectId;
+      floor: 0 | 1;
+      worldX: number;
+      worldZ: number;
+    };
 
 export interface PromptAnchor3D {
   x: number;
@@ -97,10 +116,19 @@ export interface SceneSnapshot {
   sprinting: boolean;
   climb: { from: 0 | 1; to: 0 | 1; t: number; x: number } | null;
   throttleCur: number;
+  throttleTarget: number;
+  speedBoost: number;
+  headlightMode: 0 | 1 | 2;
+  locoValveSpinT: number;
+  locoHornPullT: number;
+  locoTannoyT: number;
+  locoScanT: number;
+  locoSparkT: number;
   steamT: number;
   muralFlag: boolean;
   nearCarIdx: number;
   nearNpcId: string | null;
+  nearLocoObjId: LocoObjectId | null;
   carriages: CarriageSnapshot[];
   npcs: NpcSnapshot[];
   totalPower: number;

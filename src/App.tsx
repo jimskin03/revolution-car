@@ -12,6 +12,7 @@ import { sound } from "./sound";
 import { cycleBiome, getBiomeHud } from "./biomes";
 import { MeridianScene3D } from "./game3d/MeridianScene3D";
 import { getColabStatus } from "./game3d/colabRegistry";
+import { LOCO_INTERACTABLES } from "./game3d/locoInterior3d";
 import {
   CAR_LEN,
   DOOR_HALF_Z,
@@ -22,6 +23,7 @@ import {
   worldToSimX,
   type CameraMode,
   type ClickTarget3D,
+  type LocoObjectId,
   type PromptAnchor3D,
   type SceneSnapshot,
 } from "./game3d/types3d";
@@ -279,6 +281,12 @@ interface GState{
   weather:Weather; weatherT:number; nextEventIn:number; log:string[]; time:number;
   throttle:number; throttleCur:number; resumeThrottle:number; stopLeft:number; steamT:number;
   health:number; // crew & passenger health, 0-100 (drains while stopped in normal mode)
+  headlightMode:0|1|2;
+  locoValveSpinT:number; locoValveCd:number;
+  locoHornPullT:number; locoHornDay:number;
+  locoTannoyT:number; locoTannoyCd:number;
+  locoScanT:number; locoSparkT:number;
+  pendingLocoObjId:LocoObjectId|null;
   counters:{actions:number;repairs:number;upgrades:number;talks:number};
 }
 function freshState():GState{
@@ -299,6 +307,12 @@ function freshState():GState{
     log:["Day 1 — You take command of the Meridian."],time:0,
     throttle:1,throttleCur:1,resumeThrottle:1,stopLeft:0,steamT:0,
     health:100,
+    headlightMode:0,
+    locoValveSpinT:0,locoValveCd:0,
+    locoHornPullT:0,locoHornDay:-1,
+    locoTannoyT:0,locoTannoyCd:0,
+    locoScanT:0,locoSparkT:0,
+    pendingLocoObjId:null,
     counters:{actions:0,repairs:0,upgrades:0,talks:0},
   };
 }
@@ -545,16 +559,35 @@ export default function App(){
   const stageRef=useRef<HTMLDivElement|null>(null);
   drawerToggleRef.current=()=>setDrawer(d=>!d);
   const onSceneClickRef=useRef<(target:ClickTarget3D)=>void>(()=>{});
+  const interactLocoObjRef=useRef<(objId:LocoObjectId)=>void>(()=>{});
+  const findNearLocoObj=(st:GState)=>{
+    const nearCarIdx=clamp(Math.floor(st.playerX/CAR_W),0,st.carriages.length-1);
+    if(nearCarIdx!==9) return null;
+    const pwx=simToWorldX(st.playerX);
+    const baseX=9*CAR_LEN;
+    let best:typeof LOCO_INTERACTABLES[number]|null=null;
+    let bestD=2.8;
+    for(const item of LOCO_INTERACTABLES){
+      if(item.floor!==st.floor) continue;
+      const d=Math.hypot(baseX+item.localX-pwx,item.localZ-st.playerZ);
+      if(d<bestD){ bestD=d; best=item; }
+    }
+    return best;
+  };
   const makeSnapshot=(st:GState):SceneSnapshot=>{
     const nearCarIdx=clamp(Math.floor(st.playerX/CAR_W),0,st.carriages.length-1);
     const nearNpc=st.npcs
       .filter(n=>n.floor===st.floor && Math.hypot(simToWorldX(n.x-st.playerX),n.z-st.playerZ)<2.6)
       .sort((a,b)=>Math.hypot(simToWorldX(a.x-st.playerX),a.z-st.playerZ)-Math.hypot(simToWorldX(b.x-st.playerX),b.z-st.playerZ))[0];
+    const nearLoco=findNearLocoObj(st);
     return {
       started:st.started,paused:st.paused,over:st.over,time:st.time,distance:st.distance,weather:st.weather,
       playerX:st.playerX,playerZ:st.playerZ,playerYaw:st.playerYaw,floor:st.floor,walking:st.walking,sprinting:st.sprinting,
-      climb:st.climb,throttleCur:st.throttleCur,steamT:st.steamT,muralFlag:!!st.flags.mural,
-      nearCarIdx,nearNpcId:nearNpc?.id??null,
+      climb:st.climb,throttleCur:st.throttleCur,throttleTarget:st.throttle,speedBoost:st.speedBoost,
+      headlightMode:st.headlightMode,locoValveSpinT:st.locoValveSpinT,locoHornPullT:st.locoHornPullT,
+      locoTannoyT:st.locoTannoyT,locoScanT:st.locoScanT,locoSparkT:st.locoSparkT,
+      steamT:st.steamT,muralFlag:!!st.flags.mural,
+      nearCarIdx,nearNpcId:nearNpc?.id??null,nearLocoObjId:nearLoco?.id??null,
       totalPower:st.carriages.reduce((a,c)=>a+c.power,0),
       carriages:st.carriages.map(c=>({id:c.id,short:c.short,condition:c.condition,power:c.power,color:c.color,glow:c.glow,upgradesBought:c.upgrades.map(u=>u.bought)})),
       npcs:st.npcs.map(n=>({id:n.id,name:n.name,role:n.role,car:n.car,floor:n.floor,x:n.x,z:n.z,dir:n.dir,pauseT:n.pauseT,phase:n.phase,coat:n.coat,skin:n.skin,hair:n.hair,hairStyle:n.hairStyle,leader:n.leader})),
@@ -649,13 +682,20 @@ export default function App(){
       const dialogueBusy=!!dialogueRef.current;
       if(s.started && !s.paused && !s.over && !dialogueBusy){
         s.time+=dt;
+        if(s.locoValveSpinT>0) s.locoValveSpinT=Math.max(0,s.locoValveSpinT-dt);
+        if(s.locoValveCd>0) s.locoValveCd=Math.max(0,s.locoValveCd-dt);
+        if(s.locoHornPullT>0) s.locoHornPullT=Math.max(0,s.locoHornPullT-dt);
+        if(s.locoTannoyT>0) s.locoTannoyT=Math.max(0,s.locoTannoyT-dt);
+        if(s.locoTannoyCd>0) s.locoTannoyCd=Math.max(0,s.locoTannoyCd-dt);
+        if(s.locoScanT>0) s.locoScanT=Math.max(0,s.locoScanT-dt);
+        if(s.locoSparkT>0) s.locoSparkT=Math.max(0,s.locoSparkT-dt);
         /* 3D camera-relative movement (WASD / Arrows / Shift sprint) */
         const fwdIn=(keys.current["w"]||keys.current["arrowup"]||keys.current["fwd"]?1:0)-(keys.current["s"]||keys.current["arrowdown"]||keys.current["back"]?1:0);
         const rightIn=(keys.current["d"]||keys.current["arrowright"]||keys.current["right"]?1:0)-(keys.current["a"]||keys.current["arrowleft"]||keys.current["left"]?1:0);
         const sprint=!!(keys.current["shift"]||keys.current["run"]);
         const hasManual=fwdIn!==0||rightIn!==0;
         if(hasManual){
-          s.targetX=null; s.targetZ=null; s.targetFloor=null; s.pendingClimb=null; s.pendingNpcId=null;
+          s.targetX=null; s.targetZ=null; s.targetFloor=null; s.pendingClimb=null; s.pendingNpcId=null; s.pendingLocoObjId=null;
         }
         let vx=0, vz=0;
         if(!s.climb){
@@ -686,13 +726,16 @@ export default function App(){
             const dx=txW-simToWorldX(s.playerX);
             const dz=tzW-s.playerZ;
             const dist=Math.hypot(dx,dz);
-            const stopDist=s.pendingNpcId?1.45:0.35;
+            const stopDist=s.pendingNpcId?1.45:s.pendingLocoObjId?0.75:0.35;
             if(dist<stopDist){
               const pending=s.pendingNpcId;
-              s.targetX=null; s.targetZ=null; s.targetFloor=null; s.pendingNpcId=null;
+              const pendingLoco=s.pendingLocoObjId;
+              s.targetX=null; s.targetZ=null; s.targetFloor=null; s.pendingNpcId=null; s.pendingLocoObjId=null;
               if(pending){
                 const npc=s.npcs.find(n=>n.id===pending && n.floor===s.floor);
                 if(npc){ openDialogue(npc); }
+              } else if(pendingLoco){
+                interactLocoObjRef.current(pendingLoco);
               }
             } else {
               vx=dx/dist; vz=dz/dist;
@@ -961,8 +1004,155 @@ export default function App(){
   const nearNpc=s.npcs
     .filter(n=>n.floor===s.floor && Math.hypot(simToWorldX(n.x-s.playerX),n.z-s.playerZ)<2.6)
     .sort((a,b)=>Math.hypot(simToWorldX(a.x-s.playerX),a.z-s.playerZ)-Math.hypot(simToWorldX(b.x-s.playerX),b.z-s.playerZ))[0];
+  const nearLocoObj=findNearLocoObj(s);
+  const dNearNpc=nearNpc?Math.hypot(simToWorldX(nearNpc.x-s.playerX),nearNpc.z-s.playerZ):Infinity;
+  const dNearLoco=nearLocoObj?Math.hypot(9*CAR_LEN+nearLocoObj.localX-simToWorldX(s.playerX),nearLocoObj.localZ-s.playerZ):Infinity;
+  const activePromptLocoObj=nearLocoObj&&dNearLoco<=dNearNpc?nearLocoObj:null;
   const chapter=CHAPTERS[Math.min(s.chapterIdx,4)];
   const objectivesDone=chapter.objectives.filter(o=>o.check(s)).length;
+
+  function interactLocoObj(objId:LocoObjectId){
+    const st=g.current;
+    if(!st.started||st.over||dialogueRef.current) return;
+    const loco=st.carriages.find(c=>c.id==="loco");
+    if(!loco) return;
+    switch(objId){
+      case "reactor_overdrive":
+        runAction(loco);
+        if(st.speedBoost>0) sound.play("horn");
+        return;
+      case "coolant_valve": {
+        if(st.locoValveCd>0){
+          sound.play("deny");
+          say(`Cryo-coolant manifold recharging (${Math.ceil(st.locoValveCd)}s).`);
+          setTick(t=>t+1);
+          return;
+        }
+        if(st.res.water<2 && !sandboxRef.current){
+          sound.play("deny");
+          say("Coolant flush requires 2 water.");
+          setTick(t=>t+1);
+          return;
+        }
+        if(!sandboxRef.current) st.res.water=clamp(st.res.water-2);
+        st.locoValveSpinT=2.6;
+        st.locoValveCd=12;
+        loco.condition=clamp(loco.condition+6);
+        st.res.heat=clamp(st.res.heat+4);
+        st.flags.action_loco=true;
+        st.counters.actions++;
+        sound.play("steam");
+        sound.play("repair");
+        say("Cryo-coolant flushed — reactor stabilized (+6% core, +4 heat).");
+        setTick(t=>t+1);
+        return;
+      }
+      case "breaker_panel": {
+        const tp=st.carriages.reduce((a,c)=>a+c.power,0);
+        if(tp>16 && !sandboxRef.current){
+          let excess=tp-16;
+          for(let i=0;i<st.carriages.length && excess>0;i++){
+            const c=st.carriages[i];
+            if(c.id==="loco"||c.power<=0) continue;
+            const take=Math.min(c.power,excess);
+            c.power-=take; excess-=take;
+          }
+          sound.play("power");
+          say("Master Breakers tripped — shed excess load down to 16/16.");
+        } else {
+          sound.play("power");
+          sound.play("drawer");
+          setTab("car");
+          setDrawer(true);
+          say("Grid Master Breakers — allocate power across the train.");
+        }
+        setTick(t=>t+1);
+        return;
+      }
+      case "diagnostic_bench": {
+        st.locoScanT=3.2;
+        sound.play("confirm");
+        if(loco.condition<95 && (st.res.parts>=4 || sandboxRef.current)){
+          if(!sandboxRef.current) st.res.parts-=4;
+          loco.condition=clamp(loco.condition+8);
+          st.flags.repair_loco=true;
+          st.counters.repairs++;
+          say(`50 Hz Core tuned (+8% integrity) — now ${Math.round(loco.condition)}%.`);
+        } else {
+          const hz=loco.condition<50?"47.2–52.8 Hz (DRIFT)":"50.0 Hz (NOMINAL)";
+          const tp=st.carriages.reduce((a,c)=>a+c.power,0);
+          say(`Diagnostics: ${hz} · Core ${Math.round(loco.condition)}% · Load ${tp}/16 · ${Math.round((st.pace||0)*3600)} km/h.`);
+        }
+        setTick(t=>t+1);
+        return;
+      }
+      case "work_bench": {
+        const before=loco.condition;
+        repair(loco);
+        if(loco.condition>before) st.locoSparkT=1.8;
+        return;
+      }
+      case "throttle_quadrant": {
+        const seq=[0,0.45,1,1.65];
+        const curIdx=seq.findIndex(v=>Math.abs(v-st.throttle)<0.05);
+        const next=seq[(curIdx+1)%seq.length];
+        setThrottle(next);
+        if(next>0){
+          const lbl=next<0.8?"SLOW":next>1.2?"FAST":"1× CRUISE";
+          say(`Master Throttle set to ${lbl}.`);
+        }
+        return;
+      }
+      case "foghorn_pull": {
+        st.locoHornPullT=1.6;
+        sound.play("horn");
+        if(st.locoHornDay!==st.day){
+          st.locoHornDay=st.day;
+          st.res.morale=clamp(st.res.morale+1);
+          say("The Eternal Engine foghorn thunders across the frozen line (+1 morale).");
+        } else {
+          say("The Eternal Engine foghorn thunders across the frozen line.");
+        }
+        setTick(t=>t+1);
+        return;
+      }
+      case "headlight_switch": {
+        st.headlightMode=((st.headlightMode+1)%3) as 0|1|2;
+        sound.play("power");
+        const modeName=st.headlightMode===0?"STANDARD":st.headlightMode===1?"HIGH BEAM":"AMBER FOG";
+        say(`Prow Searchlights: ${modeName}.`);
+        setTick(t=>t+1);
+        return;
+      }
+      case "tannoy_mic": {
+        if(st.locoTannoyCd>0){
+          sound.play("deny");
+          say(`PA Broadcast cooling down (${Math.ceil(st.locoTannoyCd)}s).`);
+          setTick(t=>t+1);
+          return;
+        }
+        st.locoTannoyT=5.5;
+        st.locoTannoyCd=20;
+        st.res.morale=clamp(st.res.morale+3);
+        st.res.order=clamp(st.res.order+2);
+        sound.play("alert");
+        sound.play("confirm");
+        say("Bridge PA: “Hold steady, Meridian. The Engine endures.” (+3 morale, +2 order).");
+        setTick(t=>t+1);
+        return;
+      }
+      case "nav_map": {
+        st.locoScanT=3.0;
+        sound.play("biome");
+        const bh=getBiomeHud();
+        const spur=st.flags.talk_ilya?" Ilya's hidden spur flashes faint amber.":" Faint unmapped spur line visible near the pass.";
+        say(`4,100 km Loop: ${st.distance.toFixed(1)}/${GOAL_KM} km · ${bh.label} · ${weatherInfo.temp}.${spur}`);
+        setTick(t=>t+1);
+        return;
+      }
+    }
+  }
+  interactLocoObjRef.current=interactLocoObj;
 
   onSceneClickRef.current=(target:ClickTarget3D)=>{
     const st=g.current;
@@ -975,8 +1165,25 @@ export default function App(){
       } else {
         st.targetX=npc.x; st.targetZ=npc.z; st.targetFloor=npc.floor;
         st.pendingClimb=npc.floor!==st.floor?npc.floor:null;
-        st.pendingNpcId=npc.id;
+        st.pendingNpcId=npc.id; st.pendingLocoObjId=null;
         say(`Walking to ${npc.name}…`); setTick(t=>t+1);
+      }
+      return;
+    }
+    if(target.kind==="locoObj"){
+      const spec=LOCO_INTERACTABLES.find(o=>o.id===target.objId);
+      if(!spec) return;
+      const dist=Math.hypot(9*CAR_LEN+spec.localX-simToWorldX(st.playerX),spec.localZ-st.playerZ);
+      if(spec.floor===st.floor && dist<2.8){
+        interactLocoObj(spec.id);
+      } else {
+        st.targetX=worldToSimX(9*CAR_LEN+spec.standX);
+        st.targetZ=spec.standZ;
+        st.targetFloor=spec.floor;
+        st.pendingClimb=spec.floor!==st.floor?spec.floor:null;
+        st.pendingNpcId=null;
+        st.pendingLocoObjId=spec.id;
+        say(`Walking to ${spec.label}…`); setTick(t=>t+1);
       }
       return;
     }
@@ -989,7 +1196,7 @@ export default function App(){
       if(car && target.carIdx===clamp(Math.floor(st.playerX/CAR_W),0,st.carriages.length-1)){
         runAction(car);
       } else if(car) {
-        st.targetX=(target.carIdx+0.5)*CAR_W; st.targetZ=-0.6; st.targetFloor=0; st.pendingNpcId=null;
+        st.targetX=(target.carIdx+0.5)*CAR_W; st.targetZ=-0.6; st.targetFloor=0; st.pendingNpcId=null; st.pendingLocoObjId=null;
         setTick(t=>t+1);
       }
       return;
@@ -998,7 +1205,7 @@ export default function App(){
     st.targetZ=clamp(target.worldZ,-WALK_HALF_Z,WALK_HALF_Z);
     st.targetFloor=target.floor;
     st.pendingClimb=target.floor!==st.floor?target.floor:null;
-    st.pendingNpcId=null;
+    st.pendingNpcId=null; st.pendingLocoObjId=null;
     setTick(t=>t+1);
   };
 
@@ -1013,10 +1220,10 @@ export default function App(){
     const lxW=ladderWorldX(i);
     if(Math.hypot(simToWorldX(st.playerX)-lxW,st.playerZ-LADDER_Z)<1.75){
       st.climb={from:st.floor,to,t:0,x:worldToSimX(lxW)};
-      st.targetX=null; st.targetZ=null; st.pendingClimb=null;
+      st.targetX=null; st.targetZ=null; st.pendingClimb=null; st.pendingLocoObjId=null;
       setTick(t=>t+1);
     } else {
-      st.pendingClimb=to; st.targetFloor=to; st.pendingNpcId=null;
+      st.pendingClimb=to; st.targetFloor=to; st.pendingNpcId=null; st.pendingLocoObjId=null;
       say("Heading for the ladder…"); setTick(t=>t+1);
     }
   }
@@ -1025,6 +1232,10 @@ export default function App(){
     if(!st.started||st.over||dialogueRef.current) return;
     const npc=st.npcs.filter(n=>n.floor===st.floor&&Math.hypot(simToWorldX(n.x-st.playerX),n.z-st.playerZ)<2.6)
       .sort((a,b)=>Math.hypot(simToWorldX(a.x-st.playerX),a.z-st.playerZ)-Math.hypot(simToWorldX(b.x-st.playerX),b.z-st.playerZ))[0];
+    const locoObj=findNearLocoObj(st);
+    const dN=npc?Math.hypot(simToWorldX(npc.x-st.playerX),npc.z-st.playerZ):Infinity;
+    const dL=locoObj?Math.hypot(9*CAR_LEN+locoObj.localX-simToWorldX(st.playerX),locoObj.localZ-st.playerZ):Infinity;
+    if(locoObj && dL<=dN){ interactLocoObj(locoObj.id); return; }
     if(npc){ openDialogue(npc); return; }
     const i=clamp(Math.floor(st.playerX/CAR_W),0,st.carriages.length-1);
     runAction(st.carriages[i]);
@@ -1634,7 +1845,7 @@ export default function App(){
             style={{display:"none"}}
             className="absolute z-20 max-w-[230px] -translate-x-1/2 -translate-y-full truncate rounded-full border border-[var(--amber)]/75 bg-black/75 px-2.5 py-1 text-[12px] text-[#ffd9a0] shadow-lg backdrop-blur hover:bg-[#1f160a]">
             <span className="mr-1 font-mono2 text-[10px] text-[var(--amber)]">[E]</span>
-            {nearNpc?`Talk · ${nearNpc.name.split(" ")[0]}`:near.action.label}
+            {activePromptLocoObj?activePromptLocoObj.label:nearNpc?`Talk · ${nearNpc.name.split(" ")[0]}`:near.action.label}
           </button>
           <button ref={ladderBtnRef} onClick={()=>tryClimb(s.floor===0?1:0)}
             style={{display:"none"}}
