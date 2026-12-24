@@ -33,10 +33,11 @@ app = FastAPI(title="The Last Meridian — Colab GPU Worker")
 
 
 class BakeRequest(BaseModel):
-    job: str  # "carriages" | "characters" | "biomes" | "all"
+    job: str  # "carriages" | "characters" | "continents" | "biomes" | "all"
     samples: int = 96
     bake_res: int = 1024
     only: Optional[str] = None
+    skip_panoramas: bool = False
 
 
 def verify_token(authorization: Optional[str] = Header(default=None)) -> None:
@@ -88,8 +89,11 @@ def bake(req: BakeRequest) -> dict:
         logs["carriages"] = run_blender("build_3d_carriages.py", base + only_args)
     if req.job in ("characters", "all"):
         logs["characters"] = run_blender("build_3d_characters.py", base + only_args)
-    if req.job in ("biomes", "all"):
-        logs["biomes"] = run_blender("build_3d_biomes.py", ["--samples", str(req.samples), "--bake-res", str(min(req.bake_res, 512))])
+    if req.job in ("continents", "biomes", "all"):
+        biome_args = ["--samples", str(req.samples), "--bake-res", str(min(req.bake_res, 512))] + only_args
+        if req.skip_panoramas:
+            biome_args.append("--skip-panoramas")
+        logs["continents"] = run_blender("build_3d_biomes.py", biome_args)
     if not logs:
         raise HTTPException(status_code=400, detail=f"Unknown job: {req.job}")
     return {"ok": True, "job": req.job, "logs": logs}
@@ -100,8 +104,14 @@ def bundle() -> StreamingResponse:
     if not MODELS_3D_DIR.exists():
         raise HTTPException(status_code=404, detail="models/3d does not exist yet")
     buf = io.BytesIO()
+    biomes_png_dir = REPO_ROOT / "public" / "assets" / "biomes"
+    if not biomes_png_dir.exists():
+        biomes_png_dir = REPO_ROOT / "assets" / "biomes"
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         tar.add(MODELS_3D_DIR, arcname="3d")
+        if biomes_png_dir.exists():
+            for png in sorted(biomes_png_dir.glob("*.png")):
+                tar.add(png, arcname=f"biomes_png/{png.name}")
     buf.seek(0)
     return StreamingResponse(
         buf,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Pull freshly baked 3D GPU assets (models/3d/) from a running Google Colab tunnel.
+# Pull freshly baked 3D GPU assets (models/3d/ + continent panorama PNGs) from a running Google Colab tunnel.
 # Usage:
 #   bash scripts/pull_colab_assets.sh https://your-tunnel.trycloudflare.com [OPTIONAL_BEARER_TOKEN]
 
@@ -21,18 +21,30 @@ if [[ -n "$TOKEN" ]]; then
   AUTH_ARGS=(-H "Authorization: Bearer $TOKEN")
 fi
 
-echo "[1/3] Checking Colab GPU worker health at $URL/health ..."
+echo "[1/4] Checking Colab GPU worker health at $URL/health ..."
 curl -fsSL "${AUTH_ARGS[@]}" "$URL/health"
 echo ""
 
-echo "[2/3] Downloading baked 3D bundle from $URL/bundle.tar.gz ..."
+echo "[2/4] Downloading baked 3D + continent panorama bundle from $URL/bundle.tar.gz ..."
 TMP_TAR="$(mktemp /tmp/meridian-models-3d.XXXXXX.tar.gz)"
-trap 'rm -f "$TMP_TAR"' EXIT
+TMP_EXTRACT="$(mktemp -d /tmp/meridian-extract.XXXXXX)"
+trap 'rm -rf "$TMP_TAR" "$TMP_EXTRACT"' EXIT
 curl -fsSL "${AUTH_ARGS[@]}" -o "$TMP_TAR" "$URL/bundle.tar.gz"
 
-echo "[3/3] Extracting into $TARGET_DIR/3d ..."
+echo "[3/4] Extracting models/3d/ into $TARGET_DIR/3d ..."
 mkdir -p "$TARGET_DIR"
-tar -xzf "$TMP_TAR" -C "$TARGET_DIR"
+tar -xzf "$TMP_TAR" -C "$TMP_EXTRACT"
+if [[ -d "$TMP_EXTRACT/3d" ]]; then
+  rm -rf "$TARGET_DIR/3d"
+  cp -a "$TMP_EXTRACT/3d" "$TARGET_DIR/3d"
+fi
+
+echo "[4/4] Syncing any Cycles-rendered continent panoramas into public/assets/biomes & assets/biomes ..."
+if [[ -d "$TMP_EXTRACT/biomes_png" ]]; then
+  mkdir -p "$REPO_ROOT/public/assets/biomes" "$REPO_ROOT/assets/biomes"
+  cp -f "$TMP_EXTRACT/biomes_png/"*.png "$REPO_ROOT/public/assets/biomes/" 2>/dev/null || true
+  cp -f "$TMP_EXTRACT/biomes_png/"*.png "$REPO_ROOT/assets/biomes/" 2>/dev/null || true
+fi
 
 echo "Done! Current models/3d/manifest.json:"
 cat "$TARGET_DIR/3d/manifest.json"

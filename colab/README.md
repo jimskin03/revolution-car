@@ -10,7 +10,7 @@ The live Three.js game reads `./models/3d/manifest.json` on boot via [`colabRegi
 2. Run Cells **1–5** to install Blender 4.3 LTS, verify OptiX/CUDA detection, and bake:
    - `models/3d/carriages/*.glb` (all 10 super-gauge v2 Snowpiercer carriages with separable `Wall_PosZ`, `Wall_NegZ`, `Roof_Shell` nodes, tumblehome eaves, dorsal spine, wedge locomotive prow & V-plow; registers `"carriageVersion": 2`)
    - `models/3d/characters/*.glb` (v2 realistic 19-bone humanoid rigs for Commander + 16 named NPCs with sculpted anatomy, facial details, layered greatcoats, role gear, and `Idle`, `Walk`, `Run`, `Climb` NLA tracks; registers `"characterVersion": 2`)
-   - `models/3d/biomes/*.glb` (`pine_cluster`, `alpine_peak`, `ruined_tower`, `ice_spire`)
+   - `models/3d/biomes/landmark_*.glb` (all 7 continent landmarks: `europe`, `asia`, `africa`, `north_america`, `south_america`, `oceania`, `antarctica`, plus optional Cycles GPU widescreen horizon panoramas in `public/assets/biomes/<continent>-far.png`; registers `"biomeVersion": 2`)
    - `models/3d/manifest.json`
 3. Pull the outputs back into this repository using either:
    - **Option A (Offline Download):** Run Cell **6A** to download `meridian-models-3d.zip` and extract into `models/3d/`, or commit and push directly from Colab.

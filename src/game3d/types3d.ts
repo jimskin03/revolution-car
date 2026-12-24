@@ -66,6 +66,7 @@ export interface ColabManifest {
   version: number;
   carriageVersion?: number;
   characterVersion?: number;
+  biomeVersion?: number;
   generatedBy: string;
   carriages: string[];
   characters: string[];
