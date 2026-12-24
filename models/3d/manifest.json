@@ -35,7 +35,15 @@
   "biomes": [
     "alpine_peak",
     "ice_spire",
+    "landmark_africa",
+    "landmark_antarctica",
+    "landmark_asia",
+    "landmark_europe",
+    "landmark_north_america",
+    "landmark_oceania",
+    "landmark_south_america",
     "pine_cluster",
     "ruined_tower"
-  ]
+  ],
+  "biomeVersion": 2
 }
