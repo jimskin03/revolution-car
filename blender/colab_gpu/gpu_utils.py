@@ -274,6 +274,30 @@ def update_manifest(
     MANIFEST_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def _panorama_is_black(path: Path, threshold: float = 0.01) -> tuple:
+    """Return (is_black, mean_brightness) for a saved panorama PNG."""
+    try:
+        img = bpy.data.images.load(str(path), check_existing=False)
+    except Exception as exc:
+        print(f"[Panorama] Could not read {path} ({exc})", flush=True)
+        return True, 0.0
+    try:
+        px = img.pixels[:]
+        n = len(px) // 4
+        if n == 0:
+            return True, 0.0
+        step = max(1, n // 40000)
+        total = 0.0
+        count = 0
+        for i in range(0, n, step):
+            total += px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]
+            count += 3
+        mean = total / max(1, count)
+        return mean < threshold, mean
+    finally:
+        bpy.data.images.remove(img)
+
+
 def render_continent_panorama_gpu(
     out_paths: List[Path],
     sky_top: tuple = (0.04, 0.08, 0.16),
@@ -370,8 +394,42 @@ def render_continent_panorama_gpu(
     primary = Path(out_paths[0])
     primary.parent.mkdir(parents=True, exist_ok=True)
     scene.render.filepath = str(primary)
-    try:
+
+    prev_denoise = scene.cycles.use_denoising
+    prev_denoiser = scene.cycles.denoiser
+    prev_persistent = scene.render.use_persistent_data
+    prev_device = scene.cycles.device
+
+    def _render_checked(label: str) -> bool:
         bpy.ops.render.render(write_still=True)
+        black, mean = _panorama_is_black(primary)
+        print(
+            f"[Panorama] {label}: {primary.name} mean brightness {mean:.4f}"
+            + (" -> BLACK frame" if black else " -> ok"),
+            flush=True,
+        )
+        return not black
+
+    try:
+        # The Colab T4 (Cycles OptiX) saved fully black panorama frames with the
+        # default GPU settings, while the same scene renders correctly on CPU.
+        # Render the panorama without denoising / persistent data first, then fall
+        # back to CPU if the saved frame is still black.
+        scene.cycles.use_denoising = False
+        scene.render.use_persistent_data = False
+        ok = _render_checked(f"GPU ({scene.cycles.device})")
+        if not ok and scene.cycles.device != "CPU":
+            scene.cycles.device = "CPU"
+            ok = _render_checked("CPU fallback")
+        if not ok:
+            scene.cycles.use_denoising = prev_denoise
+            try:
+                scene.cycles.denoiser = "OPENIMAGEDENOISE"
+            except Exception:
+                pass
+            ok = _render_checked("CPU + OIDN fallback")
+        if not ok:
+            print("[Panorama] WARNING: panorama is still black after fallbacks.", flush=True)
         print(f"[Panorama] Rendered {primary} ({width}x{height}, {samples} spp)", flush=True)
         for extra in out_paths[1:]:
             ep = Path(extra)
@@ -382,6 +440,10 @@ def render_continent_panorama_gpu(
         print(f"[Panorama] Render skipped ({exc})", flush=True)
     finally:
         scene.cycles.samples = prev_samples
+        scene.cycles.use_denoising = prev_denoise
+        scene.cycles.denoiser = prev_denoiser
+        scene.render.use_persistent_data = prev_persistent
+        scene.cycles.device = prev_device
 
 
 def parse_script_args() -> List[str]:
