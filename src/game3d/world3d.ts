@@ -371,6 +371,40 @@ export class World3D {
       void loadColabBiomeProp(entry.asset).then((gltf) => {
         if (!gltf || this.colabGltfAttached.has(entry.asset)) return;
         this.colabGltfAttached.add(entry.asset);
+        const palette: Record<string, { color: number; transparent?: boolean; opacity?: number }> = {
+          pine_bark: { color: 0x3d2b1f },
+          pine_needles: { color: 0x213c31 },
+          pine_snow: { color: 0xdce8f0 },
+          peak_rock: { color: 0x4b5d69 },
+          peak_snow: { color: 0xe2ecf4 },
+          ruin_conc: { color: 0x46494c },
+          ruin_rust: { color: 0x5e3c2a },
+          spire_ice: { color: 0x8ed4eb, transparent: true, opacity: 0.84 },
+        };
+        gltf.scene.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            if (!m || !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) continue;
+            const sm = m as THREE.MeshStandardMaterial;
+            if (sm.map) {
+              sm.aoMap = sm.map;
+              sm.aoMap.channel = 0;
+              sm.aoMapIntensity = 0.75;
+              sm.map = null;
+            }
+            const spec = palette[sm.name];
+            if (spec) {
+              sm.color.setHex(spec.color);
+              if (spec.transparent) {
+                sm.transparent = true;
+                sm.opacity = spec.opacity ?? 0.84;
+              }
+            }
+            sm.needsUpdate = true;
+          }
+        });
         const box = new THREE.Box3().setFromObject(gltf.scene);
         const sz = new THREE.Vector3();
         box.getSize(sz);

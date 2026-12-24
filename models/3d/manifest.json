@@ -1,7 +1,41 @@
 {
   "version": 1,
-  "generatedBy": "builtin-hybrid",
-  "carriages": [],
-  "characters": [],
-  "biomes": []
+  "generatedBy": "colab-cycles-optix",
+  "carriages": [
+    "agri",
+    "engineering",
+    "exec",
+    "industrial",
+    "loco",
+    "medical",
+    "rear",
+    "residential",
+    "security",
+    "water"
+  ],
+  "characters": [
+    "amara",
+    "ana",
+    "boris",
+    "commander",
+    "dara",
+    "ilya",
+    "juno",
+    "kenji",
+    "lucia",
+    "mara",
+    "nia",
+    "priya",
+    "roxy",
+    "sef",
+    "tomas",
+    "voss",
+    "yusuf"
+  ],
+  "biomes": [
+    "alpine_peak",
+    "ice_spire",
+    "pine_cluster",
+    "ruined_tower"
+  ]
 }

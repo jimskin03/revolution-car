@@ -50,26 +50,24 @@ interface SteamPuff {
   phase: number;
 }
 
-function makeFloorLabel(text: string): THREE.Sprite {
+function makeLintelPlaqueTex(text: string): THREE.CanvasTexture {
   const cv = document.createElement("canvas");
   cv.width = 256;
   cv.height = 64;
   const ctx = cv.getContext("2d")!;
-  ctx.fillStyle = "rgba(11, 15, 20, 0.88)";
-  ctx.fillRect(8, 8, 240, 48);
+  ctx.fillStyle = "rgba(11, 15, 20, 0.92)";
+  ctx.fillRect(6, 8, 244, 48);
   ctx.strokeStyle = "#c9a86a";
   ctx.lineWidth = 3;
-  ctx.strokeRect(8, 8, 240, 48);
+  ctx.strokeRect(6, 8, 244, 48);
   ctx.fillStyle = "#ffe0a0";
-  ctx.font = "700 28px 'IBM Plex Mono', monospace";
+  ctx.font = "700 26px 'IBM Plex Mono', monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, 128, 33);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
-  sp.scale.set(2.2, 0.55, 1);
-  return sp;
+  return tex;
 }
 
 function makeChalkboard(): THREE.Mesh {
@@ -248,10 +246,14 @@ export class Train3D {
       metalness: 0.16,
     });
 
+    // Separate procedural shell group so Colab GPU-baked GLB replaces structural geometry cleanly (zero Z-fighting)
+    const procShellGroup = new THREE.Group();
+    group.add(procShellGroup);
+
     // 1. Chassis & bogies + 4 spinning steel wheelsets
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(CAR_LEN - 0.1, 0.32, CAR_HALF_W * 1.96), this.steelDark);
     chassis.position.set(CAR_LEN * 0.5, 0.04, 0);
-    group.add(chassis);
+    procShellGroup.add(chassis);
 
     const wheels: THREE.Object3D[] = [];
     const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.16, 16);
@@ -285,12 +287,6 @@ export class Train3D {
 
     // Inter-carriage bellows & coupling hoses at right junction (except loco nose)
     if (idx < total - 1) {
-      const bellows = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 5.1, 2.3),
-        new THREE.MeshStandardMaterial({ color: 0x121519, roughness: 0.95 })
-      );
-      bellows.position.set(CAR_LEN, 2.85, 0);
-      // Hollow look via top/side rim around doorway
       const bTop = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.35, 2.5), this.steelDark);
       bTop.position.set(CAR_LEN, 5.38, 0);
       const bL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 5.2, 0.25), this.steelDark);
@@ -298,20 +294,19 @@ export class Train3D {
       const bR = bL.clone();
       bR.position.z = 1.18;
       group.add(bTop, bL, bR);
-      bellows.visible = false;
     }
 
     // 2. Lower deck floor + central runner grate + clickable collider
     const loFloor = new THREE.Mesh(new THREE.BoxGeometry(CAR_LEN - 0.12, 0.12, CAR_HALF_W * 1.96), floorMat);
     loFloor.position.set(CAR_LEN * 0.5, LOWER_Y - 0.06, 0);
-    group.add(loFloor);
+    procShellGroup.add(loFloor);
 
     const loRunner = new THREE.Mesh(new THREE.BoxGeometry(CAR_LEN - 0.3, 0.02, 1.8), this.grateMat);
-    loRunner.position.set(CAR_LEN * 0.5, LOWER_Y + 0.01, 0);
+    loRunner.position.set(CAR_LEN * 0.5, LOWER_Y + 0.022, 0);
     group.add(loRunner);
     for (const tz of [-0.90, 0.90]) {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(CAR_LEN - 0.3, 0.025, 0.06), this.brassMat);
-      strip.position.set(CAR_LEN * 0.5, LOWER_Y + 0.014, tz);
+      strip.position.set(CAR_LEN * 0.5, LOWER_Y + 0.026, tz);
       group.add(strip);
     }
 
@@ -319,7 +314,7 @@ export class Train3D {
       new THREE.PlaneGeometry(CAR_LEN - 0.2, 2.45).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ visible: false })
     );
-    loHit.position.set(CAR_LEN * 0.5, LOWER_Y + 0.02, 0);
+    loHit.position.set(CAR_LEN * 0.5, LOWER_Y + 0.03, 0);
     loHit.userData = { clickKind: "floor", floor: 0, carIdx: idx };
     group.add(loHit);
     this.pickMeshes.push(loHit);
@@ -328,30 +323,26 @@ export class Train3D {
     const lx = ladderLocalX(idx);
     const hatchHalfX = 0.65;
     const upY = UPPER_Y - 0.07;
-    // Left slab segment
     const seg1Len = lx - hatchHalfX;
     if (seg1Len > 0.2) {
       const s1 = new THREE.Mesh(new THREE.BoxGeometry(seg1Len, 0.14, CAR_HALF_W * 1.94), floorMat);
       s1.position.set(seg1Len * 0.5, upY, 0);
-      group.add(s1);
+      procShellGroup.add(s1);
     }
-    // Right slab segment (shorter on loco because of sloped panoramic windshield nose)
     const upperEndX = isLoco ? CAR_LEN - 0.65 : CAR_LEN;
     const seg2Start = lx + hatchHalfX;
     const seg2Len = upperEndX - seg2Start;
     if (seg2Len > 0.2) {
       const s2 = new THREE.Mesh(new THREE.BoxGeometry(seg2Len, 0.14, CAR_HALF_W * 1.94), floorMat);
       s2.position.set(seg2Start + seg2Len * 0.5, upY, 0);
-      group.add(s2);
+      procShellGroup.add(s2);
     }
-    // Central +Z walkway bridge past ladder hatch
     const hatchBridge = new THREE.Mesh(new THREE.BoxGeometry(hatchHalfX * 2, 0.14, 3.05), floorMat);
     hatchBridge.position.set(lx, upY, 0.98);
-    group.add(hatchBridge);
-    // Narrow strip behind ladder
+    procShellGroup.add(hatchBridge);
     const backStrip = new THREE.Mesh(new THREE.BoxGeometry(hatchHalfX * 2, 0.14, 0.72), floorMat);
     backStrip.position.set(lx, upY, -2.18);
-    group.add(backStrip);
+    procShellGroup.add(backStrip);
 
     // Brass safety railing around ladder hatch
     const railL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.92, 0.06), this.brassMat);
@@ -363,14 +354,14 @@ export class Train3D {
     group.add(railL, railR, railBar);
 
     const upRunner = new THREE.Mesh(new THREE.BoxGeometry(upperEndX - 0.4, 0.02, 1.65), this.grateMat);
-    upRunner.position.set(upperEndX * 0.5, UPPER_Y + 0.01, 0.05);
+    upRunner.position.set(upperEndX * 0.5, UPPER_Y + 0.025, 0.05);
     group.add(upRunner);
 
     const upHit = new THREE.Mesh(
       new THREE.PlaneGeometry(upperEndX - 0.3, 2.35).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ visible: false })
     );
-    upHit.position.set(upperEndX * 0.5, UPPER_Y + 0.02, 0);
+    upHit.position.set(upperEndX * 0.5, UPPER_Y + 0.03, 0);
     upHit.userData = { clickKind: "floor", floor: 1, carIdx: idx };
     group.add(upHit);
     this.pickMeshes.push(upHit);
@@ -390,12 +381,11 @@ export class Train3D {
       rung.position.set(lx, LOWER_Y + 0.32 + r * 0.30, LADDER_Z);
       ladderGroup.add(rung);
     }
-    // Amber floor chevron cue near ladder base
     const marker = new THREE.Mesh(
       new THREE.RingGeometry(0.32, 0.44, 16).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xffb84d, transparent: true, opacity: 0.55 })
     );
-    marker.position.set(lx, LOWER_Y + 0.02, LADDER_Z + 0.48);
+    marker.position.set(lx, LOWER_Y + 0.032, LADDER_Z + 0.48);
     ladderGroup.add(marker);
     group.add(ladderGroup);
 
@@ -414,7 +404,6 @@ export class Train3D {
       wg.name = name;
       const wallLen = isLoco ? CAR_LEN - 2.6 : CAR_LEN;
       const cx = wallLen * 0.5;
-      // Lower skirt, middle deck band, upper eaves band
       const skirt = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 1.15, 0.16), hullMat);
       skirt.position.set(cx, LOWER_Y + 0.52, zPos);
       const midBand = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 1.08, 0.18), hullMat);
@@ -423,7 +412,6 @@ export class Train3D {
       topBand.position.set(cx, ROOF_Y - 0.24, zPos);
       wg.add(skirt, midBand, topBand);
 
-      // Vertical steel structural ribs
       const ribCount = isLoco ? 5 : 6;
       for (let r = 0; r <= ribCount; r++) {
         const rx = (r / ribCount) * wallLen;
@@ -432,12 +420,10 @@ export class Train3D {
         wg.add(rib);
       }
 
-      // Frosted panoramic glass strips along both decks
       for (const wy of [LOWER_Y + 1.62, UPPER_Y + 1.24]) {
         const win = new THREE.Mesh(new THREE.BoxGeometry(wallLen - 0.4, 1.28, 0.06), this.glassMat);
         win.position.set(cx, wy, zPos);
         wg.add(win);
-        // Subtle interior sill trim
         const sill = new THREE.Mesh(new THREE.BoxGeometry(wallLen - 0.2, 0.08, 0.24), innerMat);
         sill.position.set(cx, wy - 0.66, zPos > 0 ? zPos - 0.06 : zPos + 0.06);
         wg.add(sill);
@@ -448,7 +434,7 @@ export class Train3D {
 
     const wallNegZ = buildSideWall(-CAR_HALF_W, "Wall_NegZ");
     const wallPosZ = buildSideWall(CAR_HALF_W, "Wall_PosZ");
-    group.add(wallNegZ, wallPosZ);
+    procShellGroup.add(wallNegZ, wallPosZ);
 
     // 6. Roof Shell (separable for Smart Cutaway when camera rises above hull)
     const roofShell = new THREE.Group();
@@ -460,7 +446,6 @@ export class Train3D {
     const snowCap = new THREE.Mesh(new THREE.BoxGeometry(roofLen * 0.85, 0.12, CAR_HALF_W * 1.45), this.snowMat);
     snowCap.position.set(roofLen * 0.46, ROOF_Y + 0.24, 0.12);
     roofShell.add(snowCap);
-    // Roof vents
     for (const vx of [4.2, 11.4]) {
       const vent = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.42, 1.35), this.steelMid);
       vent.position.set(vx, ROOF_Y + 0.36, -0.35);
@@ -484,7 +469,7 @@ export class Train3D {
       dish.rotation.x = -0.6;
       roofShell.add(dish);
     }
-    group.add(roofShell);
+    procShellGroup.add(roofShell);
 
     // 7. End Bulkheads & Sliding Armored Doors (on BOTH Lower & Upper decks!)
     const buildBulkhead = (xLocal: number, hasDoor: boolean) => {
@@ -499,16 +484,14 @@ export class Train3D {
           bR.position.z = DOOR_HALF_Z + sideW * 0.5;
           const header = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.48, DOOR_HALF_Z * 2 + 0.1), this.steelDark);
           header.position.set(xLocal, fy + h - 0.24, 0);
-          group.add(bL, bR, header);
+          procShellGroup.add(bL, bR, header);
 
-          // Door frame brass trim
           for (const dz of [-DOOR_HALF_Z, DOOR_HALF_Z]) {
             const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, h - 0.4, 0.10), this.brassMat);
             post.position.set(xLocal, fy + (h - 0.4) * 0.5, dz);
-            group.add(post);
+            procShellGroup.add(post);
           }
 
-          // Sliding pocket doors (only add once per inter-carriage boundary: left side of cars 1..9)
           if (xLocal === 0) {
             const dMat = new THREE.MeshStandardMaterial({
               color: 0x3b464f,
@@ -529,10 +512,9 @@ export class Train3D {
             });
           }
         } else {
-          // Solid tail bulkhead (car 0 rear) with armored observation window
           const solid = new THREE.Mesh(new THREE.BoxGeometry(0.20, h, CAR_HALF_W * 2), hullMat);
           solid.position.set(xLocal, fy + h * 0.5, 0);
-          group.add(solid);
+          procShellGroup.add(solid);
           const obsWin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.0, 2.2), this.glassMat);
           obsWin.position.set(xLocal, fy + 1.55, 0);
           group.add(obsWin);
@@ -560,10 +542,24 @@ export class Train3D {
       }
     }
 
-    // Carriage number plate above interior archway
-    const plate = makeFloorLabel(`${String(idx + 1).padStart(2, "0")} · ${c.short}`);
-    plate.position.set(CAR_LEN * 0.5, UPPER_Y - 0.36, 0);
-    group.add(plate);
+    // Compact flat carriage number plaques above doorway archways on both decks
+    const plaqueTex = makeLintelPlaqueTex(`${String(idx + 1).padStart(2, "0")} · ${c.short}`);
+    const plaqueMat = new THREE.MeshBasicMaterial({ map: plaqueTex });
+    const plaqueGeo = new THREE.PlaneGeometry(1.12, 0.24);
+    for (const fy of [LOWER_Y + 2.50, UPPER_Y + 2.50]) {
+      if (idx > 0) {
+        const pRear = new THREE.Mesh(plaqueGeo, plaqueMat);
+        pRear.position.set(0.16, fy, 0);
+        pRear.rotation.y = Math.PI / 2;
+        group.add(pRear);
+      }
+      if (idx < total - 1) {
+        const pFront = new THREE.Mesh(plaqueGeo, plaqueMat);
+        pFront.position.set(CAR_LEN - 0.16, fy, 0);
+        pFront.rotation.y = -Math.PI / 2;
+        group.add(pFront);
+      }
+    }
 
     // 8. Ceiling emissive lamp strips (both decks)
     const lampMats: THREE.MeshStandardMaterial[] = [];
@@ -617,9 +613,12 @@ export class Train3D {
       tailLightMat,
       colabApplied: false,
     };
-    this.populateInterior(rig, c, hullMat);
+    const procNose = this.populateInterior(rig, c, hullMat);
+    if (procNose) {
+      procShellGroup.add(procNose);
+    }
 
-    // Progressive Colab GPU carriage upgrade (replaces procedural shell & props with Cycles GPU-baked GLB)
+    // Progressive Colab GPU carriage upgrade (replaces procedural structural shell with Cycles OptiX AO-baked GLB)
     void loadColabCarriage(c.id).then((gltf) => {
       if (!gltf || rig.colabApplied) return;
       rig.colabApplied = true;
@@ -627,10 +626,57 @@ export class Train3D {
       const wn = root.getObjectByName("Wall_NegZ");
       const wp = root.getObjectByName("Wall_PosZ");
       const rf = root.getObjectByName("Roof_Shell");
-      // Replace procedural shell while keeping invisible raycast colliders & lamps
-      wallNegZ.visible = false;
-      wallPosZ.visible = false;
-      roofShell.visible = false;
+
+      const innerPalette: Record<string, number> = {
+        exec: 0x63432e,
+        medical: 0x647b74,
+        agri: 0x3d5738,
+        water: 0x365260,
+        loco: 0x524434,
+      };
+      const innerHex = innerPalette[c.id] ?? 0x4d4339;
+      const hullTint = new THREE.Color(c.color).lerp(new THREE.Color(0x3e4852), 0.22);
+
+      root.traverse((obj) => {
+        // Hide static Colab lamp boxes so dynamic power/brownout strips stay flicker-free with zero Z-fighting
+        if (obj.name.startsWith("Lamp_")) {
+          obj.visible = false;
+          return;
+        }
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const nextMats = mats.map((m) => {
+            if (!m || !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) return m;
+            const sm = (m as THREE.MeshStandardMaterial).clone();
+            if (/glass/i.test(sm.name)) {
+              sm.color.setHex(0xaad0e6);
+              sm.transparent = true;
+              sm.opacity = 0.28;
+              sm.depthWrite = false;
+              sm.side = THREE.DoubleSide;
+              sm.needsUpdate = true;
+              return sm;
+            }
+            if (sm.map) {
+              sm.aoMap = sm.map;
+              sm.aoMap.channel = 0;
+              sm.aoMapIntensity = 0.45;
+              sm.map = null;
+            }
+            if (/hull/i.test(sm.name)) sm.color.copy(hullTint);
+            else if (/inner/i.test(sm.name)) sm.color.setHex(innerHex);
+            else if (/trim/i.test(sm.name)) sm.color.setHex(0x2c3640);
+            else if (/snow/i.test(sm.name)) sm.color.setHex(0xdce6ee);
+            else if (/brass/i.test(sm.name)) sm.color.setHex(0xc99c4e);
+            sm.needsUpdate = true;
+            return sm;
+          });
+          mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
+        }
+      });
+
+      procShellGroup.visible = false;
       group.add(root);
       if (wn) rig.wallNegZ = wn;
       if (wp) rig.wallPosZ = wp;
@@ -640,10 +686,11 @@ export class Train3D {
     return rig;
   }
 
-  private populateInterior(rig: CarriageRig, c: CarriageSnapshot, hullMat: THREE.MeshStandardMaterial): void {
+  private populateInterior(rig: CarriageRig, c: CarriageSnapshot, hullMat: THREE.MeshStandardMaterial): THREE.Object3D | null {
     const g = rig.group;
     const lo = LOWER_Y;
     const up = UPPER_Y;
+    let procNose: THREE.Object3D | null = null;
 
     switch (c.id) {
       case "security": {
@@ -887,8 +934,8 @@ export class Train3D {
         noseGeo.translate(0, 0, -CAR_HALF_W);
         const noseMesh = new THREE.Mesh(noseGeo, hullMat);
         noseMesh.position.set(0, 0.0, 0);
-        // Semi-open look: slightly inset glass visor on upper helm
-        g.add(noseMesh);
+        // Replaced cleanly when Colab GPU loco.glb loads
+        procNose = noseMesh;
 
         const visor = new THREE.Mesh(
           new THREE.BoxGeometry(0.18, 1.85, CAR_HALF_W * 1.72),
@@ -941,6 +988,7 @@ export class Train3D {
         break;
       }
     }
+    return procNose;
   }
 
   update(

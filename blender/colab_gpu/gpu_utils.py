@@ -198,22 +198,24 @@ def bake_ao_lightmap_gpu(
     finally:
         scene.cycles.samples = prev_samples
 
-    # Wire baked AO multiplicatively into Base Color of each baked material
+    # Wire baked AO to glTF Material Output "Occlusion" socket so Principled BSDF Base Color exports intact
     for mat, bake_node in temp_nodes:
         nt = mat.node_tree
         bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if not bsdf:
             nt.nodes.remove(bake_node)
             continue
-        base_sock = bsdf.inputs["Base Color"]
-        orig_color = tuple(base_sock.default_value)
-        mix = nt.nodes.new("ShaderNodeMix")
-        mix.data_type = "RGBA"
-        mix.blend_type = "MULTIPLY"
-        mix.inputs["Factor"].default_value = 0.65
-        mix.inputs[6].default_value = orig_color  # A
-        nt.links.new(bake_node.outputs["Color"], mix.inputs[7])  # B
-        nt.links.new(mix.outputs[2], base_sock)
+        group_name = "glTF Material Output"
+        ng = bpy.data.node_groups.get(group_name)
+        if ng is None:
+            ng = bpy.data.node_groups.new(group_name, "ShaderNodeTree")
+            if hasattr(ng, "interface"):
+                ng.interface.new_socket(name="Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+            else:
+                ng.inputs.new("NodeSocketFloat", "Occlusion")
+        gltf_node = nt.nodes.new("ShaderNodeGroup")
+        gltf_node.node_tree = ng
+        nt.links.new(bake_node.outputs["Color"], gltf_node.inputs["Occlusion"])
 
     return img
 

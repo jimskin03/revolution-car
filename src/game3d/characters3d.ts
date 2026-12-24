@@ -459,16 +459,68 @@ function buildRig(opts: {
     if (!gltf || rig.colabApplied) return;
     rig.colabApplied = true;
     const cloned = SkeletonUtils.clone(gltf.scene);
-    // Normalize height to ~1.72m
+    cloned.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(cloned);
     const size = new THREE.Vector3();
     box.getSize(size);
-    const h = Math.max(size.y, 0.01);
-    const s = 1.72 / h;
+    const h = size.y;
+    const s = h > 0.5 && h < 3.0 ? 1.72 / h : 1.0;
     cloned.scale.setScalar(s);
-    cloned.position.y = -box.min.y * s;
+    cloned.position.y = Number.isFinite(box.min.y) ? -box.min.y * s : 0;
+    cloned.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const nextMats = mats.map((orig) => {
+        if (!orig || !(orig as THREE.MeshStandardMaterial).isMeshStandardMaterial) return orig;
+        const sm = (orig as THREE.MeshStandardMaterial).clone();
+        if (sm.map) {
+          sm.aoMap = sm.map;
+          sm.aoMap.channel = 0;
+          sm.aoMapIntensity = 0.72;
+          sm.map = null;
+        }
+        if (/coat/i.test(sm.name)) sm.color.set(opts.coat);
+        else if (/scarf/i.test(sm.name)) sm.color.set("#8a2f22");
+        else if (/skin/i.test(sm.name)) sm.color.set(opts.skin);
+        else if (/hair/i.test(sm.name)) sm.color.set(opts.hair);
+        else if (/boot/i.test(sm.name)) sm.color.set("#181c22");
+        sm.needsUpdate = true;
+        return sm;
+      });
+      mesh.material = Array.isArray(mesh.material) ? nextMats : nextMats[0];
+    });
     procGroup.visible = false;
     body.add(cloned);
+
+    // Preserve a visible glowing brass lantern on the upgraded Colab Commander
+    if (opts.hero) {
+      const colabLantern = new THREE.Group();
+      colabLantern.position.set(0.28, 0.92, 0.34);
+      const frameMat = new THREE.MeshStandardMaterial({
+        color: "#3a2c1c",
+        roughness: 0.45,
+        metalness: 0.8,
+      });
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: "#ffdd96",
+        emissive: "#ffb347",
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+      });
+      const topCap = new THREE.Mesh(g.lanternFrame, frameMat);
+      topCap.scale.set(1.15, 0.25, 1.15);
+      topCap.position.y = -0.04;
+      const glass = new THREE.Mesh(g.lanternGlass, glassMat);
+      glass.position.y = -0.14;
+      const botCap = new THREE.Mesh(g.lanternFrame, frameMat);
+      botCap.scale.set(1.1, 0.2, 1.1);
+      botCap.position.y = -0.24;
+      colabLantern.add(topCap, glass, botCap);
+      body.add(colabLantern);
+      rig.lanternPivot = colabLantern;
+    }
+
     if (gltf.animations && gltf.animations.length > 0) {
       const mixer = new THREE.AnimationMixer(cloned);
       const actions: Record<string, THREE.AnimationAction> = {};
@@ -477,10 +529,12 @@ function buildRig(opts: {
       }
       rig.mixer = mixer;
       rig.actions = actions;
-      const idle = actions["idle"] || actions[Object.keys(actions)[0]];
-      if (idle) {
-        idle.play();
-        rig.activeAction = "idle";
+      const idleKey =
+        Object.keys(actions).find((k) => k === "idle" || k.includes("idle")) ??
+        Object.keys(actions)[0];
+      if (idleKey && actions[idleKey]) {
+        actions[idleKey].play();
+        rig.activeAction = idleKey;
       }
     }
   });
@@ -490,14 +544,14 @@ function buildRig(opts: {
 
 function setColabAnim(rig: RigParts, state: "idle" | "walk" | "run" | "climb", dt: number) {
   if (!rig.mixer || !rig.actions) return;
+  const keys = Object.keys(rig.actions);
+  const findKey = (name: string) =>
+    rig.actions![name] ? name : keys.find((k) => k.includes(name));
   const target =
-    rig.actions[state]
-      ? state
-      : state === "run" && rig.actions["walk"]
-      ? "walk"
-      : rig.actions["idle"]
-      ? "idle"
-      : Object.keys(rig.actions)[0];
+    findKey(state) ??
+    (state === "run" ? findKey("walk") : undefined) ??
+    findKey("idle") ??
+    keys[0];
   if (target && rig.activeAction !== target) {
     const prev = rig.activeAction ? rig.actions[rig.activeAction] : undefined;
     const next = rig.actions[target];
