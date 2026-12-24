@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { CharactersManager3D } from "./characters3d";
 import { loadColabManifest } from "./colabRegistry";
+import { getLocoObjectWorldPos } from "./locoInterior3d";
 import { preloadAllItemProps } from "./propsLoader";
 import { Train3D } from "./train3d";
 import {
@@ -219,7 +220,8 @@ export class MeridianScene3D {
       (h) =>
         h.object.userData?.clickKind === "npc" ||
         h.object.userData?.clickKind === "ladder" ||
-        h.object.userData?.clickKind === "action"
+        h.object.userData?.clickKind === "action" ||
+        h.object.userData?.clickKind === "locoObj"
     );
     if (topSpecial && topSpecial.distance < hits[0].distance + 1.8) {
       const ud = topSpecial.object.userData;
@@ -233,6 +235,16 @@ export class MeridianScene3D {
       }
       if (ud.clickKind === "action") {
         this.callbacks.onSceneClick({ kind: "action", carIdx: ud.carIdx });
+        return;
+      }
+      if (ud.clickKind === "locoObj") {
+        this.callbacks.onSceneClick({
+          kind: "locoObj",
+          objId: ud.objId,
+          floor: ud.floor,
+          worldX: ud.worldX,
+          worldZ: ud.worldZ,
+        });
         return;
       }
     }
@@ -439,10 +451,16 @@ export class MeridianScene3D {
       return { x: 0, y: 0, visible: false, ladderX: 0, ladderY: 0, ladderVisible: false };
     }
     const npcPos = s.nearNpcId ? this.chars.getNpcWorldPos(s.nearNpcId) : null;
-    if (npcPos) {
+    const locoPos = s.nearLocoObjId ? getLocoObjectWorldPos(s.nearLocoObjId, 9) : null;
+    const pwx = simToWorldX(s.playerX);
+    const dNpc = npcPos ? Math.hypot(npcPos.x - pwx, npcPos.z - s.playerZ) : Infinity;
+    const dLoco = locoPos ? Math.hypot(locoPos.x - pwx, locoPos.z - s.playerZ) : Infinity;
+    if (locoPos && dLoco <= dNpc) {
+      this.tmpAnchor.set(locoPos.x, locoPos.y, locoPos.z);
+    } else if (npcPos) {
       this.tmpAnchor.set(npcPos.x, npcPos.y + 2.12, npcPos.z);
     } else {
-      this.tmpAnchor.set(simToWorldX(s.playerX), deckBaseY(s.floor) + 2.08, s.playerZ);
+      this.tmpAnchor.set(pwx, deckBaseY(s.floor) + 2.08, s.playerZ);
     }
     const main = this.projectPoint(this.tmpAnchor);
 
