@@ -1,7 +1,15 @@
 import * as THREE from "three";
 import { syncBiome3D, type BiomeId } from "../biomes";
 import { loadColabBiomeProp } from "./colabRegistry";
-import { CAR_LEN, CAR_COUNT, TRAIN_TOTAL_LEN, type SceneSnapshot } from "./types3d";
+import {
+  CAR_COUNT,
+  CAR_HALF_W,
+  CAR_LEN,
+  ROOF_Y,
+  TRAIN_TOTAL_LEN,
+  type CameraMode,
+  type SceneSnapshot,
+} from "./types3d";
 
 interface SceneryChunk {
   group: THREE.Group;
@@ -9,10 +17,10 @@ interface SceneryChunk {
   biomeGroups: Record<BiomeId, THREE.Group>;
 }
 
-const SPAN_X = 280;
-const CHUNK_COUNT = 16;
+const SPAN_X = 420;
+const CHUNK_COUNT = 20;
 const CHUNK_SPACING = SPAN_X / CHUNK_COUNT;
-const SNOW_COUNT = 900;
+const SNOW_COUNT = 1100;
 
 function seeded(n: number): number {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -31,7 +39,7 @@ export class World3D {
   private groundMesh: THREE.Mesh;
   private abyssMesh: THREE.Mesh;
   private sleepers: THREE.InstancedMesh;
-  private sleeperCount = 150;
+  private sleeperCount = 260;
   private chunks: SceneryChunk[] = [];
   private auroraGroup = new THREE.Group();
   private auroraMeshes: THREE.Mesh[] = [];
@@ -83,12 +91,12 @@ export class World3D {
         }
       `,
     });
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(280, 24, 16), this.skyMat);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(540, 24, 16), this.skyMat);
     sky.position.set(TRAIN_TOTAL_LEN * 0.5, 0, 0);
     this.group.add(sky);
 
     // Distant curved panorama backdrop (reuses ./assets/biomes/<id>-far.png)
-    const farGeo = new THREE.CylinderGeometry(195, 195, 68, 36, 1, true);
+    const farGeo = new THREE.CylinderGeometry(360, 360, 120, 36, 1, true);
     this.farMat = new THREE.MeshBasicMaterial({
       side: THREE.BackSide,
       transparent: true,
@@ -97,7 +105,7 @@ export class World3D {
       depthWrite: false,
     });
     const farCyl = new THREE.Mesh(farGeo, this.farMat);
-    farCyl.position.set(TRAIN_TOTAL_LEN * 0.5, 22, 0);
+    farCyl.position.set(TRAIN_TOTAL_LEN * 0.5, 36, 0);
     this.group.add(farCyl);
     this.preloadFarTextures();
 
@@ -106,7 +114,7 @@ export class World3D {
     for (let i = 0; i < 360; i++) {
       const th = seeded(i * 3) * Math.PI * 2;
       const phi = seeded(i * 3 + 1) * Math.PI * 0.42 + 0.06;
-      const r = 240;
+      const r = 480;
       starPos[i * 3] = TRAIN_TOTAL_LEN * 0.5 + Math.cos(th) * Math.cos(phi) * r;
       starPos[i * 3 + 1] = Math.sin(phi) * r;
       starPos[i * 3 + 2] = Math.sin(th) * Math.cos(phi) * r;
@@ -121,14 +129,14 @@ export class World3D {
 
     // Moon
     this.moon = new THREE.Mesh(
-      new THREE.SphereGeometry(9, 16, 12),
+      new THREE.SphereGeometry(14, 16, 12),
       new THREE.MeshBasicMaterial({ color: 0xeef3f8, fog: false })
     );
-    this.moon.position.set(TRAIN_TOTAL_LEN * 0.5 + 140, 92, -145);
+    this.moon.position.set(TRAIN_TOTAL_LEN * 0.5 + 240, 145, -240);
     this.group.add(this.moon);
 
     // Aurora ribbons
-    const auroraGeo = new THREE.PlaneGeometry(180, 34, 24, 2);
+    const auroraGeo = new THREE.PlaneGeometry(290, 52, 24, 2);
     for (let i = 0; i < 3; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: i === 0 ? 0x38e59d : i === 1 ? 0x2ec4b6 : 0x56a8ff,
@@ -140,7 +148,7 @@ export class World3D {
         fog: false,
       });
       const m = new THREE.Mesh(auroraGeo, mat);
-      m.position.set(TRAIN_TOTAL_LEN * 0.5 + (i - 1) * 45, 52 + i * 7, -85 - i * 18);
+      m.position.set(TRAIN_TOTAL_LEN * 0.5 + (i - 1) * 70, 76 + i * 11, -135 - i * 28);
       m.rotation.y = (i - 1) * 0.22;
       this.auroraMeshes.push(m);
       this.auroraGroup.add(m);
@@ -153,51 +161,51 @@ export class World3D {
       roughness: 0.94,
       metalness: 0.02,
     });
-    this.groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(520, 380), this.groundMat);
+    this.groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(1100, 900), this.groundMat);
     this.groundMesh.rotation.x = -Math.PI / 2;
     this.groundMesh.position.set(TRAIN_TOTAL_LEN * 0.5, -1.05, 0);
     this.group.add(this.groundMesh);
 
     // Dark misty abyss floor visible beneath bridge
     this.abyssMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(520, 380),
+      new THREE.PlaneGeometry(1100, 900),
       new THREE.MeshBasicMaterial({ color: 0x0e151d })
     );
     this.abyssMesh.rotation.x = -Math.PI / 2;
-    this.abyssMesh.position.set(TRAIN_TOTAL_LEN * 0.5, -34, 0);
+    this.abyssMesh.position.set(TRAIN_TOTAL_LEN * 0.5, -44, 0);
     this.abyssMesh.visible = false;
     this.group.add(this.abyssMesh);
 
-    // Steel rails running full horizon
+    // Wide-gauge steel rails running full horizon (matching triple-axle bogies at z = ±1.62)
     const railMat = new THREE.MeshStandardMaterial({
       color: 0x62707c,
-      roughness: 0.38,
-      metalness: 0.85,
+      roughness: 0.36,
+      metalness: 0.86,
     });
     const ballast = new THREE.Mesh(
-      new THREE.BoxGeometry(360, 0.26, 4.4),
+      new THREE.BoxGeometry(640, 0.28, 6.8),
       new THREE.MeshStandardMaterial({ color: 0x2d3238, roughness: 0.96 })
     );
     ballast.position.set(TRAIN_TOTAL_LEN * 0.5, -0.96, 0);
     this.group.add(ballast);
 
-    for (const rz of [-1.06, 1.06]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(360, 0.16, 0.14), railMat);
+    for (const rz of [-1.62, 1.62]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(640, 0.20, 0.22), railMat);
       rail.position.set(TRAIN_TOTAL_LEN * 0.5, -0.78, rz);
       this.group.add(rail);
     }
 
-    // Instanced scrolling railway sleepers
-    const sleeperGeo = new THREE.BoxGeometry(0.32, 0.11, 3.05);
+    // Instanced scrolling wide-gauge railway sleepers
+    const sleeperGeo = new THREE.BoxGeometry(0.36, 0.12, 4.9);
     const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x26231e, roughness: 0.9 });
     this.sleepers = new THREE.InstancedMesh(sleeperGeo, sleeperMat, this.sleeperCount);
     this.group.add(this.sleepers);
 
-    // Bridge continuous girder deck (shown during bridge biome)
+    // Wide bridge continuous girder deck (shown during bridge biome)
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x303942, roughness: 0.65, metalness: 0.72 });
-    for (const bz of [-2.9, 2.9]) {
-      const girder = new THREE.Mesh(new THREE.BoxGeometry(360, 0.85, 0.55), steelMat);
-      girder.position.set(TRAIN_TOTAL_LEN * 0.5, -1.15, bz);
+    for (const bz of [-4.25, 4.25]) {
+      const girder = new THREE.Mesh(new THREE.BoxGeometry(640, 1.05, 0.68), steelMat);
+      girder.position.set(TRAIN_TOTAL_LEN * 0.5, -1.22, bz);
       this.bridgeDeckGroup.add(girder);
     }
     this.bridgeDeckGroup.visible = false;
@@ -214,9 +222,9 @@ export class World3D {
       this.snowSeeds[i * 3] = seeded(i * 11 + 1);
       this.snowSeeds[i * 3 + 1] = seeded(i * 11 + 2);
       this.snowSeeds[i * 3 + 2] = seeded(i * 11 + 3);
-      this.snowPositions[i * 3] = (this.snowSeeds[i * 3] - 0.5) * 90 + TRAIN_TOTAL_LEN * 0.8;
-      this.snowPositions[i * 3 + 1] = this.snowSeeds[i * 3 + 1] * 26 - 1;
-      this.snowPositions[i * 3 + 2] = (this.snowSeeds[i * 3 + 2] - 0.5) * 60;
+      this.snowPositions[i * 3] = (this.snowSeeds[i * 3] - 0.5) * 140 + TRAIN_TOTAL_LEN * 0.6;
+      this.snowPositions[i * 3 + 1] = this.snowSeeds[i * 3 + 1] * 34 - 1;
+      this.snowPositions[i * 3 + 2] = (this.snowSeeds[i * 3 + 2] - 0.5) * 90;
     }
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute("position", new THREE.BufferAttribute(this.snowPositions, 3));
@@ -224,7 +232,7 @@ export class World3D {
       snowGeo,
       new THREE.PointsMaterial({
         color: 0xeef5fa,
-        size: 0.14,
+        size: 0.16,
         transparent: true,
         opacity: 0.72,
         depthWrite: false,
@@ -296,7 +304,7 @@ export class World3D {
         // Valley: snow-covered pine trees
         for (let t = 0; t < 3; t++) {
           const tx = (seeded(i * 31 + t + side) - 0.5) * 14;
-          const tz = side * (9 + t * 5 + r1 * 14);
+          const tz = side * (11.5 + t * 5.5 + r1 * 16);
           const h = 5.5 + seeded(i * 37 + t * 3 + side) * 6.5;
           const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, h * 0.3, 6), trunkMat);
           trunk.position.set(tx, h * 0.15 - 1.0, tz);
@@ -310,44 +318,44 @@ export class World3D {
         }
 
         // Mountain: jagged alpine peaks
-        const peakH = 18 + r1 * 28;
-        const peak = new THREE.Mesh(new THREE.ConeGeometry(14 + r2 * 12, peakH, 6), rockMat);
-        peak.position.set((r3 - 0.5) * 8, peakH * 0.45 - 2, side * (36 + r2 * 38));
+        const peakH = 22 + r1 * 34;
+        const peak = new THREE.Mesh(new THREE.ConeGeometry(16 + r2 * 14, peakH, 6), rockMat);
+        peak.position.set((r3 - 0.5) * 10, peakH * 0.45 - 2, side * (42 + r2 * 44));
         peak.rotation.y = r1 * Math.PI;
         mountain.add(peak);
-        const pCap = new THREE.Mesh(new THREE.ConeGeometry(7.2 + r2 * 5, peakH * 0.38, 6), snowCapMat);
+        const pCap = new THREE.Mesh(new THREE.ConeGeometry(8.2 + r2 * 5.5, peakH * 0.38, 6), snowCapMat);
         pCap.position.set(peak.position.x, peak.position.y + peakH * 0.34, peak.position.z);
         pCap.rotation.y = peak.rotation.y;
         mountain.add(pCap);
 
         // Ruins: tilted concrete shells & industrial stacks
-        const rw = 4.5 + r1 * 4.5;
-        const rh = 11 + r2 * 22;
+        const rw = 4.8 + r1 * 5.0;
+        const rh = 13 + r2 * 25;
         const bldg = new THREE.Mesh(new THREE.BoxGeometry(rw, rh, rw * 0.85), ruinMat);
-        bldg.position.set((r3 - 0.5) * 8, rh * 0.42 - 1.2, side * (16 + r2 * 28));
+        bldg.position.set((r3 - 0.5) * 8, rh * 0.42 - 1.2, side * (18 + r2 * 32));
         bldg.rotation.z = (r1 - 0.5) * 0.14;
         bldg.rotation.y = r3 * 0.5;
         ruins.add(bldg);
 
         // Aurora: crystalline glacial ice spires
-        const ih = 7 + r2 * 14;
-        const spire = new THREE.Mesh(new THREE.ConeGeometry(2.4 + r1 * 1.8, ih, 5), iceMat);
-        spire.position.set((r3 - 0.5) * 10, ih * 0.44 - 1.0, side * (13 + r1 * 26));
+        const ih = 8 + r2 * 16;
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(2.6 + r1 * 2.0, ih, 5), iceMat);
+        spire.position.set((r3 - 0.5) * 10, ih * 0.44 - 1.0, side * (15 + r1 * 28));
         spire.rotation.z = (r2 - 0.5) * 0.25;
         aurora.add(spire);
       }
 
-      // Bridge: riveted steel overhead gantry & deep canyon pier
-      const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.95, 34, 0.95), bridgeSteel);
-      pillarL.position.set(0, -18, -3.5);
+      // Bridge: wide & tall riveted steel overhead gantry & deep canyon pier
+      const pillarL = new THREE.Mesh(new THREE.BoxGeometry(1.15, 44, 1.15), bridgeSteel);
+      pillarL.position.set(0, -23, -4.9);
       const pillarR = pillarL.clone();
-      pillarR.position.z = 3.5;
-      const archL = new THREE.Mesh(new THREE.BoxGeometry(0.75, 9.6, 0.75), bridgeSteel);
-      archL.position.set(0, 3.8, -3.5);
+      pillarR.position.z = 4.9;
+      const archL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 12.6, 0.9), bridgeSteel);
+      archL.position.set(0, 5.3, -4.9);
       const archR = archL.clone();
-      archR.position.z = 3.5;
-      const cross = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.75, 7.8), bridgeSteel);
-      cross.position.set(0, 8.3, 0);
+      archR.position.z = 4.9;
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.92, 10.8), bridgeSteel);
+      cross.position.set(0, 11.4, 0);
       bridge.add(pillarL, pillarR, archL, archR, cross);
 
       group.position.x = baseX;
@@ -423,7 +431,13 @@ export class World3D {
 
   private sleeperMatrix = new THREE.Matrix4();
 
-  update(s: SceneSnapshot, dt: number, t: number, camPos: THREE.Vector3): void {
+  update(
+    s: SceneSnapshot,
+    dt: number,
+    t: number,
+    camPos: THREE.Vector3,
+    cameraMode: CameraMode = "follow"
+  ): void {
     const running = s.started && !s.paused && !s.over;
     const b = syncBiome3D(s.distance, running);
 
@@ -446,8 +460,13 @@ export class World3D {
     this.skyMat.uniforms.uHorizon.value.copy(horC);
     this.scene.background = hazeC;
     this.fog.color.copy(hazeC);
-    const targetDensity =
+    const baseDensity =
       s.weather === "whiteout" ? 0.022 : s.weather === "coldsnap" ? 0.011 : 0.0072;
+    const fogScale = cameraMode === "fulltrain" ? 0.38 : 1.0;
+    const targetDensity = Math.min(
+      cameraMode === "fulltrain" ? 0.0062 : 0.025,
+      baseDensity * fogScale
+    );
     this.fog.density += (targetDensity - this.fog.density) * Math.min(1, dt * 1.6);
     this.groundMat.color.copy(gndC);
 
@@ -474,8 +493,8 @@ export class World3D {
       const m = this.auroraMeshes[i];
       (m.material as THREE.MeshBasicMaterial).opacity =
         auroraStrength * (0.14 + 0.12 * Math.sin(t * 0.7 + i * 2.1));
-      m.position.y = 50 + i * 7 + Math.sin(t * 0.35 + i) * 3.5;
-      m.position.x = TRAIN_TOTAL_LEN * 0.5 + (i - 1) * 42 + Math.cos(t * 0.18 + i) * 10;
+      m.position.y = 76 + i * 11 + Math.sin(t * 0.35 + i) * 4.5;
+      m.position.x = TRAIN_TOTAL_LEN * 0.5 + (i - 1) * 68 + Math.cos(t * 0.18 + i) * 14;
     }
 
     // Bridge abyss vs solid ground
@@ -484,11 +503,11 @@ export class World3D {
     this.abyssMesh.visible = onBridge;
     this.bridgeDeckGroup.visible = onBridge;
 
-    // Scrolling railway sleepers
+    // Scrolling wide-gauge railway sleepers spanning [-140, +354]
     const sleeperStep = 1.9;
     const sleeperOff = scrollM % sleeperStep;
     for (let i = 0; i < this.sleeperCount; i++) {
-      const sx = -45 + i * sleeperStep - sleeperOff;
+      const sx = -140 + i * sleeperStep - sleeperOff;
       this.sleeperMatrix.makeTranslation(sx, -0.88, 0);
       this.sleepers.setMatrixAt(i, this.sleeperMatrix);
     }
@@ -497,7 +516,7 @@ export class World3D {
     // Scrolling recycled scenery chunks
     for (const ch of this.chunks) {
       let wx = (ch.baseX - scrollM) % SPAN_X;
-      if (wx < -50) wx += SPAN_X;
+      if (wx < -80) wx += SPAN_X;
       ch.group.position.x = wx;
       ch.biomeGroups.valley.visible = b.weights.valley > 0.25;
       ch.biomeGroups.mountain.visible = b.weights.mountain > 0.25;
@@ -506,7 +525,7 @@ export class World3D {
       ch.biomeGroups.aurora.visible = b.weights.aurora > 0.25;
     }
 
-    // 3D Snow particles wrapping around camera, STRICTLY EXCLUDED from interior train AABB
+    // 3D Snow particles wrapping around camera, STRICTLY EXCLUDED from train interior AABB
     const activeSnow =
       s.weather === "whiteout"
         ? SNOW_COUNT
@@ -517,8 +536,15 @@ export class World3D {
         : Math.floor(SNOW_COUNT * 0.18);
     this.snow.geometry.setDrawRange(0, activeSnow);
     const windSpeed =
-      (s.weather === "whiteout" ? 19 : 9.5) + s.throttleCur * 14;
-    const fallSpeed = s.weather === "whiteout" ? 5.2 : 3.2;
+      (s.weather === "whiteout" ? 21 : 10.5) + s.throttleCur * 15;
+    const fallSpeed = s.weather === "whiteout" ? 5.6 : 3.4;
+
+    const isWide = cameraMode === "fulltrain";
+    const halfX = isWide ? 115 : 50;
+    const halfZ = isWide ? 75 : 32;
+    const maxY = isWide ? 42 : 24;
+    const centerSnowX = isWide ? TRAIN_TOTAL_LEN * 0.5 : camPos.x;
+    const centerSnowZ = isWide ? 0 : camPos.z;
 
     for (let i = 0; i < activeSnow; i++) {
       const ix = i * 3;
@@ -526,23 +552,24 @@ export class World3D {
       let sy = this.snowPositions[ix + 1] - fallSpeed * dt;
       let sz = this.snowPositions[ix + 2];
 
-      const dx = sx - camPos.x;
-      if (dx < -45) sx += 90;
-      else if (dx > 45) sx -= 90;
-      if (sy < -2) sy += 24;
-      const dz = sz - camPos.z;
-      if (dz < -28) sz += 56;
-      else if (dz > 28) sz -= 56;
+      const dx = sx - centerSnowX;
+      if (dx < -halfX) sx += halfX * 2;
+      else if (dx > halfX) sx -= halfX * 2;
+      if (sy < -2) sy += maxY + 2;
+      else if (sy > maxY) sy -= maxY + 2;
+      const dz = sz - centerSnowZ;
+      if (dz < -halfZ) sz += halfZ * 2;
+      else if (dz > halfZ) sz -= halfZ * 2;
 
-      // Push snow outside the train interior envelope so it never snows indoors
+      // Push snow outside the Snowpiercer interior envelope so it never snows indoors
       if (
-        sx > -0.5 &&
-        sx < CAR_LEN * CAR_COUNT + 1.5 &&
-        sy > 0.15 &&
-        sy < 5.85 &&
-        Math.abs(sz) < 2.75
+        sx > -1.0 &&
+        sx < CAR_LEN * CAR_COUNT + 6.5 &&
+        sy > 0.2 &&
+        sy < ROOF_Y + 1.0 &&
+        Math.abs(sz) < CAR_HALF_W + 0.35
       ) {
-        sz = sz >= 0 ? 3.2 : -3.2;
+        sz = sz >= 0 ? CAR_HALF_W + 0.85 : -(CAR_HALF_W + 0.85);
       }
 
       this.snowPositions[ix] = sx;

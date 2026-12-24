@@ -6,8 +6,12 @@ import { Train3D } from "./train3d";
 import {
   CAR_HALF_W,
   CAR_LEN,
+  DECK_HEIGHT,
+  DOOR_HALF_Z,
   LADDER_Z,
   LOWER_Y,
+  ROOF_Y,
+  TRAIN_TOTAL_LEN,
   UPPER_Y,
   deckBaseY,
   ladderWorldX,
@@ -23,6 +27,7 @@ import { World3D } from "./world3d";
 export interface MeridianSceneCallbacks {
   onSceneClick: (target: ClickTarget3D) => void;
   onCameraModeChange?: (mode: CameraMode) => void;
+  onDoorEvent?: (open: boolean) => void;
 }
 
 export class MeridianScene3D {
@@ -37,11 +42,11 @@ export class MeridianScene3D {
 
   private mode: CameraMode = "follow";
   private camYaw = Math.PI; // looking toward -X (rear of train from Executive)
-  private camPitch = 0.20;
-  private camDist = 2.75;
+  private camPitch = 0.18;
+  private camDist = 3.2;
   private camInitialized = false;
-  private smoothTarget = new THREE.Vector3(152, 1.5, 0);
-  private smoothCamPos = new THREE.Vector3(155, 2.2, 0.3);
+  private smoothTarget = new THREE.Vector3(152, 1.8, 0);
+  private smoothCamPos = new THREE.Vector3(155, 2.5, 0.3);
 
   private raycaster = new THREE.Raycaster();
   private pointerDown = false;
@@ -75,7 +80,7 @@ export class MeridianScene3D {
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.12, 420);
+    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.12, 1100);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -96,13 +101,13 @@ export class MeridianScene3D {
     container.appendChild(canvas);
 
     // 2 global lights (leaves 6 of 8 budget for Train3D interior pool + lantern)
-    const hemi = new THREE.HemisphereLight(0xb6d2e8, 0x3b2c1d, 0.92);
-    const dir = new THREE.DirectionalLight(0xffe7c2, 1.05);
-    dir.position.set(45, 55, 38);
+    const hemi = new THREE.HemisphereLight(0xb6d2e8, 0x3b2c1d, 0.94);
+    const dir = new THREE.DirectionalLight(0xffe7c2, 1.12);
+    dir.position.set(60, 82, 56);
     this.scene.add(hemi, dir);
 
     this.world = new World3D(this.scene);
-    this.train = new Train3D(this.scene, initial.carriages);
+    this.train = new Train3D(this.scene, initial.carriages, callbacks.onDoorEvent);
     this.chars = new CharactersManager3D(initial.npcs, carOrder, crowdByCar);
     this.scene.add(this.world.group, this.train.group, this.chars.group);
 
@@ -145,13 +150,17 @@ export class MeridianScene3D {
 
       if (this.mode === "cutaway" && Math.abs(e.clientX - this.downX) > 18) {
         this.mode = "exterior";
-        this.camDist = 8.4;
-        this.camPitch = 0.34;
+        this.camDist = 12.0;
+        this.camPitch = 0.28;
         this.callbacks.onCameraModeChange?.("exterior");
       }
 
       this.camYaw += dx * 0.0048;
-      this.camPitch = Math.max(-0.18, Math.min(0.72, this.camPitch + dy * 0.0038));
+      if (this.mode === "fulltrain") {
+        this.camPitch = Math.max(0.04, Math.min(0.95, this.camPitch + dy * 0.0038));
+      } else {
+        this.camPitch = Math.max(-0.18, Math.min(0.72, this.camPitch + dy * 0.0038));
+      }
     };
 
     const onUp = (e: PointerEvent) => {
@@ -165,11 +174,15 @@ export class MeridianScene3D {
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      this.camDist = Math.max(1.75, Math.min(13.0, this.camDist + e.deltaY * 0.004));
-      if (this.camDist > 4.6 && this.mode === "follow") {
+      if (this.mode === "fulltrain") {
+        this.camDist = Math.max(24.0, Math.min(185.0, this.camDist + e.deltaY * 0.065));
+        return;
+      }
+      this.camDist = Math.max(1.9, Math.min(22.0, this.camDist + e.deltaY * 0.006));
+      if (this.camDist > 5.0 && this.mode === "follow") {
         this.mode = "exterior";
         this.callbacks.onCameraModeChange?.("exterior");
-      } else if (this.camDist <= 4.1 && this.mode === "exterior") {
+      } else if (this.camDist <= 4.4 && this.mode === "exterior") {
         this.mode = "follow";
         this.callbacks.onCameraModeChange?.("follow");
       }
@@ -192,7 +205,7 @@ export class MeridianScene3D {
 
   private handleClick(clientX: number, clientY: number): void {
     const s = this.lastSnap;
-    if (!s || !s.started || s.over) return;
+    if (!s || !s.started || s.over || this.mode === "fulltrain") return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -202,7 +215,6 @@ export class MeridianScene3D {
     const hits = this.raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return;
 
-    // Prefer NPC / ladder / action hits over floor hits if near the top
     const topSpecial = hits.find(
       (h) =>
         h.object.userData?.clickKind === "npc" ||
@@ -225,7 +237,6 @@ export class MeridianScene3D {
       }
     }
 
-    // In interior follow mode prioritize clicking the current deck floor
     const floorHit =
       (this.mode === "follow"
         ? hits.find(
@@ -256,21 +267,26 @@ export class MeridianScene3D {
   setCameraMode(mode: CameraMode): void {
     this.mode = mode;
     if (mode === "follow") {
-      this.camDist = 2.75;
-      this.camPitch = 0.20;
+      this.camDist = 3.2;
+      this.camPitch = 0.18;
     } else if (mode === "exterior") {
-      this.camDist = 8.4;
-      this.camPitch = 0.34;
-    } else {
+      this.camDist = 12.0;
+      this.camPitch = 0.28;
+    } else if (mode === "cutaway") {
       this.camYaw = -Math.PI / 2;
-      this.camDist = 11.5;
-      this.camPitch = 0.16;
+      this.camDist = 16.5;
+      this.camPitch = 0.15;
+    } else {
+      // Full Train Exterior View: wide dramatic 3/4 view framing the entire 180m Snowpiercer
+      this.camYaw = -Math.PI * 0.62;
+      this.camDist = 86.0;
+      this.camPitch = 0.22;
     }
     this.callbacks.onCameraModeChange?.(mode);
   }
 
   cycleCameraMode(): CameraMode {
-    const order: CameraMode[] = ["follow", "exterior", "cutaway"];
+    const order: CameraMode[] = ["follow", "exterior", "cutaway", "fulltrain"];
     const next = order[(order.indexOf(this.mode) + 1) % order.length];
     this.setCameraMode(next);
     return next;
@@ -278,8 +294,8 @@ export class MeridianScene3D {
 
   snapBehindPlayer(yaw: number): void {
     this.camYaw = yaw;
-    this.camPitch = 0.20;
-    this.camDist = 2.75;
+    this.camPitch = 0.18;
+    this.camDist = 3.2;
     this.mode = "follow";
     this.camInitialized = false;
     this.callbacks.onCameraModeChange?.("follow");
@@ -287,13 +303,37 @@ export class MeridianScene3D {
 
   private updateCamera(s: SceneSnapshot, dt: number, t: number): void {
     if (!s.started) {
-      // Title screen cinematic sweep beside the speeding locomotive & train
-      const focusX = 160 + Math.sin(t * 0.14) * 28;
-      const cx = focusX + Math.cos(t * 0.18) * 16;
-      const cz = 18.5 + Math.sin(t * 0.22) * 3.5;
-      const cy = 6.2 + Math.sin(t * 0.15) * 1.4;
+      // Title screen cinematic sweep beside the monumental Snowpiercer locomotive & train
+      const focusX = 148 + Math.sin(t * 0.14) * 34;
+      const cx = focusX + Math.cos(t * 0.16) * 24;
+      const cz = 28 + Math.sin(t * 0.2) * 5;
+      const cy = 9.5 + Math.sin(t * 0.15) * 2.2;
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(focusX - 2, 2.5, 0);
+      this.camera.lookAt(focusX - 4, 4.0, 0);
+      return;
+    }
+
+    if (this.mode === "fulltrain") {
+      const desiredTarget = new THREE.Vector3(TRAIN_TOTAL_LEN * 0.5, ROOF_Y * 0.50, 0);
+      const fwdX = Math.cos(this.camYaw);
+      const fwdZ = Math.sin(this.camYaw);
+      const horDist = Math.cos(this.camPitch) * this.camDist;
+      const desiredCam = new THREE.Vector3(
+        desiredTarget.x - fwdX * horDist,
+        desiredTarget.y + Math.sin(this.camPitch) * this.camDist + 3.0,
+        desiredTarget.z - fwdZ * horDist
+      );
+      if (!this.camInitialized) {
+        this.smoothTarget.copy(desiredTarget);
+        this.smoothCamPos.copy(desiredCam);
+        this.camInitialized = true;
+      } else {
+        const k = Math.min(1, dt * 7);
+        this.smoothTarget.lerp(desiredTarget, k);
+        this.smoothCamPos.lerp(desiredCam, k);
+      }
+      this.camera.position.copy(this.smoothCamPos);
+      this.camera.lookAt(this.smoothTarget);
       return;
     }
 
@@ -317,21 +357,20 @@ export class MeridianScene3D {
       this.camYaw = -Math.PI / 2;
     }
 
-    const desiredTarget = new THREE.Vector3(px, deckY + (this.mode === "follow" ? 1.28 : 1.75), pz);
-    const shoulder = this.mode === "follow" ? 0.26 : 0;
+    const desiredTarget = new THREE.Vector3(px, deckY + (this.mode === "follow" ? 1.38 : 2.35), pz);
+    const shoulder = this.mode === "follow" ? 0.30 : 0;
     const horDist = Math.cos(this.camPitch) * this.camDist;
     const desiredCam = new THREE.Vector3(
       desiredTarget.x - fwdX * horDist + rightX * shoulder,
-      desiredTarget.y + Math.sin(this.camPitch) * this.camDist + (this.mode === "follow" ? 0.28 : 1.2),
+      desiredTarget.y + Math.sin(this.camPitch) * this.camDist + (this.mode === "follow" ? 0.30 : 1.5),
       desiredTarget.z - fwdZ * horDist + rightZ * shoulder
     );
 
     // Interior spring-arm wall & bulkhead collision clamp in follow mode
-    if (this.mode === "follow" && this.camDist <= 4.3) {
-      desiredCam.y = Math.max(deckY + 0.45, Math.min(deckY + 2.48, desiredCam.y));
-      desiredCam.z = Math.max(-CAR_HALF_W + 0.34, Math.min(CAR_HALF_W - 0.34, desiredCam.z));
+    if (this.mode === "follow" && this.camDist <= 4.7) {
+      desiredCam.y = Math.max(deckY + 0.52, Math.min(deckY + DECK_HEIGHT - 0.35, desiredCam.y));
+      desiredCam.z = Math.max(-CAR_HALF_W + 0.38, Math.min(CAR_HALF_W - 0.38, desiredCam.z));
 
-      // Check inter-carriage bulkheads between target and desiredCam
       const dx = desiredCam.x - desiredTarget.x;
       if (Math.abs(dx) > 0.01) {
         const minCar = Math.floor(Math.min(desiredTarget.x, desiredCam.x) / CAR_LEN);
@@ -341,7 +380,7 @@ export class MeridianScene3D {
           const u = (bx - desiredTarget.x) / dx;
           if (u > 0.02 && u < 1.0) {
             const zHit = desiredTarget.z + (desiredCam.z - desiredTarget.z) * u;
-            const isSolid = k === 0 || k === 10 || Math.abs(zHit) > 0.80;
+            const isSolid = k === 0 || k === 10 || Math.abs(zHit) > DOOR_HALF_Z - 0.10;
             if (isSolid) {
               const safeU = Math.max(0.08, u - 0.12);
               desiredCam.lerpVectors(desiredTarget, desiredCam, safeU);
@@ -383,33 +422,36 @@ export class MeridianScene3D {
     this.lastSnap = s;
     const t = performance.now() / 1000;
 
-    this.chars.update(s, dt, t);
+    const hideInterior = this.mode === "fulltrain" || !s.started;
+    this.chars.group.visible = !hideInterior;
+    if (!hideInterior) {
+      this.chars.update(s, dt, t);
+    }
     this.updateCamera(s, dt, t);
     this.chars.getHeroLanternWorldPos(this.tmpLantern);
-    this.train.update(s, dt, t, this.camera.position, this.tmpLantern);
-    this.world.update(s, dt, t, this.camera.position);
+    this.train.update(s, dt, t, this.camera.position, this.tmpLantern, this.mode);
+    this.world.update(s, dt, t, this.camera.position, this.mode);
 
     this.renderer.render(this.scene, this.camera);
 
-    // Project floating [E] interaction prompt anchor
-    if (!s.started || s.over) {
+    // Hide floating interaction & ladder prompts in exterior fulltrain view
+    if (!s.started || s.over || this.mode === "fulltrain") {
       return { x: 0, y: 0, visible: false, ladderX: 0, ladderY: 0, ladderVisible: false };
     }
     const npcPos = s.nearNpcId ? this.chars.getNpcWorldPos(s.nearNpcId) : null;
     if (npcPos) {
-      this.tmpAnchor.set(npcPos.x, npcPos.y + 2.05, npcPos.z);
+      this.tmpAnchor.set(npcPos.x, npcPos.y + 2.12, npcPos.z);
     } else {
-      this.tmpAnchor.set(simToWorldX(s.playerX), deckBaseY(s.floor) + 2.02, s.playerZ);
+      this.tmpAnchor.set(simToWorldX(s.playerX), deckBaseY(s.floor) + 2.08, s.playerZ);
     }
     const main = this.projectPoint(this.tmpAnchor);
 
-    // Project [Space] ladder climb prompt if near ladder
     const lwx = ladderWorldX(s.nearCarIdx);
     const nearLadder =
       !s.climb && Math.abs(simToWorldX(s.playerX) - lwx) < 1.65 && Math.abs(s.playerZ - LADDER_Z) < 1.6;
     let ladder = { x: 0, y: 0, visible: false };
     if (nearLadder) {
-      this.tmpLadder.set(lwx, (s.floor === 0 ? LOWER_Y : UPPER_Y) + 1.55, LADDER_Z + 0.15);
+      this.tmpLadder.set(lwx, (s.floor === 0 ? LOWER_Y : UPPER_Y) + 1.85, LADDER_Z + 0.15);
       ladder = this.projectPoint(this.tmpLadder);
     }
 

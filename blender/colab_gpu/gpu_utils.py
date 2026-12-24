@@ -4,9 +4,9 @@ for The Last Meridian 3D Colab pipeline.
 Coordinate Contract (glTF export_yup=True):
   Blender (X, Y, Z) -> Three.js (X, Z, -Y)
   - Train length runs along Blender +X (0..18.0m per carriage)
-  - Height runs along Blender +Z (LOWER=0.22, UPPER=3.02, ROOF=5.76)
-  - Three.js +Z side wall (Wall_PosZ) sits at Blender Y = -2.60
-  - Three.js -Z side wall (Wall_NegZ) sits at Blender Y = +2.60
+  - Height runs along Blender +Z (LOWER=0.45, UPPER=4.05, ROOF=7.65)
+  - Three.js +Z side wall (Wall_PosZ) sits at Blender Y = -3.55
+  - Three.js -Z side wall (Wall_NegZ) sits at Blender Y = +3.55
 """
 from __future__ import annotations
 
@@ -237,7 +237,12 @@ def export_glb(filepath: Path, use_selection: bool = False, export_animations: b
     print(f"[GLB] Exported {filepath} ({filepath.stat().st_size / 1024:.1f} KB)", flush=True)
 
 
-def update_manifest(section: str, item_id: str, generated_by: str = "colab-gpu-cycles") -> None:
+def update_manifest(
+    section: str,
+    item_id: str,
+    generated_by: str = "colab-gpu-cycles",
+    schema_version: Optional[int] = None,
+) -> None:
     """Safely register an exported asset ID in models/3d/manifest.json."""
     MODELS_3D_DIR.mkdir(parents=True, exist_ok=True)
     data = {
@@ -259,6 +264,11 @@ def update_manifest(section: str, item_id: str, generated_by: str = "colab-gpu-c
         lst.append(item_id)
     data[section] = sorted(lst)
     data["generatedBy"] = generated_by
+    if schema_version is not None:
+        if section == "carriages":
+            data["carriageVersion"] = int(schema_version)
+        elif section == "characters":
+            data["characterVersion"] = int(schema_version)
     MANIFEST_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 

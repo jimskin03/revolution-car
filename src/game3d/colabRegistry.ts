@@ -1,8 +1,13 @@
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { ColabManifest } from "./types3d";
 
+const MIN_CARRIAGE_VERSION = 2;
+const MIN_CHARACTER_VERSION = 2;
+
 const DEFAULT_MANIFEST: ColabManifest = {
   version: 1,
+  carriageVersion: 1,
+  characterVersion: 1,
   generatedBy: "builtin-hybrid",
   carriages: [],
   characters: [],
@@ -24,6 +29,10 @@ export function loadColabManifest(): Promise<ColabManifest> {
       const data = (await res.json()) as Partial<ColabManifest>;
       manifest = {
         version: typeof data.version === "number" ? data.version : 1,
+        carriageVersion:
+          typeof data.carriageVersion === "number" ? data.carriageVersion : 1,
+        characterVersion:
+          typeof data.characterVersion === "number" ? data.characterVersion : 1,
         generatedBy:
           typeof data.generatedBy === "string"
             ? data.generatedBy
@@ -48,10 +57,15 @@ export function getColabStatus(): {
   count: number;
   generatedBy: string;
 } {
-  const count =
-    manifest.carriages.length +
-    manifest.characters.length +
-    manifest.biomes.length;
+  const carCount =
+    (manifest.carriageVersion ?? 1) >= MIN_CARRIAGE_VERSION
+      ? manifest.carriages.length
+      : 0;
+  const charCount =
+    (manifest.characterVersion ?? 1) >= MIN_CHARACTER_VERSION
+      ? manifest.characters.length
+      : 0;
+  const count = carCount + charCount + manifest.biomes.length;
   return {
     active: count > 0,
     count,
@@ -79,12 +93,14 @@ function loadCached(
 
 export async function loadColabCarriage(id: string): Promise<GLTF | null> {
   const m = await loadColabManifest();
+  if ((m.carriageVersion ?? 1) < MIN_CARRIAGE_VERSION) return null;
   if (!m.carriages.includes(id)) return null;
   return loadCached(carriageCache, `./models/3d/carriages/${id}.glb`);
 }
 
 export async function loadColabCharacter(id: string): Promise<GLTF | null> {
   const m = await loadColabManifest();
+  if ((m.characterVersion ?? 1) < MIN_CHARACTER_VERSION) return null;
   if (!m.characters.includes(id)) return null;
   return loadCached(characterCache, `./models/3d/characters/${id}.glb`);
 }
