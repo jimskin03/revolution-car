@@ -664,7 +664,7 @@ export class Train3D {
       const zPos = side * CAR_HALF_W;
       const wg = new THREE.Group();
       wg.name = name;
-      const wallLen = isLoco ? CAR_LEN - 2.4 : CAR_LEN;
+      const wallLen = isLoco ? CAR_LEN - 0.8 : CAR_LEN;
       const cx = wallLen * 0.5;
 
       // Lower armored hull band
@@ -777,7 +777,7 @@ export class Train3D {
     // 6. Vaulted Snowpiercer Roof Shell with Continuous Dorsal Armored Mechanical Spine
     const roofShell = new THREE.Group();
     roofShell.name = "Roof_Shell";
-    const roofLen = isLoco ? CAR_LEN - 2.4 : CAR_LEN + 0.16;
+    const roofLen = isLoco ? CAR_LEN - 0.8 : CAR_LEN + 0.16;
     const crownW = (CAR_HALF_W - 0.36) * 2;
 
     const roofPanel = new THREE.Mesh(
@@ -1329,14 +1329,14 @@ export class Train3D {
         const locoExt = new THREE.Group();
         locoExt.name = "Snowpiercer_Loco_Armor";
 
-        // Lower armored wedge prow (stops at cockpit windshield sill y = UPPER_Y + 1.55 = 5.60)
+        // Lower armored wedge prow (starts at CAR_LEN - 0.8 = 17.2m so flywheel & helm stay unobstructed!)
         const lowerShape = new THREE.Shape();
-        lowerShape.moveTo(CAR_LEN - 2.4, 0.05);
+        lowerShape.moveTo(CAR_LEN - 0.8, 0.05);
         lowerShape.lineTo(CAR_LEN + 4.8, 0.05);
         lowerShape.lineTo(CAR_LEN + 4.2, 2.1);
         lowerShape.lineTo(CAR_LEN + 2.5, 4.4);
-        lowerShape.lineTo(CAR_LEN + 1.45, UPPER_Y + 1.55);
-        lowerShape.lineTo(CAR_LEN - 2.4, UPPER_Y + 1.55);
+        lowerShape.lineTo(CAR_LEN + 1.2, UPPER_Y + 1.40);
+        lowerShape.lineTo(CAR_LEN - 0.8, UPPER_Y + 1.40);
         lowerShape.closePath();
         const lowerGeo = new THREE.ExtrudeGeometry(lowerShape, {
           depth: CAR_HALF_W * 1.98,
@@ -1349,13 +1349,13 @@ export class Train3D {
         const lowerMesh = new THREE.Mesh(lowerGeo, hullMat);
         locoExt.add(lowerMesh);
 
-        // Upper armored brow roof cap overhanging the open panoramic cockpit glass (y = 7.10..8.50)
+        // Upper armored brow roof cap overhanging the open panoramic cockpit glass (y = 7.15..8.50)
         const browShape = new THREE.Shape();
-        browShape.moveTo(CAR_LEN - 2.4, ROOF_Y - 0.55);
-        browShape.lineTo(CAR_LEN + 0.55, ROOF_Y - 0.55);
+        browShape.moveTo(CAR_LEN - 0.8, ROOF_Y - 0.50);
+        browShape.lineTo(CAR_LEN + 0.45, ROOF_Y - 0.50);
         browShape.lineTo(CAR_LEN + 0.15, ROOF_Y + 0.15);
-        browShape.lineTo(CAR_LEN - 1.2, ROOF_Y + 0.35);
-        browShape.lineTo(CAR_LEN - 2.4, ROOF_Y + 0.85);
+        browShape.lineTo(CAR_LEN - 0.45, ROOF_Y + 0.45);
+        browShape.lineTo(CAR_LEN - 0.8, ROOF_Y + 0.85);
         browShape.closePath();
         const browGeo = new THREE.ExtrudeGeometry(browShape, {
           depth: CAR_HALF_W * 1.98,
@@ -1372,11 +1372,11 @@ export class Train3D {
         for (const pz of [-(CAR_HALF_W - 0.16), -1.15, 1.15, CAR_HALF_W - 0.16]) {
           const isOuter = Math.abs(pz) > 2.0;
           const pillar = new THREE.Mesh(
-            new THREE.BoxGeometry(isOuter ? 0.42 : 0.16, 2.02, isOuter ? 0.36 : 0.14),
+            new THREE.BoxGeometry(isOuter ? 0.42 : 0.16, 1.92, isOuter ? 0.36 : 0.14),
             this.steelDark
           );
-          pillar.position.set(CAR_LEN + 0.82, UPPER_Y + 2.34, pz);
-          pillar.rotation.z = 0.62;
+          pillar.position.set(CAR_LEN + 0.82, UPPER_Y + 2.25, pz);
+          pillar.rotation.z = 0.42;
           locoExt.add(pillar);
         }
 
@@ -1492,22 +1492,40 @@ export class Train3D {
 
         // Open panoramic armored cockpit windshield (transparent in interior view; opaque dark in fulltrain via rig.windowMeshes!)
         const cockpitVisor = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, 1.98, CAR_HALF_W * 1.88),
+          new THREE.BoxGeometry(0.12, 1.92, CAR_HALF_W * 1.88),
           this.glassMat
         );
-        cockpitVisor.position.set(CAR_LEN + 0.85, UPPER_Y + 2.34, 0);
-        cockpitVisor.rotation.z = 0.62;
+        cockpitVisor.position.set(CAR_LEN + 0.82, UPPER_Y + 2.25, 0);
+        cockpitVisor.rotation.z = 0.42;
         extG.add(cockpitVisor);
         rig.windowMeshes.push(cockpitVisor);
 
         // Solid dark backing inside extSealGroup so fulltrain exterior shows zero interior through windshield
         const cockpitSeal = new THREE.Mesh(
-          new THREE.BoxGeometry(0.22, 2.02, CAR_HALF_W * 1.90),
+          new THREE.BoxGeometry(0.22, 1.96, CAR_HALF_W * 1.90),
           this.steelDark
         );
-        cockpitSeal.position.set(CAR_LEN + 0.70, UPPER_Y + 2.34, 0);
-        cockpitSeal.rotation.z = 0.62;
+        cockpitSeal.position.set(CAR_LEN + 0.68, UPPER_Y + 2.25, 0);
+        cockpitSeal.rotation.z = 0.42;
         rig.extSealGroup.add(cockpitSeal);
+
+        // Flanking wrap-around side-cockpit glazing bridging x = 17.2m to the windshield A-pillars
+        for (const side of [-1, 1]) {
+          const sideGlass = new THREE.Mesh(
+            new THREE.BoxGeometry(1.85, 1.72, 0.10),
+            this.glassMat
+          );
+          sideGlass.position.set(CAR_LEN + 0.10, UPPER_Y + 2.25, side * (CAR_HALF_W - 0.12));
+          extG.add(sideGlass);
+          rig.windowMeshes.push(sideGlass);
+
+          const sideSeal = new THREE.Mesh(
+            new THREE.BoxGeometry(1.90, 1.76, 0.20),
+            this.steelDark
+          );
+          sideSeal.position.set(CAR_LEN + 0.10, UPPER_Y + 2.25, side * (CAR_HALF_W - 0.18));
+          rig.extSealGroup.add(sideSeal);
+        }
 
         // Twin angled armored exhaust stacks + dorsal turbine vents behind cockpit
         for (const sz of [-1.3, 1.3]) {
