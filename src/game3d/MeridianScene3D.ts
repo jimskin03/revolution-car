@@ -1,0 +1,434 @@
+import * as THREE from "three";
+import { CharactersManager3D } from "./characters3d";
+import { loadColabManifest } from "./colabRegistry";
+import { preloadAllItemProps } from "./propsLoader";
+import { Train3D } from "./train3d";
+import {
+  CAR_HALF_W,
+  CAR_LEN,
+  LADDER_Z,
+  LOWER_Y,
+  UPPER_Y,
+  deckBaseY,
+  ladderWorldX,
+  simToWorldX,
+  type CameraMode,
+  type ClickTarget3D,
+  type CrowdSpec,
+  type PromptAnchor3D,
+  type SceneSnapshot,
+} from "./types3d";
+import { World3D } from "./world3d";
+
+export interface MeridianSceneCallbacks {
+  onSceneClick: (target: ClickTarget3D) => void;
+  onCameraModeChange?: (mode: CameraMode) => void;
+}
+
+export class MeridianScene3D {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private world: World3D;
+  private train: Train3D;
+  private chars: CharactersManager3D;
+  private callbacks: MeridianSceneCallbacks;
+
+  private mode: CameraMode = "follow";
+  private camYaw = Math.PI; // looking toward -X (rear of train from Executive)
+  private camPitch = 0.20;
+  private camDist = 2.75;
+  private camInitialized = false;
+  private smoothTarget = new THREE.Vector3(152, 1.5, 0);
+  private smoothCamPos = new THREE.Vector3(155, 2.2, 0.3);
+
+  private raycaster = new THREE.Raycaster();
+  private pointerDown = false;
+  private downX = 0;
+  private downY = 0;
+  private lastX = 0;
+  private lastY = 0;
+  private dragged = false;
+  private resizeObs: ResizeObserver;
+  private lastSnap: SceneSnapshot | null = null;
+  private tmpLantern = new THREE.Vector3();
+  private tmpAnchor = new THREE.Vector3();
+  private tmpLadder = new THREE.Vector3();
+
+  constructor(
+    container: HTMLElement,
+    initial: SceneSnapshot,
+    carOrder: readonly string[],
+    crowdByCar: Record<string, CrowdSpec[]>,
+    callbacks: MeridianSceneCallbacks
+  ) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.lastSnap = initial;
+
+    void loadColabManifest();
+    preloadAllItemProps();
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x162230);
+
+    const w = Math.max(1, container.clientWidth);
+    const h = Math.max(1, container.clientHeight);
+    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.12, 420);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+    });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.setSize(w, h);
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+
+    const canvas = this.renderer.domElement;
+    canvas.style.display = "block";
+    canvas.style.width = "100%";
+    canvas.style.height = "100%";
+    canvas.style.cursor = "grab";
+    container.innerHTML = "";
+    container.appendChild(canvas);
+
+    // 2 global lights (leaves 6 of 8 budget for Train3D interior pool + lantern)
+    const hemi = new THREE.HemisphereLight(0xb6d2e8, 0x3b2c1d, 0.92);
+    const dir = new THREE.DirectionalLight(0xffe7c2, 1.05);
+    dir.position.set(45, 55, 38);
+    this.scene.add(hemi, dir);
+
+    this.world = new World3D(this.scene);
+    this.train = new Train3D(this.scene, initial.carriages);
+    this.chars = new CharactersManager3D(initial.npcs, carOrder, crowdByCar);
+    this.scene.add(this.world.group, this.train.group, this.chars.group);
+
+    this.bindEvents(canvas);
+    this.resizeObs = new ResizeObserver(() => this.handleResize());
+    this.resizeObs.observe(container);
+  }
+
+  private handleResize(): void {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  private bindEvents(canvas: HTMLCanvasElement): void {
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      this.pointerDown = true;
+      this.dragged = false;
+      this.downX = e.clientX;
+      this.downY = e.clientY;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      canvas.style.cursor = "grabbing";
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (!this.pointerDown) return;
+      const dx = e.clientX - this.lastX;
+      const dy = e.clientY - this.lastY;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+
+      if (!this.dragged && Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 6) {
+        this.dragged = true;
+      }
+      if (!this.dragged) return;
+
+      if (this.mode === "cutaway" && Math.abs(e.clientX - this.downX) > 18) {
+        this.mode = "exterior";
+        this.camDist = 8.4;
+        this.camPitch = 0.34;
+        this.callbacks.onCameraModeChange?.("exterior");
+      }
+
+      this.camYaw += dx * 0.0048;
+      this.camPitch = Math.max(-0.18, Math.min(0.72, this.camPitch + dy * 0.0038));
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (!this.pointerDown) return;
+      this.pointerDown = false;
+      canvas.style.cursor = "grab";
+      if (!this.dragged) {
+        this.handleClick(e.clientX, e.clientY);
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      this.camDist = Math.max(1.75, Math.min(13.0, this.camDist + e.deltaY * 0.004));
+      if (this.camDist > 4.6 && this.mode === "follow") {
+        this.mode = "exterior";
+        this.callbacks.onCameraModeChange?.("exterior");
+      } else if (this.camDist <= 4.1 && this.mode === "exterior") {
+        this.mode = "follow";
+        this.callbacks.onCameraModeChange?.("follow");
+      }
+    };
+
+    canvas.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+
+    this.cleanupListeners = () => {
+      canvas.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("wheel", onWheel);
+    };
+  }
+
+  private cleanupListeners: () => void = () => {};
+
+  private handleClick(clientX: number, clientY: number): void {
+    const s = this.lastSnap;
+    if (!s || !s.started || s.over) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+
+    const targets = [...this.chars.pickMeshes, ...this.train.pickMeshes];
+    const hits = this.raycaster.intersectObjects(targets, false);
+    if (hits.length === 0) return;
+
+    // Prefer NPC / ladder / action hits over floor hits if near the top
+    const topSpecial = hits.find(
+      (h) =>
+        h.object.userData?.clickKind === "npc" ||
+        h.object.userData?.clickKind === "ladder" ||
+        h.object.userData?.clickKind === "action"
+    );
+    if (topSpecial && topSpecial.distance < hits[0].distance + 1.8) {
+      const ud = topSpecial.object.userData;
+      if (ud.clickKind === "npc") {
+        this.callbacks.onSceneClick({ kind: "npc", npcId: ud.npcId });
+        return;
+      }
+      if (ud.clickKind === "ladder") {
+        this.callbacks.onSceneClick({ kind: "ladder", carIdx: ud.carIdx });
+        return;
+      }
+      if (ud.clickKind === "action") {
+        this.callbacks.onSceneClick({ kind: "action", carIdx: ud.carIdx });
+        return;
+      }
+    }
+
+    // In interior follow mode prioritize clicking the current deck floor
+    const floorHit =
+      (this.mode === "follow"
+        ? hits.find(
+            (h) =>
+              h.object.userData?.clickKind === "floor" &&
+              h.object.userData?.floor === s.floor
+          )
+        : undefined) ?? hits.find((h) => h.object.userData?.clickKind === "floor");
+
+    if (floorHit) {
+      this.callbacks.onSceneClick({
+        kind: "floor",
+        worldX: floorHit.point.x,
+        worldZ: floorHit.point.z,
+        floor: floorHit.object.userData.floor as 0 | 1,
+      });
+    }
+  }
+
+  getCameraMode(): CameraMode {
+    return this.mode;
+  }
+
+  getCameraYaw(): number {
+    return this.camYaw;
+  }
+
+  setCameraMode(mode: CameraMode): void {
+    this.mode = mode;
+    if (mode === "follow") {
+      this.camDist = 2.75;
+      this.camPitch = 0.20;
+    } else if (mode === "exterior") {
+      this.camDist = 8.4;
+      this.camPitch = 0.34;
+    } else {
+      this.camYaw = -Math.PI / 2;
+      this.camDist = 11.5;
+      this.camPitch = 0.16;
+    }
+    this.callbacks.onCameraModeChange?.(mode);
+  }
+
+  cycleCameraMode(): CameraMode {
+    const order: CameraMode[] = ["follow", "exterior", "cutaway"];
+    const next = order[(order.indexOf(this.mode) + 1) % order.length];
+    this.setCameraMode(next);
+    return next;
+  }
+
+  snapBehindPlayer(yaw: number): void {
+    this.camYaw = yaw;
+    this.camPitch = 0.20;
+    this.camDist = 2.75;
+    this.mode = "follow";
+    this.camInitialized = false;
+    this.callbacks.onCameraModeChange?.("follow");
+  }
+
+  private updateCamera(s: SceneSnapshot, dt: number, t: number): void {
+    if (!s.started) {
+      // Title screen cinematic sweep beside the speeding locomotive & train
+      const focusX = 160 + Math.sin(t * 0.14) * 28;
+      const cx = focusX + Math.cos(t * 0.18) * 16;
+      const cz = 18.5 + Math.sin(t * 0.22) * 3.5;
+      const cy = 6.2 + Math.sin(t * 0.15) * 1.4;
+      this.camera.position.set(cx, cy, cz);
+      this.camera.lookAt(focusX - 2, 2.5, 0);
+      return;
+    }
+
+    const px = simToWorldX(s.playerX);
+    const pz = s.playerZ;
+    let deckY = deckBaseY(s.floor);
+    if (s.climb) {
+      const e =
+        s.climb.t < 0.5
+          ? 2 * s.climb.t * s.climb.t
+          : 1 - Math.pow(-2 * s.climb.t + 2, 2) / 2;
+      deckY = deckBaseY(s.climb.from) + (deckBaseY(s.climb.to) - deckBaseY(s.climb.from)) * e;
+    }
+
+    const fwdX = Math.cos(this.camYaw);
+    const fwdZ = Math.sin(this.camYaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    if (this.mode === "cutaway") {
+      this.camYaw = -Math.PI / 2;
+    }
+
+    const desiredTarget = new THREE.Vector3(px, deckY + (this.mode === "follow" ? 1.28 : 1.75), pz);
+    const shoulder = this.mode === "follow" ? 0.26 : 0;
+    const horDist = Math.cos(this.camPitch) * this.camDist;
+    const desiredCam = new THREE.Vector3(
+      desiredTarget.x - fwdX * horDist + rightX * shoulder,
+      desiredTarget.y + Math.sin(this.camPitch) * this.camDist + (this.mode === "follow" ? 0.28 : 1.2),
+      desiredTarget.z - fwdZ * horDist + rightZ * shoulder
+    );
+
+    // Interior spring-arm wall & bulkhead collision clamp in follow mode
+    if (this.mode === "follow" && this.camDist <= 4.3) {
+      desiredCam.y = Math.max(deckY + 0.45, Math.min(deckY + 2.48, desiredCam.y));
+      desiredCam.z = Math.max(-CAR_HALF_W + 0.34, Math.min(CAR_HALF_W - 0.34, desiredCam.z));
+
+      // Check inter-carriage bulkheads between target and desiredCam
+      const dx = desiredCam.x - desiredTarget.x;
+      if (Math.abs(dx) > 0.01) {
+        const minCar = Math.floor(Math.min(desiredTarget.x, desiredCam.x) / CAR_LEN);
+        const maxCar = Math.floor(Math.max(desiredTarget.x, desiredCam.x) / CAR_LEN);
+        for (let k = Math.max(0, minCar); k <= Math.min(10, maxCar + 1); k++) {
+          const bx = k * CAR_LEN;
+          const u = (bx - desiredTarget.x) / dx;
+          if (u > 0.02 && u < 1.0) {
+            const zHit = desiredTarget.z + (desiredCam.z - desiredTarget.z) * u;
+            const isSolid = k === 0 || k === 10 || Math.abs(zHit) > 0.80;
+            if (isSolid) {
+              const safeU = Math.max(0.08, u - 0.12);
+              desiredCam.lerpVectors(desiredTarget, desiredCam, safeU);
+              break;
+            }
+          }
+        }
+      }
+      desiredCam.x = Math.max(0.45, Math.min(CAR_LEN * 10 - 2.9, desiredCam.x));
+    }
+
+    if (!this.camInitialized) {
+      this.smoothTarget.copy(desiredTarget);
+      this.smoothCamPos.copy(desiredCam);
+      this.camInitialized = true;
+    } else {
+      const k = Math.min(1, dt * 10);
+      this.smoothTarget.lerp(desiredTarget, k);
+      this.smoothCamPos.lerp(desiredCam, k);
+    }
+
+    this.camera.position.copy(this.smoothCamPos);
+    this.camera.lookAt(this.smoothTarget);
+  }
+
+  private projectPoint(v: THREE.Vector3): { x: number; y: number; visible: boolean } {
+    const p = v.clone().project(this.camera);
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    if (p.z < -1 || p.z > 1) return { x: 0, y: 0, visible: false };
+    return {
+      x: (p.x * 0.5 + 0.5) * w,
+      y: (-p.y * 0.5 + 0.5) * h,
+      visible: true,
+    };
+  }
+
+  renderFrame(s: SceneSnapshot, dt: number): PromptAnchor3D {
+    this.lastSnap = s;
+    const t = performance.now() / 1000;
+
+    this.chars.update(s, dt, t);
+    this.updateCamera(s, dt, t);
+    this.chars.getHeroLanternWorldPos(this.tmpLantern);
+    this.train.update(s, dt, t, this.camera.position, this.tmpLantern);
+    this.world.update(s, dt, t, this.camera.position);
+
+    this.renderer.render(this.scene, this.camera);
+
+    // Project floating [E] interaction prompt anchor
+    if (!s.started || s.over) {
+      return { x: 0, y: 0, visible: false, ladderX: 0, ladderY: 0, ladderVisible: false };
+    }
+    const npcPos = s.nearNpcId ? this.chars.getNpcWorldPos(s.nearNpcId) : null;
+    if (npcPos) {
+      this.tmpAnchor.set(npcPos.x, npcPos.y + 2.05, npcPos.z);
+    } else {
+      this.tmpAnchor.set(simToWorldX(s.playerX), deckBaseY(s.floor) + 2.02, s.playerZ);
+    }
+    const main = this.projectPoint(this.tmpAnchor);
+
+    // Project [Space] ladder climb prompt if near ladder
+    const lwx = ladderWorldX(s.nearCarIdx);
+    const nearLadder =
+      !s.climb && Math.abs(simToWorldX(s.playerX) - lwx) < 1.65 && Math.abs(s.playerZ - LADDER_Z) < 1.6;
+    let ladder = { x: 0, y: 0, visible: false };
+    if (nearLadder) {
+      this.tmpLadder.set(lwx, (s.floor === 0 ? LOWER_Y : UPPER_Y) + 1.55, LADDER_Z + 0.15);
+      ladder = this.projectPoint(this.tmpLadder);
+    }
+
+    return {
+      x: main.x,
+      y: main.y,
+      visible: main.visible,
+      ladderX: ladder.x,
+      ladderY: ladder.y,
+      ladderVisible: ladder.visible,
+    };
+  }
+
+  dispose(): void {
+    this.resizeObs.disconnect();
+    this.cleanupListeners();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

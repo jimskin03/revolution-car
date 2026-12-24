@@ -895,3 +895,55 @@ export function drawBiomeForeground(ctx: CanvasRenderingContext2D, env: BiomeEnv
 export function bridgeWeight(): number {
   return (lastBlend ?? computeBlend(lastKm)).weights.bridge;
 }
+
+export interface Biome3DState {
+  id: BiomeId;
+  from: BiomeId;
+  to: BiomeId;
+  k: number;
+  weights: Record<BiomeId, number>;
+  top: [number, number, number];
+  mid: [number, number, number];
+  horizon: [number, number, number];
+  haze: [number, number, number];
+  ground: [[number, number, number], [number, number, number], [number, number, number]];
+  seed: number;
+}
+
+/** Synchronize biome state for the Three.js 3D renderer and return blended sky/ground palettes. */
+export function syncBiome3D(distanceKm: number, running: boolean): Biome3DState {
+  tickState({
+    W: 1280,
+    H: 800,
+    distPx: distanceKm * 900,
+    distanceKm,
+    t: performance.now() / 1000,
+    groundY: 640,
+    weather: "snow",
+    running,
+  });
+  const b = computeBlend(distanceKm);
+  lastBlend = b;
+  const id = b.k > 0.5 ? b.to : b.from;
+  const sf = SKY[b.from];
+  const st = SKY[b.to];
+  const t = b.k;
+  return {
+    id,
+    from: b.from,
+    to: b.to,
+    k: t,
+    weights: { ...b.weights },
+    top: mixc(sf.top, st.top, t),
+    mid: mixc(sf.mid, st.mid, t),
+    horizon: mixc(sf.horizon, st.horizon, t),
+    haze: mixc(sf.haze, st.haze, t),
+    ground: [
+      mixc(sf.ground[0], st.ground[0], t),
+      mixc(sf.ground[1], st.ground[1], t),
+      mixc(sf.ground[2], st.ground[2], t),
+    ],
+    seed: biomeSeed(b, id),
+  };
+}
+
