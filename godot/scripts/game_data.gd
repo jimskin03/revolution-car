@@ -14,7 +14,7 @@ const WALK_HALF_Z: float = 2.70
 const DOOR_HALF_Z: float = 1.05
 const LADDER_Z: float = -2.65
 
-const GOAL_KM: float = 60.0
+const GOAL_KM: float = 176.0
 const STOP_AUTO_RESUME: float = 300.0
 const STOP_HEALTH_DRAIN_PER_SEC: float = 10.0 / 60.0
 
@@ -677,7 +677,7 @@ const RANDOM_EVENTS: Array = [
 
 const CHAPTERS: Array = [
 	{
-		"title": "Chapter I — The Empty Throne", "cap": 13.0,
+		"title": "Chapter I — The Empty Throne", "cap": 38.0,
 		"intro": {
 			"kicker": "Chapter I — The Empty Throne", "title": "The council is dead",
 			"body": "Seven chairs, seven bodies, no wounds anyone will name. The train is approaching a major engineering failure and 8,000 people are waiting to hear who commands them now. Walk the train. Learn it. Then decide what it becomes.",
@@ -704,7 +704,7 @@ const CHAPTERS: Array = [
 		},
 	},
 	{
-		"title": "Chapter II — The Weight of Survival", "cap": 26.0,
+		"title": "Chapter II — The Weight of Survival", "cap": 76.0,
 		"intro": {
 			"kicker": "Chapter II — The Weight of Survival", "title": "The ration queue turns",
 			"body": "Commons workers have stopped the soup line in protest. Rearborn families were turned away again while the Executive restaurant served a second course. The whole train is watching.",
@@ -731,7 +731,7 @@ const CHAPTERS: Array = [
 		},
 	},
 	{
-		"title": "Chapter III — The Forbidden Station", "cap": 39.0,
+		"title": "Chapter III — The Forbidden Station", "cap": 114.0,
 		"intro": {
 			"kicker": "Chapter III — The Forbidden Station", "title": "A signal in the white",
 			"body": "Scouts report a station not on any chart — lights burning, a garden under glass, and a signal repeating the Meridian's mission code. Ilya's hands are shaking.",
@@ -759,7 +759,7 @@ const CHAPTERS: Array = [
 		},
 	},
 	{
-		"title": "Chapter IV — The Great Divide", "cap": 51.0,
+		"title": "Chapter IV — The Great Divide", "cap": 150.0,
 		"intro": {
 			"kicker": "Chapter IV — The Great Divide", "title": "The train argues with itself",
 			"body": "Faction leaders openly challenge your authority in the coupling. Someone painted a line across the corridor floor. People are choosing sides.",
@@ -786,7 +786,7 @@ const CHAPTERS: Array = [
 		},
 	},
 	{
-		"title": "Chapter V — The Last Meridian", "cap": 60.0,
+		"title": "Chapter V — The Last Meridian", "cap": 176.0,
 		"intro": {
 			"kicker": "Chapter V — The Last Meridian", "title": "The terminus that isn't",
 			"body": "The loop ends ahead — or begins again. The original destination was a decision the first council was too afraid to make. Now it is yours.",

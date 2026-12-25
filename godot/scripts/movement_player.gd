@@ -30,7 +30,7 @@ func _ready() -> void:
 	camera.name = "MainCamera"
 	camera.fov = 58.0
 	camera.near = 0.14
-	camera.far = 1100.0
+	camera.far = 1600.0
 	camera.current = true
 	add_child(camera)
 

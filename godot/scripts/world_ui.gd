@@ -1152,7 +1152,7 @@ func refresh_hud() -> void:
 	_hud_ch_lbl.text = "CH %d · DAY %d" % [mini(_gs.chapter_idx, 4) + 1, _gs.day]
 	var kmh: int = int(round(_gs.pace * 3600.0))
 	var brown: String = " · BROWNOUT" if _gs.is_brownout() else ""
-	_hud_stats_lbl.text = "%.1f km · %d km/h · %s %d°C · %d km/h%s" % [_gs.distance, kmh, _gs.weather_state.get("label", "Snow"), int(_gs.weather_state.get("temp_c", -30)), int(_gs.weather_state.get("wind_kmh", 40)), brown]
+	_hud_stats_lbl.text = "Rev %d · %.1f km · %d km/h · %s %d°C · %d km/h%s" % [_gs.get_revolution(), _gs.distance, kmh, _gs.weather_state.get("label", "Snow"), int(_gs.weather_state.get("temp_c", -30)), int(_gs.weather_state.get("wind_kmh", 40)), brown]
 	_pause_btn.text = ">" if _gs.paused else "II"
 	_mute_btn.text = "MUTE" if _sound.muted else "SND"
 	_sandbox_btn.text = "SBX ON" if _gs.sandbox else "SBX OFF"
