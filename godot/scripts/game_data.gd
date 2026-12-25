@@ -1,18 +1,18 @@
 class_name GameData
 extends RefCounted
 
-# Shared metric constants matching the Cycles-baked GLB carriages
+# Shared metric constants matching the redesigned Snowpiercer GLB carriages
 const CAR_COUNT: int = 10
 const CAR_LEN: float = 18.0
 const TRAIN_TOTAL_LEN: float = CAR_LEN * CAR_COUNT # 180.0m
-const CAR_HALF_W: float = 2.60
-const LOWER_Y: float = 0.24
-const UPPER_Y: float = 3.04
-const ROOF_Y: float = 5.92
+const CAR_HALF_W: float = 3.55
+const LOWER_Y: float = 0.45
+const UPPER_Y: float = 4.05
+const ROOF_Y: float = 7.65
 const DECK_HEIGHT: float = UPPER_Y - LOWER_Y
-const WALK_HALF_Z: float = 1.85
+const WALK_HALF_Z: float = 2.70
 const DOOR_HALF_Z: float = 1.05
-const LADDER_Z: float = -1.78
+const LADDER_Z: float = -2.65
 
 const GOAL_KM: float = 176.0
 const STOP_AUTO_RESUME: float = 300.0

@@ -1,20 +1,35 @@
-"""Headless Blender CUDA/OptiX v3 builder for photo-accurate obsidian Snowpiercer 3D carriages.
+"""Headless Blender Cycles GPU driver for the bespoke Snowpiercer carriage redesign.
 
 Usage on Google Colab GPU:
-  blender -b -P blender/colab_gpu/build_3d_carriages.py -- --samples 128 --bake-res 1024 --render-preview
+  blender -b -P blender/colab_gpu/build_3d_carriages.py -- --samples 96 --bake-res 1024
   blender -b -P blender/colab_gpu/build_3d_carriages.py -- --only loco,exec --samples 96
+  blender -b -P blender/colab_gpu/build_3d_carriages.py -- --no-preview   # skip preview PNGs
 
-Matches Three.js v3 Snowpiercer spatial contract (glTF export_yup=True):
-  - Length X in [0.0, 18.0]m (loco armored prow extends forward from x=17.2m to 24.8m)
+For each car_id in CARRIAGE_SPECS this driver imports the bespoke builder
+carriages/<car_id>_carriage.py and calls
+  build_carriage(spec, bake_res=..., bake_samples=...)
+which builds the redesigned armored exterior, GPU AO-bakes it, and exports
+models/3d/carriages/<car_id>.glb.
+
+Right after each export it renders a fast 800x450 3/4 exterior preview PNG to
+models/3d/carriages/previews/<car_id>_preview.png (Cycles GPU, 24 samples,
+use_denoising=False + use_persistent_data=False so it never renders black on the
+Colab T4, with a black-frame check + CPU fallback like gpu_utils.py).
+
+The legacy v3 obsidian builder (build_carriage_scene) is kept below for reference
+but is no longer called by main().
+
+Spatial contract shared by every bespoke builder (glTF export_yup=True):
+  - Length X in [0.0, 18.0]m (loco armored prow + snow-ram plow reach X ~= 24.5m)
   - Lower deck floor top at Z=0.45m, Upper mezzanine top at Z=4.05m, Roof at Z=7.65m
   - Wall_PosZ (Three.js +Z) placed at Blender Y=-3.55m
   - Wall_NegZ (Three.js -Z) placed at Blender Y=+3.55m
   - Open 2.30m centered inter-carriage gangway portals (Y in [-1.15, +1.15]) on BOTH decks
-  - Exports schema v3 ("carriageVersion": 3 in models/3d/manifest.json)
 """
 from __future__ import annotations
 
 import argparse
+import importlib
 import math
 import sys
 from pathlib import Path
@@ -39,6 +54,8 @@ from gpu_utils import (  # noqa: E402
     render_continent_panorama_gpu,
     reset_scene,
     update_manifest,
+    _panorama_is_black,
+    _scene_bounds,
 )
 
 CAR_LEN = 18.0
@@ -703,26 +720,232 @@ def build_carriage_scene(
     return out_path
 
 
+PREVIEW_DIR = MODELS_3D_DIR / "carriages" / "previews"
+PREVIEW_WIDTH = 800
+PREVIEW_HEIGHT = 450
+PREVIEW_SAMPLES = 24
+
+# 3/4 exterior camera direction (front-right, slightly elevated), derived from the
+# suggested standard framing: camera (24.5, -18.5, 9.5) looking at (9.0, 0.0, 3.6).
+PREVIEW_CAM_DIR = Vector((24.5 - 9.0, -18.5 - 0.0, 9.5 - 3.6)).normalized()
+PREVIEW_LENS_MM = 50.0
+PREVIEW_SENSOR_MM = 36.0
+
+
+def _preview_mesh_objects() -> List[bpy.types.Object]:
+    objs = []
+    for ob in bpy.context.scene.objects:
+        if ob.type != "MESH" or ob.hide_render:
+            continue
+        if ob.name.startswith("Preview_"):
+            continue
+        objs.append(ob)
+    return objs
+
+
+def _setup_preview_world_and_lights(center: Vector) -> None:
+    scene = bpy.context.scene
+    world = bpy.data.worlds.new("Preview_SlateSky")
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg is not None:
+        # Cold slate-blue sky so dark gunmetal armor separates from the background.
+        bg.inputs["Color"].default_value = (0.20, 0.28, 0.38, 1.0)
+        bg.inputs["Strength"].default_value = 1.0
+    scene.world = world
+
+    def add_sun(name: str, from_dir: Vector, energy: float, color: tuple, angle_deg: float) -> None:
+        ld = bpy.data.lights.new(name, "SUN")
+        ld.energy = energy
+        ld.color = color
+        ld.angle = math.radians(angle_deg)  # soft shadows
+        ob = bpy.data.objects.new(name, ld)
+        # Sun rays travel along local -Z, so point +Z back toward the light source.
+        ob.rotation_euler = from_dir.normalized().to_track_quat("Z", "Y").to_euler()
+        scene.collection.objects.link(ob)
+
+    # Soft cool key from the camera side (front-right, high).
+    add_sun("Preview_KeySun", Vector((0.55, -0.75, 0.85)), 3.2, (0.86, 0.91, 1.00), 14.0)
+    # Cool rim from behind-left to outline the roof, spine and prow edges.
+    add_sun("Preview_RimSun", Vector((-0.70, 0.80, 0.55)), 2.6, (0.70, 0.82, 1.00), 8.0)
+    # Low warm fill from the front-left so the bogies and lower armor stay readable.
+    add_sun("Preview_FillSun", Vector((0.80, -0.30, 0.18)), 1.1, (1.00, 0.86, 0.70), 20.0)
+    # Soft underside bounce so the glowing kinetic bogie actuators read against the chassis.
+    add_sun("Preview_UnderFill", Vector((0.20, -0.60, -0.35)), 0.35, (0.80, 0.86, 1.00), 30.0)
+
+
+def _frame_preview_camera(car_id: str, mins: Vector, maxs: Vector, center: Vector) -> bpy.types.Object:
+    scene = bpy.context.scene
+    if car_id == "loco":
+        # Aim slightly forward so the wedge prow + snow-ram plow (tip X ~= 24.5) are framed heroically.
+        target = Vector((11.5, center.y, max(3.6, center.z * 0.9)))
+    else:
+        target = Vector((9.0, 0.0, 3.6))
+        # Tall roof hardware (e.g. the water car's crown melt-tank, top Z ~= 12.65) shifts the aim up.
+        if maxs.z > 9.5:
+            target.z = center.z
+
+    cam_data = bpy.data.cameras.new("Preview_Camera")
+    cam_data.lens = PREVIEW_LENS_MM
+    cam_data.sensor_width = PREVIEW_SENSOR_MM
+    cam_data.sensor_fit = "HORIZONTAL"
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = 500.0
+    cam = bpy.data.objects.new("Preview_Camera", cam_data)
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+
+    aspect = PREVIEW_WIDTH / float(PREVIEW_HEIGHT)
+    half_h = math.atan(PREVIEW_SENSOR_MM * 0.5 / PREVIEW_LENS_MM)
+    half_v = math.atan(math.tan(half_h) / aspect)
+
+    forward = -PREVIEW_CAM_DIR  # camera looks toward the target
+    rot = forward.to_track_quat("-Z", "Y")
+    right = rot @ Vector((1.0, 0.0, 0.0))
+    up = rot @ Vector((0.0, 1.0, 0.0))
+
+    corners = [
+        Vector((x, y, z))
+        for x in (mins.x, maxs.x)
+        for y in (mins.y, maxs.y)
+        for z in (mins.z, maxs.z)
+    ]
+    margin = 1.10
+    dist = 1.0
+    for c in corners:
+        rel = c - target
+        need_h = abs(rel.dot(right)) * margin / math.tan(half_h)
+        need_v = abs(rel.dot(up)) * margin / math.tan(half_v)
+        # Distance is measured from the target along -forward; a corner closer to the camera
+        # (positive projection onto PREVIEW_CAM_DIR) needs extra distance.
+        toward_cam = rel.dot(PREVIEW_CAM_DIR)
+        dist = max(dist, need_h + toward_cam, need_v + toward_cam, toward_cam + 2.0)
+
+    cam.location = target + PREVIEW_CAM_DIR * dist
+    cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
+    print(
+        f"[Preview] {car_id}: camera at ({cam.location.x:.2f}, {cam.location.y:.2f}, {cam.location.z:.2f}) "
+        f"-> target ({target.x:.2f}, {target.y:.2f}, {target.z:.2f}), "
+        f"bounds X[{mins.x:.2f},{maxs.x:.2f}] Y[{mins.y:.2f},{maxs.y:.2f}] Z[{mins.z:.2f},{maxs.z:.2f}]",
+        flush=True,
+    )
+    return cam
+
+
+def render_carriage_preview_gpu(car_id: str) -> Path:
+    """Render an 800x450 3/4 exterior preview PNG of the carriage currently in the scene."""
+    scene = bpy.context.scene
+    out_path = PREVIEW_DIR / f"{car_id}_preview.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    meshes = _preview_mesh_objects()
+    mins, maxs, center, _size = _scene_bounds(meshes)
+    _setup_preview_world_and_lights(center)
+    _frame_preview_camera(car_id, mins, maxs, center)
+
+    prev_engine = scene.render.engine
+    prev_samples = scene.cycles.samples
+    prev_denoise = scene.cycles.use_denoising
+    prev_persistent = scene.render.use_persistent_data
+    prev_device = scene.cycles.device
+    prev_x, prev_y = scene.render.resolution_x, scene.render.resolution_y
+    prev_pct = scene.render.resolution_percentage
+    prev_path = scene.render.filepath
+    prev_transparent = scene.render.film_transparent
+
+    def _render_checked(label: str) -> bool:
+        bpy.ops.render.render(write_still=True)
+        black, mean = _panorama_is_black(out_path)
+        print(
+            f"[Preview] {car_id} {label}: {out_path.name} mean brightness {mean:.4f}"
+            + (" -> BLACK frame" if black else " -> ok"),
+            flush=True,
+        )
+        return not black
+
+    try:
+        scene.render.engine = "CYCLES"
+        scene.cycles.samples = PREVIEW_SAMPLES
+        scene.render.resolution_x = PREVIEW_WIDTH
+        scene.render.resolution_y = PREVIEW_HEIGHT
+        scene.render.resolution_percentage = 100
+        scene.render.film_transparent = False
+        scene.render.image_settings.file_format = "PNG"
+        scene.render.image_settings.color_mode = "RGB"
+        scene.render.filepath = str(out_path)
+
+        # Colab T4 Cycles OptiX fix: disable denoising & persistent data (never render black).
+        scene.cycles.use_denoising = False
+        scene.render.use_persistent_data = False
+        ok = _render_checked(f"GPU ({scene.cycles.device})")
+        if not ok and scene.cycles.device != "CPU":
+            scene.cycles.device = "CPU"
+            ok = _render_checked("CPU fallback")
+        if not ok:
+            print(f"[Preview] WARNING: {car_id} preview is still black after fallback.", flush=True)
+        print(f"[Preview] Wrote {out_path} ({PREVIEW_WIDTH}x{PREVIEW_HEIGHT}, {PREVIEW_SAMPLES} spp)", flush=True)
+    except Exception as exc:  # never fail the GLB bake because of a preview
+        print(f"[Preview] {car_id} preview skipped ({exc})", flush=True)
+    finally:
+        scene.render.engine = prev_engine
+        scene.cycles.samples = prev_samples
+        scene.cycles.use_denoising = prev_denoise
+        scene.render.use_persistent_data = prev_persistent
+        scene.cycles.device = prev_device
+        scene.render.resolution_x, scene.render.resolution_y = prev_x, prev_y
+        scene.render.resolution_percentage = prev_pct
+        scene.render.filepath = prev_path
+        scene.render.film_transparent = prev_transparent
+    return out_path
+
+
+def build_bespoke_carriage(car_id: str, spec: dict, bake_res: int, bake_samples: int) -> Path:
+    """Import carriages.<car_id>_carriage and build + export models/3d/carriages/<car_id>.glb."""
+    module = importlib.import_module(f"carriages.{car_id}_carriage")
+    return module.build_carriage(dict(spec), bake_res=bake_res, bake_samples=bake_samples)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--samples", type=int, default=96)
     parser.add_argument("--bake-res", type=int, default=1024)
     parser.add_argument("--only", type=str, default="")
-    parser.add_argument("--render-preview", action="store_true")
+    parser.add_argument(
+        "--render-preview",
+        action="store_true",
+        help="Kept for compatibility with the Colab notebook; 3/4 previews render by default.",
+    )
+    parser.add_argument(
+        "--no-preview",
+        action="store_true",
+        help="Skip the 3/4 exterior preview PNG pass.",
+    )
     args = parser.parse_args(parse_script_args())
 
     selected = [s.strip() for s in args.only.split(",") if s.strip()]
+    unknown = [s for s in selected if s not in CARRIAGE_SPECS]
+    if unknown:
+        raise SystemExit(f"Unknown carriage id(s): {', '.join(unknown)}")
+
+    previews: List[Path] = []
     for car_id, spec in CARRIAGE_SPECS.items():
         if selected and car_id not in selected:
             continue
-        print(f"[Carriage v3] Building obsidian Snowpiercer {car_id}...", flush=True)
-        build_carriage_scene(
+        print(f"[Carriage redesign] Building bespoke Snowpiercer {car_id}...", flush=True)
+        out_path = build_bespoke_carriage(
             car_id,
             spec,
             bake_res=args.bake_res,
             bake_samples=args.samples,
-            render_preview=args.render_preview,
         )
+        print(f"[Carriage redesign] Exported {out_path}", flush=True)
+        if not args.no_preview:
+            previews.append(render_carriage_preview_gpu(car_id))
+
+    if previews:
+        print("[Preview] 3/4 exterior previews:", flush=True)
+        for p in previews:
+            print(f"  - {p}", flush=True)
 
 
 if __name__ == "__main__":
