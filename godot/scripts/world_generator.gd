@@ -1,16 +1,15 @@
 class_name MeridianWorldGenerator
 extends Node3D
 
-# Adapted from SummerEngine/template-3d-procedural-road-world/scripts/world_generator.gd
-# Endless Snowpiercer glacial rail corridor with dynamic sculpted canyon terrain,
-# viaducts, avalanche tunnels, buried frozen ruins, 7 continent landmarks,
-# fog-swallowed panorama cylinders, and window-visible turbulence VFX.
+# Endless Snowpiercer glacial rail corridor across 7 continents with dynamic sculpted
+# canyon terrain, viaducts, avalanche tunnels, Cycles-baked & procedural collapsed ruins,
+# post-apocalyptic weathering shaders, rubble debris fields, valley mist, and turbulence VFX.
 
 const RIBBON_SEGS: int = 240
 const RIBBON_U_MIN: float = -860.0
 const RIBBON_U_MAX: float = 1540.0
-const TERRAIN_SEGS_U: int = 112
-const TERRAIN_SEGS_Z: int = 16
+const TERRAIN_SEGS_U: int = 128
+const TERRAIN_SEGS_Z: int = 22
 const TERRAIN_HALF_W: float = 1800.0
 
 const SLEEPER_COUNT: int = 540
@@ -20,51 +19,83 @@ const RETAINING_COUNT: int = 88
 const PYLON_COUNT: int = 16
 const TUNNEL_ARCH_COUNT: int = 34
 const GANTRY_COUNT: int = 18
-const PROP_SPAN_X: float = 2200.0
-const PROPS_PER_CONTINENT: int = 240
+const PROP_SPAN_X: float = 2300.0
+const PROPS_PER_CONTINENT: int = 300
+const VALLEY_MIST_COUNT: int = 36
+const MAX_RUBBLE_PER_CONTINENT: int = 96
 
 const CONTINENT_PROP_POOLS: Dictionary = {
 	"europe": [
-		"cc0_building_a", "cc0_building_b", "cc0_building_c", "cc0_gothic_tower",
-		"cc0_castle_base", "cc0_stone_arch_bridge", "cc0_bridge_stone", "cc0_snow_pine_a",
-		"cc0_snow_pine_b", "cc0_ruined_column", "cc0_pylon_light", "cc0_snow_bunker",
-		"cc0_abandoned_carriage",
+		"proc_collapsed_tower", "proc_gutted_shell", "ruined_tower",
+		"cc0_building_a", "cc0_building_b", "cc0_building_c",
+		"cc0_gothic_tower", "cc0_castle_base", "apoc_broken_overpass",
+		"cc0_stone_arch_bridge", "cc0_bridge_stone", "cc0_ruined_column",
+		"cc0_snow_bunker", "cc0_abandoned_carriage", "alpine_peak",
+		"pine_cluster", "cc0_snow_pine_a", "cc0_snow_pine_b", "cc0_pylon_light",
 	],
 	"asia": [
-		"cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_skyscraper_c", "cc0_crane",
-		"cc0_gothic_tower", "cc0_mesa_tall", "cc0_cliff_large", "cc0_cargo_ship_a",
-		"cc0_container_a", "cc0_container_b", "cc0_pine_tall", "cc0_snow_pine_a",
-		"cc0_pylon_light",
+		"apoc_ruined_skyscraper", "proc_fallen_skyscraper", "proc_collapsed_tower",
+		"proc_gutted_shell", "cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_skyscraper_c",
+		"apoc_broken_overpass", "cc0_crane", "apoc_wrecked_ship", "cc0_cargo_ship_a",
+		"cc0_container_a", "cc0_container_b", "cc0_gothic_tower", "apoc_volcanic_crag",
+		"alpine_peak", "pine_cluster", "cc0_snow_pine_a", "cc0_pylon_light",
 	],
 	"africa": [
-		"cc0_obelisk", "cc0_ruined_column", "cc0_silo_large", "cc0_silo_small",
-		"cc0_water_tower", "cc0_acacia_dead", "cc0_mesa_tall", "cc0_red_rock",
-		"cc0_cliff_large", "cc0_factory_a", "cc0_crane",
+		"proc_ruined_temple_terrace", "cc0_obelisk", "cc0_ruin_column_tall",
+		"cc0_ruined_column", "proc_collapsed_tower", "proc_gutted_shell",
+		"cc0_factory_a", "cc0_silo_large", "cc0_silo_small", "cc0_water_tower",
+		"cc0_crane", "apoc_broken_overpass", "cc0_mesa_tall", "cc0_red_rock",
+		"cc0_cliff_large", "cc0_acacia_dead", "cc0_tree_skeleton",
 	],
 	"north_america": [
-		"cc0_house_a", "cc0_house_b", "cc0_house_c", "cc0_road_bridge",
-		"cc0_bridge_pillar", "cc0_highway_sign", "cc0_pylon_light", "cc0_pine_tall",
-		"cc0_snow_pine_b", "cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_silo_large",
-		"cc0_water_tower", "cc0_factory_a", "cc0_abandoned_carriage",
+		"apoc_ruined_skyscraper", "proc_fallen_skyscraper", "proc_collapsed_tower",
+		"proc_gutted_shell", "cc0_skyscraper_a", "cc0_skyscraper_b",
+		"apoc_broken_overpass", "cc0_road_bridge", "cc0_bridge_pillar",
+		"cc0_highway_sign", "cc0_house_a", "cc0_house_b", "cc0_house_c",
+		"cc0_factory_a", "cc0_silo_large", "cc0_water_tower", "cc0_abandoned_carriage",
+		"pine_cluster", "cc0_snow_pine_b", "cc0_pylon_light",
 	],
 	"south_america": [
-		"cc0_mesa_tall", "cc0_cliff_large", "cc0_terrace_steps", "cc0_tree_skeleton",
-		"cc0_palm_tall", "cc0_bridge_stone", "cc0_stone_arch_bridge", "cc0_road_bridge",
-		"cc0_ruined_column", "cc0_snow_pine_a",
+		"proc_ruined_temple_terrace", "proc_collapsed_tower", "proc_gutted_shell",
+		"ruined_tower", "cc0_building_c", "cc0_house_b", "cc0_terrace_steps",
+		"cc0_ruined_column", "cc0_stone_arch_bridge", "cc0_bridge_stone",
+		"apoc_broken_overpass", "alpine_peak", "apoc_volcanic_crag", "cc0_mesa_tall",
+		"cc0_cliff_large", "cc0_tree_skeleton", "pine_cluster", "cc0_palm_tall",
 	],
 	"oceania": [
-		"cc0_cargo_ship_a", "cc0_cargo_ship_b", "cc0_shipwreck", "cc0_harbour_dock",
-		"cc0_container_a", "cc0_container_b", "cc0_mesa_tall", "cc0_red_rock",
-		"cc0_palm_tall", "cc0_crane", "cc0_ice_crystal", "cc0_silo_small",
-		"cc0_water_tower", "cc0_cliff_large",
+		"apoc_wrecked_ship", "cc0_shipwreck", "cc0_cargo_ship_a", "cc0_cargo_ship_b",
+		"cc0_harbour_dock", "apoc_ruined_skyscraper", "proc_fallen_skyscraper",
+		"proc_collapsed_tower", "proc_collapsed_dome_hab", "cc0_skyscraper_c",
+		"cc0_building_b", "cc0_crane", "cc0_container_a", "cc0_container_b",
+		"apoc_broken_overpass", "cc0_water_tower", "cc0_silo_small",
+		"cc0_red_rock", "cc0_mesa_tall", "cc0_cliff_large", "ice_spire",
 	],
 	"antarctica": [
-		"cc0_ice_crystal", "cc0_snow_pile", "cc0_research_dome", "cc0_satellite_dish",
-		"cc0_snow_bunker", "cc0_shipwreck", "cc0_cliff_large", "cc0_crane",
+		"proc_collapsed_dome_hab", "cc0_research_dome", "cc0_satellite_dish",
+		"cc0_snow_bunker", "ruined_tower", "proc_gutted_shell", "apoc_wrecked_ship",
+		"cc0_shipwreck", "cc0_crane", "cc0_container_a", "ice_spire",
+		"cc0_ice_crystal", "apoc_volcanic_crag", "alpine_peak",
+		"cc0_cliff_large", "cc0_snow_pile",
 	],
 }
 
 const PROP_HEIGHT_RANGE: Dictionary = {
+	# Procedural collapsed & fallen ruin archetypes
+	"proc_collapsed_tower": [28.0, 48.0],
+	"proc_fallen_skyscraper": [14.0, 22.0], # Already toppled ~78 deg; spans ~38-58m wide
+	"proc_gutted_shell": [20.0, 36.0],
+	"proc_collapsed_dome_hab": [14.0, 24.0],
+	"proc_ruined_temple_terrace": [16.0, 28.0],
+	# Cycles-AO-baked biome & apocalypse GLBs
+	"apoc_ruined_skyscraper": [42.0, 74.0],
+	"apoc_broken_overpass": [12.0, 20.0],
+	"apoc_wrecked_ship": [14.0, 24.0],
+	"apoc_volcanic_crag": [28.0, 62.0],
+	"ruined_tower": [24.0, 42.0],
+	"ice_spire": [22.0, 50.0],
+	"alpine_peak": [42.0, 86.0],
+	"pine_cluster": [13.0, 25.0],
+	# CC0 props
 	"cc0_building_a": [22.0, 36.0], "cc0_building_b": [22.0, 36.0], "cc0_building_c": [18.0, 30.0],
 	"cc0_skyscraper_a": [42.0, 68.0], "cc0_skyscraper_b": [50.0, 82.0], "cc0_skyscraper_c": [46.0, 74.0],
 	"cc0_factory_a": [16.0, 26.0], "cc0_silo_large": [16.0, 24.0], "cc0_silo_small": [10.0, 16.0],
@@ -86,6 +117,48 @@ const PROP_HEIGHT_RANGE: Dictionary = {
 	"cc0_ice_crystal": [16.0, 34.0], "cc0_research_dome": [16.0, 24.0], "cc0_satellite_dish": [14.0, 22.0],
 }
 
+const BUILDING_PROPS: Array[String] = [
+	"proc_collapsed_tower", "proc_fallen_skyscraper", "proc_gutted_shell",
+	"proc_collapsed_dome_hab", "proc_ruined_temple_terrace",
+	"apoc_ruined_skyscraper", "ruined_tower",
+	"cc0_building_a", "cc0_building_b", "cc0_building_c",
+	"cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_skyscraper_c",
+	"cc0_house_a", "cc0_house_b", "cc0_house_c",
+	"cc0_factory_a", "cc0_gothic_tower", "cc0_castle_base",
+	"cc0_silo_large", "cc0_silo_small", "cc0_research_dome",
+	"cc0_snow_bunker", "cc0_obelisk", "cc0_ruin_column_tall",
+	"cc0_ruined_column", "cc0_terrace_steps",
+]
+
+const CC0_DECAY_BUILDINGS: Array[String] = [
+	"cc0_building_a", "cc0_building_b", "cc0_building_c",
+	"cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_skyscraper_c",
+	"cc0_house_a", "cc0_house_b", "cc0_house_c",
+	"cc0_factory_a", "cc0_gothic_tower", "cc0_castle_base",
+	"cc0_silo_large", "cc0_silo_small", "cc0_water_tower",
+	"cc0_research_dome", "cc0_snow_bunker",
+]
+
+const INFRA_PROPS: Array[String] = [
+	"apoc_broken_overpass", "apoc_wrecked_ship",
+	"cc0_water_tower", "cc0_crane", "cc0_pylon_light",
+	"cc0_highway_sign", "cc0_road_bridge", "cc0_bridge_pillar",
+	"cc0_stone_arch_bridge", "cc0_bridge_stone", "cc0_abandoned_carriage",
+	"cc0_broken_track", "cc0_cargo_ship_a", "cc0_cargo_ship_b",
+	"cc0_shipwreck", "cc0_harbour_dock", "cc0_container_a", "cc0_container_b",
+	"cc0_satellite_dish",
+]
+
+const CONTINENT_TINTS: Dictionary = {
+	"europe": Color(0.50, 0.56, 0.64),
+	"asia": Color(0.46, 0.52, 0.58),
+	"africa": Color(0.60, 0.54, 0.46),
+	"north_america": Color(0.48, 0.55, 0.62),
+	"south_america": Color(0.49, 0.56, 0.58),
+	"oceania": Color(0.58, 0.51, 0.47),
+	"antarctica": Color(0.52, 0.64, 0.72),
+}
+
 const TURB_BOULDER_COUNT: int = 30
 const TURB_PLUME_COUNT: int = 16
 
@@ -101,6 +174,7 @@ var _terrain_left_mi: MeshInstance3D
 var _terrain_right_mi: MeshInstance3D
 var _terrain_left_mesh: ArrayMesh
 var _terrain_right_mesh: ArrayMesh
+var _terrain_mat: ShaderMaterial
 var _ballast_mi: MeshInstance3D
 var _ballast_mesh: ArrayMesh
 var _rails_mi: MeshInstance3D
@@ -111,17 +185,37 @@ var _girders_mesh: ArrayMesh
 var _sleepers_mm: MultiMeshInstance3D
 var _piers_mm: MultiMeshInstance3D
 var _catenary_mm: MultiMeshInstance3D
+var _catenary_seeds: Array[Dictionary] = []
 var _retaining_mm: MultiMeshInstance3D
+var _retaining_seeds: Array[float] = []
 
 var _bridge_pylons: Array[Node3D] = []
 var _tunnel_arches: Array[Node3D] = []
 var _gantries: Array[Node3D] = []
+var _gantry_meta: Array[Dictionary] = []
+
 var _prop_root: Node3D
 var _continent_prop_groups: Dictionary = {} # continent_id -> Node3D
 var _continent_mm_data: Dictionary = {} # continent_id -> Array[Dictionary] {parts, slots}
+var _continent_rubble_mm: Dictionary = {} # continent_id -> MultiMesh
+var _continent_rubble_slots: Dictionary = {} # continent_id -> Array[Dictionary]
+var _continent_prop_mats: Dictionary = {} # continent_id -> Array[ShaderMaterial]
+var _apoc_prop_shader: Shader
+var _rubble_cluster_mesh: ArrayMesh
 var _last_prop_biome: String = ""
 var _landmarks: Dictionary = {}
+
 var _ground_base_color: Color = Color8(136, 156, 176)
+var _ground_mid_color: Color = Color8(88, 108, 128)
+var _ground_dark_color: Color = Color8(38, 50, 64)
+var _active_relief_from: String = "europe"
+var _active_relief_to: String = "europe"
+var _active_relief_k: float = 0.0
+
+# Low drifting valley mist across ruined city valleys
+var _valley_mist_mm: MultiMeshInstance3D
+var _valley_mist_mat: StandardMaterial3D
+var _valley_mist_slots: Array[Dictionary] = []
 
 # Window-visible turbulence VFX pool (zero extra lights)
 var _turb_group: Node3D
@@ -131,7 +225,7 @@ var _turb_plumes: Array[Dictionary] = []
 var _turb_plume_mat: StandardMaterial3D
 
 var _spindrift_tex: Texture2D
-var _terrain_mat: StandardMaterial3D
+var _shared_apoc_mats: Dictionary = {}
 
 
 func _seeded(n: float) -> float:
@@ -139,19 +233,31 @@ func _seeded(n: float) -> float:
 	return x - floor(x)
 
 
+func _prop_category(prop_id: String) -> String:
+	if prop_id in BUILDING_PROPS:
+		return "building"
+	if prop_id in INFRA_PROPS:
+		return "infra"
+	return "nature"
+
+
 func _ready() -> void:
-	_spindrift_tex = _make_soft_disc_tex()
+	_spindrift_tex = make_soft_disc_tex()
+	_apoc_prop_shader = _make_apoc_prop_shader()
+	_build_shared_proc_mats()
+	_rubble_cluster_mesh = _build_rubble_cluster_mesh()
 	_build_sky_cylinders()
 	_build_abyss_floor()
 	_build_ribbons_and_terrain()
 	_build_multimesh_props()
 	_build_portals_and_gantries()
 	_build_mid_ruins()
+	_build_valley_mist()
 	_build_landmarks()
 	_build_turbulence_vfx()
 
 
-func _make_soft_disc_tex() -> ImageTexture:
+func make_soft_disc_tex() -> ImageTexture:
 	var size: int = 64
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var half: float = float(size) * 0.5
@@ -162,6 +268,638 @@ func _make_soft_disc_tex() -> ImageTexture:
 			a = a * a * 0.62
 			img.set_pixel(x, y, Color(0.86, 0.92, 0.98, a))
 	return ImageTexture.create_from_image(img)
+
+
+func _build_shared_proc_mats() -> void:
+	var defs: Dictionary = {
+		"proc_conc": {"col": Color(0.32, 0.35, 0.39), "rough": 0.90, "metal": 0.08},
+		"proc_conc_dark": {"col": Color(0.11, 0.12, 0.14), "rough": 0.95, "metal": 0.06},
+		"proc_steel": {"col": Color(0.24, 0.19, 0.17), "rough": 0.68, "metal": 0.62},
+		"proc_stone": {"col": Color(0.38, 0.37, 0.35), "rough": 0.92, "metal": 0.04},
+		"proc_snow": {"col": Color(0.76, 0.83, 0.90), "rough": 0.90, "metal": 0.02},
+		"proc_ice": {"col": Color(0.46, 0.68, 0.84), "rough": 0.28, "metal": 0.12},
+	}
+	for k in defs.keys():
+		var m := StandardMaterial3D.new()
+		m.resource_name = String(k)
+		m.albedo_color = defs[k]["col"]
+		m.roughness = float(defs[k]["rough"])
+		m.metallic = float(defs[k]["metal"])
+		_shared_apoc_mats[k] = m
+
+
+func _make_apoc_prop_shader() -> Shader:
+	# Strictly gl_compatibility (WebGL 2) safe: INSTANCE_CUSTOM read only in vertex().
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode cull_back;
+
+uniform sampler2D u_albedo_tex : source_color, filter_linear_mipmap;
+uniform float u_has_tex = 0.0;
+uniform vec4 u_base_col : source_color = vec4(0.45, 0.50, 0.56, 1.0);
+uniform float u_is_building = 1.0;
+uniform float u_mat_kind = 0.0; // 0=normal, 1=snow, 2=ice, 3=dark_void, 4=rusted_steel
+uniform vec3 u_snow_col : source_color = vec3(0.76, 0.83, 0.90);
+uniform vec3 u_continent_tint : source_color = vec3(0.50, 0.56, 0.64);
+uniform float u_base_rough = 0.82;
+uniform float u_base_metal = 0.14;
+
+varying vec4 v_custom;
+varying vec3 v_world_pos;
+varying vec3 v_world_nrm;
+varying vec3 v_local_pos;
+
+float h21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float vnoise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x),
+		mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x),
+		u.y
+	);
+}
+
+void vertex() {
+	v_custom = INSTANCE_CUSTOM;
+	v_local_pos = VERTEX;
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+void fragment() {
+	vec3 src = u_base_col.rgb;
+	if (u_has_tex > 0.5) {
+		src *= texture(u_albedo_tex, UV).rgb;
+	}
+
+	float grime = mix(0.45, 0.92, clamp(v_custom.r, 0.0, 1.0));
+	float frost = mix(0.35, 1.0, clamp(v_custom.g, 0.0, 1.0));
+	float seed_v = v_custom.b * 17.3;
+
+	vec3 wind_dir = normalize(vec3(-0.62, 0.44, 0.65));
+	float top_snow = smoothstep(0.32, 0.78, v_world_nrm.y);
+	float rime = smoothstep(0.16, 0.76, dot(v_world_nrm, wind_dir)) * 0.44 * frost;
+	float streak = vnoise2(vec2((v_world_pos.x + v_world_pos.z) * 0.38 + seed_v, v_world_pos.y * 0.09));
+	float patch_n = vnoise2(vec2(v_world_pos.x * 0.16 - seed_v, v_world_pos.z * 0.16 + v_world_pos.y * 0.14));
+
+	vec3 albedo = src;
+	float rough = max(u_base_rough, 0.74);
+	float metal = u_base_metal;
+	vec3 emit_col = vec3(0.0);
+
+	if (u_mat_kind > 0.5 && u_mat_kind < 1.5) {
+		// Snow drift cap
+		albedo = mix(u_snow_col * 0.88, u_snow_col * 1.04, patch_n);
+		rough = 0.90;
+		metal = 0.02;
+	} else if (u_mat_kind > 1.5 && u_mat_kind < 2.5) {
+		// Glacial icicle / pressure slab
+		albedo = mix(vec3(0.34, 0.54, 0.70), u_snow_col, top_snow * 0.45 + rime * 0.3);
+		rough = 0.28;
+		metal = 0.14;
+	} else if (u_mat_kind > 2.5 && u_mat_kind < 3.5) {
+		// Dark charred interior void
+		albedo = vec3(0.045, 0.052, 0.062) * (0.75 + 0.45 * patch_n);
+		rough = 0.96;
+		metal = 0.06;
+		float ember_cell = h21(floor(v_world_pos.xz * 0.35 + v_world_pos.y * 0.22 + seed_v));
+		if (ember_cell > 0.992 && v_world_nrm.y < 0.35) {
+			emit_col = vec3(0.85, 0.48, 0.16) * 0.55;
+		}
+	} else if (u_mat_kind > 3.5) {
+		// Oxidized rusted steel rebar & girders
+		vec3 rust = mix(vec3(0.22, 0.14, 0.11), vec3(0.14, 0.16, 0.18), streak);
+		albedo = mix(rust, u_snow_col, clamp(top_snow * 0.65 + rime * 0.42, 0.0, 0.82));
+		rough = mix(0.62, 0.90, top_snow);
+		metal = mix(0.60, 0.08, top_snow);
+	} else if (u_is_building > 0.5) {
+		// Aged, abandoned post-apocalyptic concrete / masonry / skyscraper facade
+		float lum = dot(src, vec3(0.299, 0.587, 0.114));
+		float max_c = max(src.r, max(src.g, src.b));
+		float min_c = min(src.r, min(src.g, src.b));
+		float sat = max_c - min_c;
+
+		// Desaturate bright candy/pastel CC0 colors heavily into cold aged slate/concrete
+		vec3 aged = mix(src, vec3(lum) * vec3(0.82, 0.88, 0.94), 0.84);
+		aged = mix(aged, u_continent_tint * (0.45 + 0.55 * lum), 0.24);
+		// Slight darkening of overly bright concrete/white facades
+		aged *= mix(0.76, 0.52, clamp(lum, 0.0, 1.0));
+
+		// Vertical soot, rain-water grime & oxidation rust streaks
+		float vert_stain = smoothstep(0.28, 0.82, streak);
+		vec3 rust_col = vec3(0.24, 0.15, 0.11);
+		vec3 soot_col = vec3(0.06, 0.07, 0.085);
+		aged = mix(aged, rust_col, vert_stain * grime * 0.38 * smoothstep(0.35, 0.72, patch_n));
+		aged = mix(aged, soot_col, smoothstep(0.36, 0.92, streak * 0.72 + patch_n * 0.36) * grime * 0.54);
+
+		// Foundation char & drifted grime near lower local wall
+		float lower_char = 1.0 - smoothstep(0.0, 0.28, clamp(v_local_pos.y * 0.09, 0.0, 1.0));
+		aged = mix(aged, soot_col * 0.85, lower_char * grime * 0.42);
+
+		// Detect bright blue/cyan/yellow CC0 window panes and hollow them out dark
+		bool is_win_tex = (u_has_tex > 0.5) && (
+			(src.b > src.r * 1.18 && src.b > 0.36 && sat > 0.10) ||
+			(src.r > 0.62 && src.g > 0.56 && src.b < 0.44 && sat > 0.18)
+		);
+		// Procedural dark broken facade window grid when untextured
+		vec2 w_uv = vec2(v_local_pos.x + v_local_pos.z, v_local_pos.y);
+		vec2 w_cell = fract(w_uv * vec2(0.42, 0.34));
+		float win_box = step(0.20, w_cell.x) * step(w_cell.x, 0.80) * step(0.22, w_cell.y) * step(w_cell.y, 0.78);
+		float is_wall = 1.0 - step(0.55, abs(v_world_nrm.y));
+		float win_mask = is_win_tex ? 1.0 : ((u_has_tex < 0.5) ? win_box * is_wall * step(0.36, h21(floor(w_uv * vec2(0.42, 0.34)))) : 0.0);
+
+		if (win_mask > 0.5) {
+			vec3 hollow_dark = vec3(0.032, 0.042, 0.056);
+			float ember_rng = h21(floor(v_world_pos.xz * 0.28 + v_world_pos.y * 0.31 + seed_v));
+			aged = hollow_dark;
+			rough = 0.48;
+			metal = 0.32;
+			if (ember_rng > 0.989) {
+				emit_col = vec3(0.95, 0.60, 0.22) * 0.65;
+			}
+		} else {
+			rough = mix(0.78, 0.94, vert_stain);
+			metal = clamp(u_base_metal * 0.7 + 0.12, 0.12, 0.36);
+		}
+
+		// World-space snow & windward rime crust (toppled buildings get snow on their side wall!)
+		float snow_cov = clamp(top_snow * (0.68 + 0.30 * patch_n) + rime * (0.55 + 0.45 * patch_n), 0.0, 0.90);
+		albedo = mix(aged, u_snow_col, snow_cov);
+		rough = mix(rough, 0.89, snow_cov);
+		metal = mix(metal, 0.05, snow_cov);
+		emit_col *= (1.0 - snow_cov);
+	} else {
+		// Frozen natural / flora props: shift greens & warm reds into cold sub-zero slate/bark/rime
+		float lum = dot(src, vec3(0.299, 0.587, 0.114));
+		bool warm_or_green = (src.g > src.b * 1.12) || (src.r > src.b * 1.25);
+		vec3 frozen = mix(src, vec3(lum) * vec3(0.76, 0.86, 0.96), warm_or_green ? 0.72 : 0.48);
+		frozen = mix(frozen, u_continent_tint * (0.45 + 0.6 * lum), 0.28);
+		float snow_cov = clamp(top_snow * (0.62 + 0.35 * patch_n) + rime * 0.42, 0.0, 0.88);
+		albedo = mix(frozen, u_snow_col, snow_cov);
+		rough = mix(0.84, 0.92, snow_cov);
+		metal = 0.04;
+	}
+
+	ALBEDO = albedo;
+	ROUGHNESS = rough;
+	METALLIC = metal;
+	EMISSION = emit_col;
+}
+"""
+	return shader
+
+
+func _make_terrain_shader() -> ShaderMaterial:
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode cull_disabled;
+
+varying vec3 v_world_pos;
+varying vec3 v_world_nrm;
+varying vec3 v_col;
+
+float h21(vec2 p) {
+	p = fract(p * vec2(234.34, 435.345));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+float vnoise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x),
+		mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x),
+		u.y
+	);
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	v_col = COLOR.rgb;
+}
+
+void fragment() {
+	float slope = clamp(1.0 - abs(v_world_nrm.y), 0.0, 1.0);
+	float strata = vnoise2(vec2(v_world_pos.x * 0.025 + v_world_pos.z * 0.025, v_world_pos.y * 0.24));
+	float strata_band = smoothstep(0.32, 0.72, sin(v_world_pos.y * 0.55 + strata * 4.2) * 0.5 + 0.5);
+
+	// Wind-carved sastrugi snow ripples on flats
+	float sastrugi = vnoise2(vec2(v_world_pos.x * 0.06, v_world_pos.z * 0.22 + sin(v_world_pos.x * 0.03) * 1.6));
+	float sastrugi_hi = vnoise2(vec2(v_world_pos.x * 0.14 + 3.1, v_world_pos.z * 0.42));
+
+	// Crevasse blue glacier veins in deep chasms
+	float deep_mask = 1.0 - smoothstep(-48.0, -14.0, v_world_pos.y);
+	float crevasse = smoothstep(0.62, 0.86, vnoise2(v_world_pos.xz * 0.075));
+
+	// Dark rubble scree near valley bases
+	float scree_n = vnoise2(v_world_pos.xz * 0.36);
+	float scree_mask = smoothstep(0.10, 0.38, slope) * (1.0 - smoothstep(10.0, 48.0, v_world_pos.y));
+
+	vec3 col = v_col;
+	// Steep cliff strata bands
+	col = mix(col, col * vec3(0.58, 0.62, 0.68), smoothstep(0.16, 0.52, slope) * strata_band * 0.52);
+	// Sastrugi highlights & troughs
+	col += vec3(0.06, 0.075, 0.095) * (sastrugi * 0.65 + sastrugi_hi * 0.35 - 0.5) * (1.0 - slope);
+	// Dark scree rubble grit
+	col = mix(col, vec3(0.12, 0.14, 0.17), scree_mask * smoothstep(0.42, 0.80, scree_n) * 0.46);
+	// Glacial crevasse blue-cyan veins
+	col = mix(col, vec3(0.18, 0.38, 0.54), deep_mask * crevasse * 0.62);
+
+	ALBEDO = clamp(col, 0.0, 1.0);
+	ROUGHNESS = mix(0.84, 0.42, deep_mask * crevasse * 0.8);
+	METALLIC = mix(0.04, 0.18, deep_mask * crevasse * 0.6);
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	return mat
+
+
+# --- Low-level SurfaceTool Box/Cylinder/Cone helpers for crisp procedural ruins ---
+func _st_add_box(st: SurfaceTool, xf: Transform3D, size: Vector3) -> void:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var c: Array[Vector3] = [
+		xf * Vector3(-hx, -hy, -hz), xf * Vector3(hx, -hy, -hz),
+		xf * Vector3(hx, hy, -hz), xf * Vector3(-hx, hy, -hz),
+		xf * Vector3(-hx, -hy, hz), xf * Vector3(hx, -hy, hz),
+		xf * Vector3(hx, hy, hz), xf * Vector3(-hx, hy, hz),
+	]
+	var quads: Array = [
+		[4, 5, 6, 7], # +Z
+		[1, 0, 3, 2], # -Z
+		[5, 1, 2, 6], # +X
+		[0, 4, 7, 3], # -X
+		[7, 6, 2, 3], # +Y
+		[0, 1, 5, 4], # -Y
+	]
+	for q in quads:
+		var v0: Vector3 = c[q[0]]
+		var v1: Vector3 = c[q[1]]
+		var v2: Vector3 = c[q[2]]
+		var v3: Vector3 = c[q[3]]
+		var n: Vector3 = (v1 - v0).cross(v3 - v0).normalized()
+		st.set_normal(n); st.add_vertex(v0)
+		st.set_normal(n); st.add_vertex(v1)
+		st.set_normal(n); st.add_vertex(v2)
+		st.set_normal(n); st.add_vertex(v0)
+		st.set_normal(n); st.add_vertex(v2)
+		st.set_normal(n); st.add_vertex(v3)
+
+
+func _st_add_beam(st: SurfaceTool, p0: Vector3, p1: Vector3, thickness: float) -> void:
+	var d: Vector3 = p1 - p0
+	var length: float = d.length()
+	if length < 0.01:
+		return
+	var z_ax: Vector3 = d / length
+	var ref: Vector3 = Vector3.UP if absf(z_ax.y) < 0.94 else Vector3.RIGHT
+	var x_ax: Vector3 = ref.cross(z_ax).normalized()
+	var y_ax: Vector3 = z_ax.cross(x_ax).normalized()
+	var xf := Transform3D(Basis(x_ax, y_ax, z_ax), (p0 + p1) * 0.5)
+	_st_add_box(st, xf, Vector3(thickness, thickness, length))
+
+
+func _st_add_prism(st: SurfaceTool, xf: Transform3D, r_bot: float, r_top: float, height: float, segs: int) -> void:
+	var hh: float = height * 0.5
+	for i in range(segs):
+		var a0: float = (float(i) / float(segs)) * TAU
+		var a1: float = (float(i + 1) / float(segs)) * TAU
+		var b0: Vector3 = xf * Vector3(cos(a0) * r_bot, -hh, sin(a0) * r_bot)
+		var b1: Vector3 = xf * Vector3(cos(a1) * r_bot, -hh, sin(a1) * r_bot)
+		var t0: Vector3 = xf * Vector3(cos(a0) * r_top, hh, sin(a0) * r_top)
+		var t1: Vector3 = xf * Vector3(cos(a1) * r_top, hh, sin(a1) * r_top)
+		var n: Vector3 = (b1 - b0).cross(t0 - b0).normalized()
+		st.set_normal(n); st.add_vertex(b0)
+		st.set_normal(n); st.add_vertex(b1)
+		st.set_normal(n); st.add_vertex(t1)
+		st.set_normal(n); st.add_vertex(b0)
+		st.set_normal(n); st.add_vertex(t1)
+		st.set_normal(n); st.add_vertex(t0)
+		# Top cap
+		if r_top > 0.02:
+			var tc: Vector3 = xf * Vector3(0.0, hh, 0.0)
+			var tn: Vector3 = (xf.basis.y).normalized()
+			st.set_normal(tn); st.add_vertex(tc)
+			st.set_normal(tn); st.add_vertex(t0)
+			st.set_normal(tn); st.add_vertex(t1)
+		# Bottom cap
+		if r_bot > 0.02:
+			var bc: Vector3 = xf * Vector3(0.0, -hh, 0.0)
+			var bn: Vector3 = -(xf.basis.y).normalized()
+			st.set_normal(bn); st.add_vertex(bc)
+			st.set_normal(bn); st.add_vertex(b1)
+			st.set_normal(bn); st.add_vertex(b0)
+
+
+func _commit_st_mesh(root: Node3D, st: SurfaceTool, mat_key: String, mesh_name: String) -> void:
+	var am: ArrayMesh = st.commit()
+	if am == null or am.get_surface_count() == 0:
+		return
+	var mi := MeshInstance3D.new()
+	mi.name = mesh_name
+	mi.mesh = am
+	mi.material_override = _shared_apoc_mats[mat_key]
+	root.add_child(mi)
+
+
+func _make_st() -> SurfaceTool:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	return st
+
+
+func _build_rubble_cluster_mesh() -> ArrayMesh:
+	var st_c := _make_st()
+	# Jagged tilted concrete slabs & rubble blocks
+	var slabs: Array = [
+		[Vector3(0.0, 0.55, 0.0), Vector3(3.4, 1.0, 2.2), Vector3(0.28, 0.4, -0.22)],
+		[Vector3(-2.1, 0.42, 1.2), Vector3(2.2, 0.9, 1.9), Vector3(-0.34, 1.1, 0.18)],
+		[Vector3(2.0, 0.50, -0.9), Vector3(2.5, 1.1, 1.6), Vector3(0.16, 2.1, 0.36)],
+		[Vector3(0.6, 0.35, 2.1), Vector3(1.8, 0.8, 1.4), Vector3(-0.22, 0.7, -0.35)],
+		[Vector3(-1.3, 0.72, -1.6), Vector3(1.9, 1.3, 1.5), Vector3(0.42, 1.6, 0.12)],
+	]
+	for sl in slabs:
+		var xf := Transform3D(Basis.from_euler(sl[2]), sl[0])
+		_st_add_box(st_c, xf, sl[1])
+	# Protruding buckled steel beams
+	_st_add_beam(st_c, Vector3(-1.6, 0.2, 0.6), Vector3(1.8, 2.6, -0.8), 0.22)
+	_st_add_beam(st_c, Vector3(1.2, 0.1, 1.4), Vector3(-0.8, 2.0, 0.2), 0.18)
+	_st_add_beam(st_c, Vector3(0.4, 0.2, -1.4), Vector3(2.4, 1.8, 0.5), 0.16)
+	# Snow mound skirt hugging the debris
+	_st_add_prism(st_c, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.35, 0.0)), 4.6, 1.4, 1.3, 7)
+	return st_c.commit()
+
+
+func _build_procedural_ruin_node(prop_id: String) -> Node3D:
+	var root := Node3D.new()
+	root.name = prop_id
+	var st_conc := _make_st()
+	var st_dark := _make_st()
+	var st_steel := _make_st()
+	var st_snow := _make_st()
+	var st_ice := _make_st()
+
+	match prop_id:
+		"proc_collapsed_tower":
+			# Standing jagged lower 4-story concrete shell (height ~16m)
+			var w: float = 11.0
+			var d: float = 10.0
+			_st_add_box(st_dark, Transform3D(Basis.IDENTITY, Vector3(0.0, 7.2, 0.0)), Vector3(w * 0.72, 14.0, d * 0.72))
+			for fl in range(4):
+				var fy: float = 1.2 + float(fl) * 3.6
+				var sx_s: float = w * (1.0 - float(fl) * 0.06)
+				_st_add_box(st_conc, Transform3D(Basis.from_euler(Vector3(0.02 * fl, 0.0, -0.03 * fl)), Vector3(0.0, fy, 0.0)), Vector3(sx_s, 0.6, d))
+				_st_add_box(st_snow, Transform3D(Basis.IDENTITY, Vector3(0.0, fy + 0.4, 0.0)), Vector3(sx_s * 0.88, 0.28, d * 0.86))
+				# Corner piers with upper corners blown out
+				for sx in [-1.0, 1.0]:
+					for sz in [-1.0, 1.0]:
+						if fl >= 3 and sx > 0.0 and sz > 0.0:
+							continue
+						_st_add_box(st_conc, Transform3D(Basis.IDENTITY, Vector3(sx * sx_s * 0.44, fy + 1.8, sz * d * 0.44)), Vector3(1.5, 3.6, 1.5))
+			# Protruding rusted steel rebar from shattered top
+			for i in range(9):
+				var a: float = float(i) * 0.72
+				var bx: float = cos(a) * 4.2
+				var bz: float = sin(a) * 3.8
+				_st_add_beam(st_steel, Vector3(bx, 13.6, bz), Vector3(bx + cos(a) * 1.8, 17.6 + fmod(float(i) * 1.7, 4.2), bz + sin(a) * 1.6), 0.22)
+			# Hanging icicles along floor slabs
+			for i in range(6):
+				_st_add_prism(st_ice, Transform3D(Basis.IDENTITY, Vector3(-4.0 + float(i) * 1.6, 10.6, -4.6)), 0.05, 0.28, 2.2 + fmod(float(i) * 0.9, 1.4), 5)
+			# Snapped upper 5-story section fallen onto the ground beside it at ~68° crash angle
+			var fall_basis := Basis.from_euler(Vector3(0.18, 0.35, -1.18))
+			var fall_pos := Vector3(12.2, 4.8, 2.2)
+			var fall_xf := Transform3D(fall_basis, fall_pos)
+			_st_add_box(st_dark, fall_xf, Vector3(7.4, 15.6, 7.0))
+			for fl in range(5):
+				var ly: float = -7.0 + float(fl) * 3.4
+				_st_add_box(st_conc, fall_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, ly, 0.0)), Vector3(9.6, 0.75, 8.8))
+			_st_add_box(st_conc, fall_xf * Transform3D(Basis.IDENTITY, Vector3(-4.4, 0.0, 0.0)), Vector3(1.1, 16.2, 8.8))
+			_st_add_box(st_conc, fall_xf * Transform3D(Basis.IDENTITY, Vector3(4.4, 0.0, 0.0)), Vector3(1.1, 16.2, 8.8))
+			_st_add_box(st_snow, Transform3D(Basis.from_euler(Vector3(0.06, 0.35, -0.14)), Vector3(11.8, 9.5, 2.2)), Vector3(14.8, 0.75, 8.6))
+			# Impact rubble & windward snowdrift collar
+			_st_add_prism(st_snow, Transform3D(Basis.IDENTITY, Vector3(6.2, 1.4, 1.0)), 14.5, 6.2, 3.2, 8)
+			for i in range(6):
+				var ang: float = float(i) * 1.05
+				_st_add_box(st_conc, Transform3D(Basis.from_euler(Vector3(0.3, ang, -0.25)), Vector3(4.8 + cos(ang) * 4.5, 1.1, sin(ang) * 4.2)), Vector3(2.8, 1.6, 2.2))
+
+		"proc_fallen_skyscraper":
+			# Already toppled nearly horizontal across permafrost (~78 deg pitch)
+			var seg_a := Transform3D(Basis.from_euler(Vector3(0.06, 0.14, 1.38)), Vector3(-10.5, 5.2, 0.4))
+			var seg_b := Transform3D(Basis.from_euler(Vector3(-0.08, -0.12, 1.50)), Vector3(10.8, 4.1, -0.8))
+			for seg in [[seg_a, 18.0, 10.6, 9.6], [seg_b, 17.0, 9.8, 8.8]]:
+				var xf: Transform3D = seg[0]
+				var h_len: float = float(seg[1])
+				var bw: float = float(seg[2])
+				var bd: float = float(seg[3])
+				_st_add_box(st_dark, xf, Vector3(bw * 0.80, h_len * 0.96, bd * 0.80))
+				for k in range(6):
+					var oy: float = -h_len * 0.44 + float(k) * (h_len * 0.175)
+					_st_add_box(st_conc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, oy, 0.0)), Vector3(bw, 0.85, bd))
+				# Side structural corner piers
+				for sx in [-1.0, 1.0]:
+					for sz in [-1.0, 1.0]:
+						_st_add_box(st_conc, xf * Transform3D(Basis.IDENTITY, Vector3(sx * bw * 0.45, 0.0, sz * bd * 0.45)), Vector3(1.2, h_len, 1.2))
+			# Buckled steel I-beam skeleton bridging the fracture joint
+			for i in range(8):
+				var z_o: float = -3.6 + float(i) * 1.02
+				var y_o: float = 2.0 + sin(float(i) * 1.9) * 2.6
+				_st_add_beam(st_steel, Vector3(-3.0, y_o, z_o), Vector3(3.6, y_o - 0.8 + cos(float(i)) * 1.1, z_o + 0.5), 0.34)
+			# Snow blanket along upward-facing flank walls
+			_st_add_box(st_snow, Transform3D(Basis.from_euler(Vector3(0.0, 0.14, -0.18)), Vector3(-10.2, 10.6, 0.4)), Vector3(17.5, 0.95, 9.2))
+			_st_add_box(st_snow, Transform3D(Basis.from_euler(Vector3(0.0, -0.12, -0.06)), Vector3(10.6, 9.2, -0.8)), Vector3(16.2, 0.85, 8.6))
+			# Impact rubble & snowdrift mounds
+			_st_add_prism(st_snow, Transform3D(Basis.IDENTITY, Vector3(-1.0, 1.2, 0.0)), 18.0, 8.5, 2.8, 9)
+			for i in range(7):
+				var rx: float = -16.0 + float(i) * 5.2
+				_st_add_box(st_conc, Transform3D(Basis.from_euler(Vector3(0.28, float(i) * 0.9, -0.22)), Vector3(rx, 0.9, (1.0 if i % 2 == 0 else -1.0) * 5.6)), Vector3(3.2, 1.6, 2.4))
+
+		"proc_gutted_shell":
+			# Hollowed-out mid-rise apartment/industrial ruin with collapsed upper corner
+			var gw: float = 13.0
+			var gd: float = 10.5
+			var floors: int = 6
+			_st_add_box(st_dark, Transform3D(Basis.IDENTITY, Vector3(-0.6, 8.5, 0.2)), Vector3(gw * 0.68, 16.5, gd * 0.66))
+			for fl in range(floors):
+				var fy: float = 1.0 + float(fl) * 3.4
+				var w_cur: float = gw * (0.76 if fl >= 4 else 1.0)
+				var x_off: float = -gw * 0.12 if fl >= 4 else 0.0
+				_st_add_box(st_conc, Transform3D(Basis.from_euler(Vector3(0.0, 0.0, -0.03 * fl if fl >= 3 else 0.0)), Vector3(x_off, fy, 0.0)), Vector3(w_cur, 0.65, gd))
+				if fl < 5:
+					for sx in [-1.0, 1.0]:
+						if fl >= 4 and sx > 0.0:
+							continue
+						_st_add_box(st_conc, Transform3D(Basis.IDENTITY, Vector3(x_off + sx * w_cur * 0.44, fy + 1.7, -gd * 0.45)), Vector3(1.4, 3.4, 1.1))
+						_st_add_box(st_conc, Transform3D(Basis.IDENTITY, Vector3(x_off + sx * w_cur * 0.44, fy + 1.7, gd * 0.45)), Vector3(1.4, 3.4, 1.1))
+			# Exposed roof girders & snapped rebar
+			for i in range(6):
+				var ox: float = -5.2 + float(i) * 1.9
+				_st_add_beam(st_steel, Vector3(ox, 17.8, -4.6), Vector3(ox + 0.9, 17.2 - (1.8 if i >= 4 else 0.0), 4.6), 0.26)
+			for i in range(5):
+				_st_add_beam(st_steel, Vector3(2.8 + float(i) * 0.7, 13.8, -2.5 + float(i) * 1.2), Vector3(5.6, 17.2 + float(i) * 0.4, -2.2 + float(i) * 1.1), 0.18)
+			# Snowdrift spilling inside ground floor & roof snow cap
+			_st_add_prism(st_snow, Transform3D(Basis.IDENTITY, Vector3(3.2, 1.3, -2.0)), 8.0, 2.5, 2.8, 7)
+			_st_add_box(st_snow, Transform3D(Basis.IDENTITY, Vector3(-1.8, 18.2, 0.0)), Vector3(8.8, 0.55, 9.6))
+			for i in range(5):
+				_st_add_prism(st_ice, Transform3D(Basis.IDENTITY, Vector3(-4.5 + float(i) * 2.1, 14.0, -4.9)), 0.04, 0.25, 2.6, 5)
+
+		"proc_collapsed_dome_hab":
+			# Caved-in polar geodesic dome habitat with snapped comm mast & buried crates
+			_st_add_prism(st_conc, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.4, 0.0)), 11.5, 10.6, 3.0, 10)
+			_st_add_prism(st_dark, Transform3D(Basis.IDENTITY, Vector3(0.0, 3.6, 0.0)), 8.8, 5.2, 5.4, 10)
+			# Fractured surviving rib arches around perimeter
+			for i in range(8):
+				if i == 2 or i == 3:
+					continue # Missing caved-in panels!
+				var a: float = (float(i) / 8.0) * TAU
+				var p0 := Vector3(cos(a) * 9.8, 2.4, sin(a) * 9.8)
+				var p1 := Vector3(cos(a) * 5.2, 7.6, sin(a) * 5.2)
+				var p2 := Vector3(cos(a) * 1.6, 9.4, sin(a) * 1.6)
+				_st_add_beam(st_steel, p0, p1, 0.52)
+				if i != 5:
+					_st_add_beam(st_conc, p1, p2, 0.95)
+			# Partial snow-capped shell plates
+			_st_add_box(st_snow, Transform3D(Basis.from_euler(Vector3(0.42, 0.2, 0.0)), Vector3(0.0, 7.0, -4.8)), Vector3(8.5, 0.55, 5.5))
+			# Snapped communications lattice mast fallen across snowbank
+			_st_add_beam(st_steel, Vector3(-7.0, 2.8, 3.5), Vector3(-16.5, 0.6, -4.2), 0.52)
+			_st_add_beam(st_steel, Vector3(-12.5, 1.4, -0.8), Vector3(-14.2, 4.2, 1.4), 0.22)
+			# Half-buried cryo-containers & drifts
+			_st_add_box(st_conc, Transform3D(Basis.from_euler(Vector3(0.18, 0.5, -0.24)), Vector3(8.5, 1.2, 6.2)), Vector3(5.6, 2.4, 2.6))
+			_st_add_prism(st_snow, Transform3D(Basis.IDENTITY, Vector3(-4.0, 1.2, -1.5)), 14.0, 5.5, 2.6, 8)
+			_st_add_prism(st_ice, Transform3D(Basis.from_euler(Vector3(0.15, 0.0, -0.2)), Vector3(6.2, 3.8, -5.8)), 1.8, 0.3, 6.8, 5)
+
+		"proc_ruined_temple_terrace":
+			# Stepped cracked stone ashlar terrace with broken lintel & two fallen column drums
+			for step_i in range(3):
+				var sy: float = 1.4 + float(step_i) * 2.4
+				var sw: float = 19.0 - float(step_i) * 4.2
+				var sd: float = 14.0 - float(step_i) * 2.8
+				_st_add_box(st_conc, Transform3D(Basis.from_euler(Vector3(0.02, 0.0, -0.02 * step_i)), Vector3(0.0, sy, 0.0)), Vector3(sw, 2.6, sd))
+				_st_add_box(st_snow, Transform3D(Basis.IDENTITY, Vector3(0.0, sy + 1.38, 0.0)), Vector3(sw * 0.96, 0.34, sd * 0.94))
+			# Standing weathered stone columns on top terrace
+			var col_xs: Array = [-4.2, -1.4, 1.4, 4.2]
+			var col_hs: Array = [8.6, 8.6, 5.2, 3.4]
+			for ci in range(col_xs.size()):
+				var ch: float = float(col_hs[ci])
+				var cx: float = float(col_xs[ci])
+				_st_add_prism(st_conc, Transform3D(Basis.IDENTITY, Vector3(cx, 7.6 + ch * 0.5, -1.8)), 0.88, 0.78, ch, 8)
+			# Fractured stone lintel spanning the two intact left columns
+			_st_add_box(st_conc, Transform3D(Basis.from_euler(Vector3(0.0, 0.0, -0.08)), Vector3(-2.8, 16.6, -1.8)), Vector3(5.6, 1.25, 2.2))
+			_st_add_box(st_snow, Transform3D(Basis.from_euler(Vector3(0.0, 0.0, -0.08)), Vector3(-2.8, 17.4, -1.8)), Vector3(5.4, 0.42, 2.3))
+			# Two toppled broken column drums lying fallen in the snow
+			_st_add_prism(st_conc, Transform3D(Basis.from_euler(Vector3(1.42, 0.45, 0.12)), Vector3(4.2, 1.3, 6.8)), 0.92, 0.84, 5.8, 8)
+			_st_add_prism(st_conc, Transform3D(Basis.from_euler(Vector3(0.14, -0.6, 1.46)), Vector3(-4.8, 1.2, 7.4)), 0.90, 0.80, 4.8, 8)
+			_st_add_prism(st_ice, Transform3D(Basis.from_euler(Vector3(0.18, 0.3, -0.18)), Vector3(8.5, 4.2, -3.5)), 2.2, 0.35, 8.2, 5)
+			_st_add_prism(st_snow, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.2, 2.0)), 14.2, 7.2, 2.5, 8)
+
+	_commit_st_mesh(root, st_conc, "proc_conc", "Conc")
+	_commit_st_mesh(root, st_dark, "proc_conc_dark", "DarkVoid")
+	_commit_st_mesh(root, st_steel, "proc_steel", "Steel")
+	_commit_st_mesh(root, st_snow, "proc_snow", "Snow")
+	_commit_st_mesh(root, st_ice, "proc_ice", "Ice")
+	return root
+
+
+func _build_cc0_decay_attachment(centered_aabb: AABB, prop_id: String) -> Array[Dictionary]:
+	var seed_val: float = float(prop_id.hash() & 0xffff)
+	var st_steel := _make_st()
+	var st_conc := _make_st()
+	var st_snow := _make_st()
+
+	var min_y: float = centered_aabb.position.y
+	var max_y: float = centered_aabb.end.y
+	var sx: float = maxf(0.4, centered_aabb.size.x)
+	var sy: float = maxf(0.4, centered_aabb.size.y)
+	var sz: float = maxf(0.4, centered_aabb.size.z)
+	var thick: float = clampf(minf(sx, sz) * 0.04, 0.03, 0.32)
+
+	# 5-7 crooked rusted steel rebar rods / broken roof beams jutting from upper roof edge
+	var rod_count: int = 5 + int(floor(_seeded(seed_val + 1.0) * 3.0))
+	for i in range(rod_count):
+		var a: float = _seeded(seed_val + float(i) * 3.1) * TAU
+		var rx: float = cos(a) * sx * 0.38
+		var rz: float = sin(a) * sz * 0.38
+		var r_len: float = sy * (0.10 + _seeded(seed_val + float(i) * 7.3) * 0.16)
+		var tilt_x: float = (_seeded(seed_val + float(i) * 11.7) - 0.5) * sx * 0.25
+		var tilt_z: float = (_seeded(seed_val + float(i) * 13.9) - 0.5) * sz * 0.25
+		_st_add_beam(st_steel, Vector3(rx, max_y - sy * 0.08, rz), Vector3(rx + tilt_x, max_y + r_len, rz + tilt_z), thick)
+
+	# 3-5 tilted concrete rubble chunks & windward snowdrift collar at base
+	var rub_count: int = 3 + int(floor(_seeded(seed_val + 2.0) * 3.0))
+	for i in range(rub_count):
+		var a: float = (float(i) / float(rub_count)) * TAU + _seeded(seed_val + float(i) * 5.1) * 0.6
+		var dist: float = 0.52 * maxf(sx, sz) * (0.85 + _seeded(seed_val + float(i) * 9.3) * 0.25)
+		var rsz := Vector3(sx * 0.18, sy * 0.09, sz * 0.16)
+		var rxf := Transform3D(Basis.from_euler(Vector3(0.26, a, -0.22)), Vector3(cos(a) * dist, min_y + rsz.y * 0.38, sin(a) * dist))
+		_st_add_box(st_conc, rxf, rsz)
+
+	var collar_r: float = 0.55 * Vector2(sx, sz).length()
+	_st_add_prism(st_snow, Transform3D(Basis.IDENTITY, Vector3(0.0, min_y + sy * 0.02, 0.0)), collar_r * 1.06, collar_r * 0.72, sy * 0.10, 7)
+
+	var out: Array[Dictionary] = []
+	for pair in [[st_steel, "proc_steel", 4.0], [st_conc, "proc_conc", 0.0], [st_snow, "proc_snow", 1.0]]:
+		var am: ArrayMesh = (pair[0] as SurfaceTool).commit()
+		if am == null or am.get_surface_count() == 0:
+			continue
+		var mat := ShaderMaterial.new()
+		mat.shader = _apoc_prop_shader
+		mat.set_shader_parameter("u_has_tex", 0.0)
+		mat.set_shader_parameter("u_base_col", (_shared_apoc_mats[pair[1]] as StandardMaterial3D).albedo_color)
+		mat.set_shader_parameter("u_is_building", 1.0)
+		mat.set_shader_parameter("u_mat_kind", float(pair[2]))
+		mat.set_shader_parameter("u_base_rough", 0.85)
+		mat.set_shader_parameter("u_base_metal", 0.55 if float(pair[2]) > 3.5 else 0.12)
+		am.surface_set_material(0, mat)
+		out.append({"mesh": am, "local_xf": Transform3D.IDENTITY, "mat": mat})
+	return out
+
+
+func _deform_cc0_building_mesh(dup_mesh: ArrayMesh, min_y: float, height: float, prop_seed: float) -> void:
+	# Apply deterministic upper-story corner sag/collapse to low-poly CC0 buildings
+	var safe_h: float = maxf(height, 0.05)
+	var sign_x: float = 1.0 if _seeded(prop_seed + 1.0) >= 0.5 else -1.0
+	var sign_z: float = 1.0 if _seeded(prop_seed + 2.0) >= 0.5 else -1.0
+	var sag_amt: float = 0.16 + _seeded(prop_seed + 3.0) * 0.14
+	var src_surfaces: Array = []
+	for si in range(dup_mesh.get_surface_count()):
+		var mat: Material = dup_mesh.surface_get_material(si)
+		var arr: Array = dup_mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		for vi in range(verts.size()):
+			var v: Vector3 = verts[vi]
+			var h_frac: float = clampf((v.y - min_y) / safe_h, 0.0, 1.0)
+			if h_frac > 0.50:
+				var excess: float = (h_frac - 0.50) / 0.50
+				var corner_m: float = clampf(0.45 + 0.55 * (sign_x * signf(v.x) * 0.5 + sign_z * signf(v.z) * 0.5), 0.15, 1.0)
+				v.y -= corner_m * excess * safe_h * sag_amt
+				v.x *= (1.0 - excess * 0.07 * corner_m)
+				v.z *= (1.0 - excess * 0.07 * corner_m)
+				verts[vi] = v
+				if vi < norms.size():
+					norms[vi] = (norms[vi] + Vector3(sign_x * 0.18, 0.12, sign_z * 0.18) * excess).normalized()
+		arr[Mesh.ARRAY_VERTEX] = verts
+		if norms.size() == verts.size():
+			arr[Mesh.ARRAY_NORMAL] = norms
+		src_surfaces.append({"arr": arr, "mat": mat})
+	dup_mesh.clear_surfaces()
+	for s_info in src_surfaces:
+		dup_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s_info["arr"])
+		if s_info["mat"] != null:
+			dup_mesh.surface_set_material(dup_mesh.get_surface_count() - 1, s_info["mat"])
 
 
 func _make_fog_cyl_shader(opacity: float, repeat_x: float, is_mid: bool) -> ShaderMaterial:
@@ -275,11 +1013,7 @@ func _build_abyss_floor() -> void:
 
 
 func _build_ribbons_and_terrain() -> void:
-	_terrain_mat = StandardMaterial3D.new()
-	_terrain_mat.vertex_color_use_as_albedo = true
-	_terrain_mat.roughness = 0.78
-	_terrain_mat.metallic = 0.05
-	_terrain_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_terrain_mat = _make_terrain_shader()
 
 	_terrain_left_mesh = ArrayMesh.new()
 	_terrain_right_mesh = ArrayMesh.new()
@@ -344,6 +1078,21 @@ func _make_mm(mesh: Mesh, count: int, mat: Material, node_name: String) -> Multi
 	return mmi
 
 
+func _build_composite_catenary_mesh() -> ArrayMesh:
+	var st := _make_st()
+	# Vertical H-mast
+	_st_add_box(st, Transform3D.IDENTITY, Vector3(0.32, 11.4, 0.34))
+	# Cantilevered cross-arm
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 5.2, -1.6)), Vector3(0.20, 0.24, 3.2))
+	# Diagonal brace strut
+	_st_add_beam(st, Vector3(0.0, 3.8, 0.0), Vector3(0.0, 5.2, -2.1), 0.14)
+	# Insulator drop
+	_st_add_prism(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 4.75, -2.85)), 0.12, 0.16, 0.65, 6)
+	# Snow cap
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 5.42, -1.6)), Vector3(0.28, 0.14, 3.3))
+	return st.commit()
+
+
 func _build_multimesh_props() -> void:
 	var sl_box := BoxMesh.new()
 	sl_box.size = Vector3(0.36, 0.14, 4.4)
@@ -360,21 +1109,30 @@ func _build_multimesh_props() -> void:
 	pier_mat.metallic = 0.42
 	_piers_mm = _make_mm(pier_box, PIER_COUNT, pier_mat, "ViaductPiers")
 
-	var cat_box := BoxMesh.new()
-	cat_box.size = Vector3(0.32, 11.4, 0.34)
+	var cat_mesh: ArrayMesh = _build_composite_catenary_mesh()
 	var cat_mat := StandardMaterial3D.new()
-	cat_mat.albedo_color = Color8(48, 60, 72)
-	cat_mat.roughness = 0.58
-	cat_mat.metallic = 0.74
-	_catenary_mm = _make_mm(cat_box, CATENARY_COUNT, cat_mat, "CatenaryPylons")
+	cat_mat.albedo_color = Color8(56, 64, 72)
+	cat_mat.roughness = 0.66
+	cat_mat.metallic = 0.64
+	_catenary_mm = _make_mm(cat_mesh, CATENARY_COUNT, cat_mat, "CatenaryPylons")
+	for i in range(CATENARY_COUNT):
+		var s_val: float = float(i) * 19.3
+		var snapped: bool = _seeded(s_val + 2.0) < 0.16
+		var lean_dir: float = 1.0 if _seeded(s_val + 1.0) >= 0.5 else -1.0
+		var lean_ang: float = lean_dir * (0.04 + _seeded(s_val + 3.0) * 0.24)
+		_catenary_seeds.append({"snapped": snapped, "lean": lean_ang})
 
 	var wall_box := BoxMesh.new()
 	wall_box.size = Vector3(11.5, 4.8, 1.8)
-	var wall_mat := StandardMaterial3D.new()
-	wall_mat.albedo_color = Color8(58, 72, 86)
-	wall_mat.roughness = 0.90
-	wall_mat.metallic = 0.14
+	var wall_mat := ShaderMaterial.new()
+	wall_mat.shader = _apoc_prop_shader
+	wall_mat.set_shader_parameter("u_has_tex", 0.0)
+	wall_mat.set_shader_parameter("u_base_col", Color(0.24, 0.29, 0.34))
+	wall_mat.set_shader_parameter("u_is_building", 1.0)
+	wall_mat.set_shader_parameter("u_mat_kind", 0.0)
 	_retaining_mm = _make_mm(wall_box, RETAINING_COUNT, wall_mat, "RetainingWalls")
+	for i in range(RETAINING_COUNT):
+		_retaining_seeds.append((_seeded(float(i) * 29.7 + 4.1) - 0.5) * 0.16)
 
 
 func _load_glb(path: String) -> Node3D:
@@ -424,17 +1182,20 @@ func _build_portals_and_gantries() -> void:
 		_tunnel_arches.append(arch)
 
 	var steel_mat := StandardMaterial3D.new()
-	steel_mat.albedo_color = Color8(42, 52, 64)
-	steel_mat.metallic = 0.76
-	steel_mat.roughness = 0.56
-	var lamp_warm := StandardMaterial3D.new()
-	lamp_warm.albedo_color = Color8(255, 190, 92)
-	lamp_warm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var lamp_cool := StandardMaterial3D.new()
-	lamp_cool.albedo_color = Color8(158, 212, 234)
-	lamp_cool.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	steel_mat.albedo_color = Color8(48, 54, 60)
+	steel_mat.metallic = 0.68
+	steel_mat.roughness = 0.66
+	var frost_mat := StandardMaterial3D.new()
+	frost_mat.albedo_color = Color8(186, 204, 222)
+	frost_mat.roughness = 0.90
+	var ice_mat := StandardMaterial3D.new()
+	ice_mat.albedo_color = Color8(122, 172, 208)
+	ice_mat.roughness = 0.30
+	var lamp_dead := StandardMaterial3D.new()
+	lamp_dead.albedo_color = Color8(34, 38, 42)
+	lamp_dead.roughness = 0.72
 
-	for _i in range(GANTRY_COUNT):
+	for i in range(GANTRY_COUNT):
 		var g := Node3D.new()
 		for sz in [-6.8, 6.8]:
 			var post := MeshInstance3D.new()
@@ -444,6 +1205,15 @@ func _build_portals_and_gantries() -> void:
 			post.material_override = steel_mat
 			post.position = Vector3(0.0, 6.0, sz)
 			g.add_child(post)
+			# Diagonal truss gusset strut
+			var gus := MeshInstance3D.new()
+			var gm := BoxMesh.new()
+			gm.size = Vector3(0.22, 2.2, 0.22)
+			gus.mesh = gm
+			gus.material_override = steel_mat
+			gus.position = Vector3(0.0, 11.7, sz - signf(sz) * 0.75)
+			gus.rotation.x = signf(sz) * 0.72
+			g.add_child(gus)
 		var beam := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		bm.size = Vector3(0.66, 0.76, 14.4)
@@ -451,30 +1221,93 @@ func _build_portals_and_gantries() -> void:
 		beam.material_override = steel_mat
 		beam.position = Vector3(0.0, 12.6, 0.0)
 		g.add_child(beam)
-		for pair in [[-1.8, lamp_warm], [1.8, lamp_cool]]:
+		# Frost cap along gantry beam
+		var cap := MeshInstance3D.new()
+		var cm := BoxMesh.new()
+		cm.size = Vector3(0.76, 0.22, 14.6)
+		cap.mesh = cm
+		cap.material_override = frost_mat
+		cap.position = Vector3(0.0, 13.08, 0.0)
+		g.add_child(cap)
+		# Hanging icicles under beam
+		for iz in [-4.2, -0.6, 3.1]:
+			var ic := MeshInstance3D.new()
+			var cone := CylinderMesh.new()
+			cone.top_radius = 0.14
+			cone.bottom_radius = 0.02
+			cone.height = 0.9 + _seeded(float(i) * 7.3 + iz) * 0.8
+			cone.radial_segments = 5
+			ic.mesh = cone
+			ic.material_override = ice_mat
+			ic.position = Vector3(0.0, 12.2 - cone.height * 0.5, iz)
+			g.add_child(ic)
+
+		var lamps: Array[Dictionary] = []
+		for li in range(2):
+			var lz: float = -1.8 if li == 0 else 1.8
+			var roll: float = _seeded(float(i) * 17.9 + float(li) * 4.3)
+			var state: String = "dead" if roll < 0.35 else ("flicker" if roll < 0.55 else "lit")
+			var lmat: StandardMaterial3D
+			if state == "dead":
+				lmat = lamp_dead
+			else:
+				lmat = StandardMaterial3D.new()
+				lmat.albedo_color = Color8(255, 190, 92) if li == 0 else Color8(158, 212, 234)
+				lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			var b := MeshInstance3D.new()
 			var sm := SphereMesh.new()
 			sm.radius = 0.19
 			b.mesh = sm
-			b.material_override = pair[1]
-			b.position = Vector3(-0.42, 12.0, float(pair[0]))
+			b.material_override = lmat
+			b.position = Vector3(-0.42, 12.0, lz)
 			g.add_child(b)
+			lamps.append({"mat": lmat, "state": state, "phase": float(i) * 2.7 + float(li) * 5.1, "base_col": lmat.albedo_color})
+
+		var storm_lean: float = (_seeded(float(i) * 13.1 + 1.9) - 0.5) * 0.10
 		g.visible = false
 		add_child(g)
 		_gantries.append(g)
+		_gantry_meta.append({"lean": storm_lean, "lamps": lamps})
+
+
+func _resolve_mat_kind(orig_mat: Material, prop_id: String) -> float:
+	var mname: String = ""
+	if orig_mat != null:
+		mname = orig_mat.resource_name.to_lower()
+	if mname.contains("snow") or mname.contains("frost"):
+		return 1.0
+	if mname.contains("ice") or mname.contains("icicle") or mname.contains("glacier") or mname.contains("crystal"):
+		return 2.0
+	if mname.contains("dark") and (prop_id.begins_with("proc_") or mname.contains("void")):
+		return 3.0
+	if mname.contains("steel") or mname.contains("iron") or mname.contains("rebar") or mname.contains("rust"):
+		return 4.0
+	return 0.0
 
 
 func _extract_frosted_mesh_parts(prop_id: String) -> Dictionary:
-	var path: String = "res://models/biomes/cc0/%s.glb" % prop_id
-	var parts: Array[Dictionary] = []
-	var temp := _load_glb(path)
+	var temp: Node3D
+	var is_proc: bool = prop_id.begins_with("proc_")
+	var is_cc0: bool = false
+	if is_proc:
+		temp = _build_procedural_ruin_node(prop_id)
+	elif ResourceLoader.exists("res://models/biomes/%s.glb" % prop_id):
+		temp = _load_glb("res://models/biomes/%s.glb" % prop_id)
+	else:
+		temp = _load_glb("res://models/biomes/cc0/%s.glb" % prop_id)
+		is_cc0 = true
+
 	var aabb: AABB = _compute_local_aabb(temp)
 	var min_y: float = aabb.position.y
 	var height: float = maxf(aabb.size.y, 0.05)
 	var ctr: Vector3 = aabb.get_center()
-	var horiz_r: float = 0.5 * Vector2(aabb.size.x, aabb.size.z).length()
+	var centered_aabb := AABB(Vector3(-aabb.size.x * 0.5, aabb.position.y, -aabb.size.z * 0.5), aabb.size)
 	var center_xf := Transform3D(Basis.IDENTITY, Vector3(-ctr.x, 0.0, -ctr.z))
+	var is_building: bool = (prop_id in BUILDING_PROPS) or (prop_id in INFRA_PROPS)
+	var do_cc0_decay: bool = is_cc0 and (prop_id in CC0_DECAY_BUILDINGS)
+	var prop_seed: float = float(prop_id.hash() & 0xffff)
 
+	var parts: Array[Dictionary] = []
 	var stack: Array = [[temp, Transform3D.IDENTITY]]
 	while not stack.is_empty():
 		var item: Array = stack.pop_back()
@@ -483,31 +1316,72 @@ func _extract_frosted_mesh_parts(prop_id: String) -> Dictionary:
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
 			if mi.mesh != null:
-				var src_mesh: Mesh = mi.mesh
-				var dup_mesh: Mesh = src_mesh.duplicate() as Mesh
+				var dup_mesh: Mesh = mi.mesh.duplicate() as Mesh
+				if do_cc0_decay and dup_mesh is ArrayMesh:
+					_deform_cc0_building_mesh(dup_mesh as ArrayMesh, min_y, height, prop_seed)
+				var part_mats: Array[ShaderMaterial] = []
 				for si in range(dup_mesh.get_surface_count()):
 					var orig_mat: Material = mi.get_active_material(si)
-					var new_mat := StandardMaterial3D.new()
-					new_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-					new_mat.roughness = 0.80
-					new_mat.metallic = 0.12
+					var mat := ShaderMaterial.new()
+					mat.shader = _apoc_prop_shader
+					var has_tex: bool = false
+					var base_col := Color(0.54, 0.58, 0.64)
+					var rough: float = 0.84
+					var metal: float = 0.14
 					if orig_mat is BaseMaterial3D:
 						var bm := orig_mat as BaseMaterial3D
 						if bm.albedo_texture != null:
-							new_mat.albedo_texture = bm.albedo_texture
-						new_mat.albedo_color = bm.albedo_color.lerp(Color8(168, 188, 208), 0.42)
-						new_mat.roughness = maxf(bm.roughness, 0.72)
-						new_mat.metallic = minf(bm.metallic, 0.35)
-					else:
-						new_mat.albedo_color = Color8(138, 158, 178)
+							mat.set_shader_parameter("u_albedo_tex", bm.albedo_texture)
+							has_tex = true
+						base_col = bm.albedo_color
+						rough = bm.roughness
+						metal = bm.metallic
+					mat.set_shader_parameter("u_has_tex", 1.0 if has_tex else 0.0)
+					mat.set_shader_parameter("u_base_col", base_col)
+					mat.set_shader_parameter("u_is_building", 1.0 if is_building else 0.0)
+					mat.set_shader_parameter("u_mat_kind", _resolve_mat_kind(orig_mat, prop_id))
+					mat.set_shader_parameter("u_base_rough", rough)
+					mat.set_shader_parameter("u_base_metal", metal)
 					if dup_mesh is ArrayMesh:
-						(dup_mesh as ArrayMesh).surface_set_material(si, new_mat)
-				parts.append({"mesh": dup_mesh, "local_xf": center_xf * xf})
+						(dup_mesh as ArrayMesh).surface_set_material(si, mat)
+					part_mats.append(mat)
+				parts.append({"mesh": dup_mesh, "local_xf": center_xf * xf, "mats": part_mats})
 		for ch in n.get_children():
 			if ch is Node3D:
 				stack.append([ch, xf * (ch as Node3D).transform])
 	temp.free()
-	return {"parts": parts, "min_y": min_y, "height": height, "horiz_r": horiz_r}
+
+	if do_cc0_decay:
+		var extra_parts: Array[Dictionary] = _build_cc0_decay_attachment(centered_aabb, prop_id)
+		for ep in extra_parts:
+			parts.append({"mesh": ep["mesh"], "local_xf": ep["local_xf"], "mats": [ep["mat"]]})
+
+	return {"parts": parts, "min_y": min_y, "height": height, "centered_aabb": centered_aabb}
+
+
+func _compute_rotated_aabb_stats(centered_aabb: AABB, rot_scaled_basis: Basis) -> Dictionary:
+	var p0: Vector3 = centered_aabb.position
+	var p1: Vector3 = centered_aabb.end
+	var corners: Array[Vector3] = [
+		Vector3(p0.x, p0.y, p0.z), Vector3(p1.x, p0.y, p0.z),
+		Vector3(p0.x, p1.y, p0.z), Vector3(p1.x, p1.y, p0.z),
+		Vector3(p0.x, p0.y, p1.z), Vector3(p1.x, p0.y, p1.z),
+		Vector3(p0.x, p1.y, p1.z), Vector3(p1.x, p1.y, p1.z),
+	]
+	var world_r: float = 0.0
+	var rot_min_y: float = 1e9
+	var rot_max_y: float = -1e9
+	for c in corners:
+		var tc: Vector3 = rot_scaled_basis * c
+		world_r = maxf(world_r, Vector2(tc.x, tc.z).length())
+		rot_min_y = minf(rot_min_y, tc.y)
+		rot_max_y = maxf(rot_max_y, tc.y)
+	return {
+		"world_r": world_r,
+		"rot_min_y": rot_min_y,
+		"rot_max_y": rot_max_y,
+		"rot_h": maxf(1.0, rot_max_y - rot_min_y),
+	}
 
 
 func _build_mid_ruins() -> void:
@@ -515,7 +1389,7 @@ func _build_mid_ruins() -> void:
 	_prop_root.name = "ContinentProps"
 	add_child(_prop_root)
 
-	# Cache extracted & frosted mesh parts per CC0 prop ID
+	# Cache extracted & weathered mesh parts per prop ID across all 7 continents
 	var mesh_cache: Dictionary = {}
 	for cid in GameData.CONTINENT_ORDER:
 		var pool: Array = CONTINENT_PROP_POOLS.get(cid, [])
@@ -524,7 +1398,6 @@ func _build_mid_ruins() -> void:
 			if not mesh_cache.has(pid):
 				mesh_cache[pid] = _extract_frosted_mesh_parts(pid)
 
-	# Build per-continent MultiMeshInstance3D groups with 3-band deterministic slots
 	for c_idx in range(GameData.CONTINENT_ORDER.size()):
 		var cid: String = GameData.CONTINENT_ORDER[c_idx]
 		var pool: Array = CONTINENT_PROP_POOLS.get(cid, [])
@@ -536,50 +1409,151 @@ func _build_mid_ruins() -> void:
 		_prop_root.add_child(grp)
 		_continent_prop_groups[cid] = grp
 
+		var cont_tint: Color = CONTINENT_TINTS.get(cid, Color(0.50, 0.56, 0.64))
 		var buckets: Dictionary = {}
+		var rubble_slots: Array[Dictionary] = []
+		var b_counter: int = 0
+		var c_mats: Array[ShaderMaterial] = []
+
 		for i in range(PROPS_PER_CONTINENT):
 			var seed_base: float = float(c_idx) * 211.0 + float(i) * 31.7
 			var pid: String = String(pool[i % pool.size()])
+			var cat: String = _prop_category(pid)
+
 			var band_roll: float = _seeded(seed_base + 1.0)
 			var dist_z: float
 			var band_scale: float = 1.0
+			var is_near_mid: bool = false
 			if band_roll < 0.25:
-				# Band 1: Near trackside ruins (48-138m) — clear of wide buildings
-				dist_z = 48.0 + _seeded(seed_base + 2.0) * 90.0
-				band_scale = 0.90
+				dist_z = 52.0 + _seeded(seed_base + 2.0) * 90.0
+				band_scale = 0.88
+				is_near_mid = true
 			elif band_roll < 0.55:
-				# Band 2: Mid valley ruins (110-320m)
-				dist_z = 110.0 + _seeded(seed_base + 2.0) * 210.0
-				band_scale = 1.25
+				dist_z = 120.0 + _seeded(seed_base + 2.0) * 210.0
+				band_scale = 1.22
+				is_near_mid = true
 			elif band_roll < 0.80:
-				# Band 3: Far skyline / ridges (320-720m)
-				dist_z = 320.0 + _seeded(seed_base + 2.0) * 400.0
-				band_scale = 1.85
+				dist_z = 330.0 + _seeded(seed_base + 2.0) * 390.0
+				band_scale = 1.75
 			else:
-				# Band 4: Distant colossal vista (720-1350m)
 				dist_z = 720.0 + _seeded(seed_base + 2.0) * 630.0
-				band_scale = 2.65
+				band_scale = 2.40
 
 			var hr: Array = PROP_HEIGHT_RANGE.get(pid, [14.0, 26.0])
 			var target_h: float = lerpf(float(hr[0]), float(hr[1]), _seeded(seed_base + 3.0)) * band_scale
 			var meta: Dictionary = mesh_cache[pid]
 			var norm_s: float = target_h / float(meta["height"])
-			var world_r: float = float(meta["horiz_r"]) * norm_s
-			var min_safe_z: float = 24.0 + world_r * 1.15
+
+			# Deterministic post-apocalyptic collapse / lean / aged-settled posture
+			var yaw: float = _seeded(seed_base + 5.0) * TAU
+			var pitch: float = 0.0
+			var roll: float = 0.0
+			var collapse_state: int = 0
+			var grime_amt: float = 0.45 + _seeded(seed_base + 8.0) * 0.50
+			var frost_amt: float = 0.42 + _seeded(seed_base + 9.0) * 0.55
+			var noise_seed: float = _seeded(seed_base + 10.0)
+
+			if cat == "building":
+				if pid == "proc_fallen_skyscraper":
+					collapse_state = 2
+					pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.24
+					roll = (_seeded(seed_base + 7.0) - 0.5) * 0.24
+					grime_amt = clampf(grime_amt + 0.22, 0.55, 1.0)
+				else:
+					# Stratified mod-25 distribution guarantees ~24% fallen, ~36% severely leaning, ~40% aged settled
+					var slot_mod: int = (b_counter * 7 + c_idx * 3) % 25
+					b_counter += 1
+					if slot_mod < 6:
+						# Fallen Down / Toppled (24%)
+						collapse_state = 2
+						pitch = 1.18 + _seeded(seed_base + 6.0) * 0.28 # 68-84 deg on side
+						roll = (_seeded(seed_base + 7.0) - 0.5) * 0.36
+						grime_amt = clampf(grime_amt + 0.20, 0.55, 1.0)
+					elif slot_mod < 17:
+						# Severely Leaning / Half-Collapsed (44%)
+						collapse_state = 1
+						var sgn: float = 1.0 if _seeded(seed_base + 11.0) >= 0.5 else -1.0
+						pitch = sgn * (0.18 + _seeded(seed_base + 6.0) * 0.24) # 10-24 deg
+						roll = (_seeded(seed_base + 7.0) - 0.5) * 0.30
+					else:
+						# Aged, Abandoned & Settled (40% — never pristine 0.0)
+						collapse_state = 0
+						var sgn2: float = 1.0 if _seeded(seed_base + 11.0) >= 0.5 else -1.0
+						pitch = sgn2 * (0.045 + _seeded(seed_base + 6.0) * 0.045)
+						roll = (_seeded(seed_base + 7.0) - 0.5) * 0.14
+			elif cat == "infra":
+				var ir: float = _seeded(seed_base + 12.0)
+				if ir < 0.32:
+					collapse_state = 2
+					pitch = 0.85 + _seeded(seed_base + 6.0) * 0.58
+					roll = (_seeded(seed_base + 7.0) - 0.5) * 0.40
+				elif ir < 0.77:
+					collapse_state = 1
+					var sgn3: float = 1.0 if _seeded(seed_base + 11.0) >= 0.5 else -1.0
+					pitch = sgn3 * (0.20 + _seeded(seed_base + 6.0) * 0.26)
+					roll = (_seeded(seed_base + 7.0) - 0.5) * 0.28
+				else:
+					collapse_state = 0
+					pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.16
+					roll = (_seeded(seed_base + 7.0) - 0.5) * 0.16
+			else:
+				pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.10
+				roll = (_seeded(seed_base + 7.0) - 0.5) * 0.10
+
+			var rot_scaled_basis: Basis = Basis(Vector3.UP, yaw) * Basis.from_euler(Vector3(pitch, 0.0, roll)) * Basis.from_scale(Vector3.ONE * norm_s)
+			var bstats: Dictionary = _compute_rotated_aabb_stats(meta["centered_aabb"], rot_scaled_basis)
+			var world_r: float = float(bstats["world_r"])
+			var rot_min_y: float = float(bstats["rot_min_y"])
+			var rot_h: float = float(bstats["rot_h"])
+
+			var min_safe_z: float = 26.0 + world_r * 1.18
 			dist_z = maxf(dist_z, min_safe_z)
+
+			var sink_m: float = 2.4
+			if cat == "building":
+				if collapse_state == 2:
+					sink_m = 2.4 + rot_h * 0.20
+				elif collapse_state == 1:
+					sink_m = 2.6 + rot_h * 0.14
+
+			var base_x: float = (float(i) / float(PROPS_PER_CONTINENT)) * PROP_SPAN_X - 820.0 + (_seeded(seed_base + 4.0) - 0.5) * 32.0
+			var side: float = -1.0 if (i % 2 == 0) else 1.0
 			var slot := {
-				"base_x": (float(i) / float(PROPS_PER_CONTINENT)) * PROP_SPAN_X - 800.0 + (_seeded(seed_base + 4.0) - 0.5) * 32.0,
-				"side": -1.0 if (i % 2 == 0) else 1.0,
+				"prop_id": pid,
+				"category": cat,
+				"collapse_state": collapse_state,
+				"pitch": pitch,
+				"roll": roll,
+				"yaw": yaw,
+				"base_x": base_x,
+				"side": side,
 				"dist_z": dist_z,
 				"min_safe_z": min_safe_z,
 				"world_r": world_r,
 				"scale": norm_s,
-				"min_y_off": -float(meta["min_y"]) * norm_s - 2.4,
-				"yaw": _seeded(seed_base + 5.0) * TAU,
+				"rot_scaled_basis": rot_scaled_basis,
+				"min_y_off": -rot_min_y - sink_m,
+				"custom": Color(grime_amt, frost_amt, noise_seed, float(collapse_state) * 0.5),
+				"fade_seed": _seeded(seed_base + 14.0),
 			}
 			if not buckets.has(pid):
 				buckets[pid] = []
 			(buckets[pid] as Array).append(slot)
+
+			# Anchor rubble debris cluster around near/mid fallen & collapsing buildings
+			if is_near_mid and (cat == "building" or cat == "infra") and collapse_state >= 1 and rubble_slots.size() < MAX_RUBBLE_PER_CONTINENT:
+				var r_off_x: float = (_seeded(seed_base + 16.0) - 0.5) * minf(world_r * 0.9, 18.0)
+				var r_dist: float = maxf(28.0, dist_z + (_seeded(seed_base + 17.0) - 0.45) * minf(world_r * 0.7, 14.0))
+				var r_scale: float = clampf(world_r * 0.14, 1.35, 3.8)
+				rubble_slots.append({
+					"base_x": base_x + r_off_x,
+					"side": side,
+					"dist_z": r_dist,
+					"min_safe_z": 26.0 + r_scale * 4.8,
+					"basis": Basis(Vector3.UP, _seeded(seed_base + 18.0) * TAU).scaled(Vector3(r_scale, r_scale * 0.85, r_scale)),
+					"custom": Color(0.82, 0.65, noise_seed, 1.0),
+					"fade_seed": slot["fade_seed"],
+				})
 
 		var entries: Array[Dictionary] = []
 		for pid in buckets.keys():
@@ -587,10 +1561,22 @@ func _build_mid_ruins() -> void:
 			var meta: Dictionary = mesh_cache[pid]
 			var mm_parts: Array[Dictionary] = []
 			for part in meta["parts"]:
+				# Clone material per continent so continent tint applies uniquely
+				var src_mesh: Mesh = (part["mesh"] as Mesh).duplicate() as Mesh
+				var src_mats: Array = part["mats"]
+				for si in range(src_mats.size()):
+					var cm: ShaderMaterial = (src_mats[si] as ShaderMaterial).duplicate() as ShaderMaterial
+					cm.set_shader_parameter("u_continent_tint", cont_tint)
+					if src_mesh is ArrayMesh:
+						(src_mesh as ArrayMesh).surface_set_material(si, cm)
+					c_mats.append(cm)
 				var mm := MultiMesh.new()
 				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.use_custom_data = true # MUST be set before instance_count
 				mm.instance_count = slots.size()
-				mm.mesh = part["mesh"]
+				mm.mesh = src_mesh
+				for si_inst in range(slots.size()):
+					mm.set_instance_custom_data(si_inst, slots[si_inst]["custom"])
 				var mmi := MultiMeshInstance3D.new()
 				mmi.multimesh = mm
 				mmi.extra_cull_margin = 4000.0
@@ -599,7 +1585,60 @@ func _build_mid_ruins() -> void:
 				mm_parts.append({"mm": mm, "local_xf": part["local_xf"]})
 			entries.append({"parts": mm_parts, "slots": slots})
 		_continent_mm_data[cid] = entries
+		_continent_prop_mats[cid] = c_mats
+
+		# Per-continent rubble debris MultiMesh layer
+		if not rubble_slots.is_empty():
+			var r_mesh: ArrayMesh = _rubble_cluster_mesh.duplicate() as ArrayMesh
+			var r_mat := ShaderMaterial.new()
+			r_mat.shader = _apoc_prop_shader
+			r_mat.set_shader_parameter("u_has_tex", 0.0)
+			r_mat.set_shader_parameter("u_base_col", Color(0.28, 0.30, 0.33))
+			r_mat.set_shader_parameter("u_is_building", 1.0)
+			r_mat.set_shader_parameter("u_mat_kind", 0.0)
+			r_mat.set_shader_parameter("u_continent_tint", cont_tint)
+			r_mesh.surface_set_material(0, r_mat)
+			var r_mm := MultiMesh.new()
+			r_mm.transform_format = MultiMesh.TRANSFORM_3D
+			r_mm.use_custom_data = true
+			r_mm.instance_count = rubble_slots.size()
+			r_mm.mesh = r_mesh
+			for ri in range(rubble_slots.size()):
+				r_mm.set_instance_custom_data(ri, rubble_slots[ri]["custom"])
+			var r_mmi := MultiMeshInstance3D.new()
+			r_mmi.name = "Rubble_%s" % cid
+			r_mmi.multimesh = r_mm
+			r_mmi.extra_cull_margin = 4000.0
+			r_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			grp.add_child(r_mmi)
+			_continent_rubble_mm[cid] = r_mm
+			_continent_rubble_slots[cid] = rubble_slots
+
 	_last_prop_biome = "europe"
+
+
+func _build_valley_mist() -> void:
+	_valley_mist_mat = StandardMaterial3D.new()
+	_valley_mist_mat.albedo_texture = _spindrift_tex
+	_valley_mist_mat.albedo_color = Color(0.76, 0.84, 0.92, 0.22)
+	_valley_mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_valley_mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_valley_mist_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	_valley_mist_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_valley_mist_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var qm := QuadMesh.new()
+	qm.size = Vector2(96.0, 26.0)
+	_valley_mist_mm = _make_mm(qm, VALLEY_MIST_COUNT, _valley_mist_mat, "ValleyMist")
+	for i in range(VALLEY_MIST_COUNT):
+		var sd: float = float(i) * 43.1
+		_valley_mist_slots.append({
+			"base_x": (float(i) / float(VALLEY_MIST_COUNT)) * PROP_SPAN_X - 800.0,
+			"side": -1.0 if i % 2 == 0 else 1.0,
+			"dist_z": 38.0 + _seeded(sd + 1.0) * 172.0,
+			"y_off": 4.0 + _seeded(sd + 2.0) * 7.0,
+			"scale": 0.78 + _seeded(sd + 3.0) * 0.95,
+			"drift_spd": 4.0 + _seeded(sd + 4.0) * 6.0,
+		})
 
 
 func _compute_local_aabb(node: Node3D) -> AABB:
@@ -622,11 +1661,36 @@ func _compute_local_aabb(node: Node3D) -> AABB:
 	return acc if has_box else AABB(Vector3(-1, 0, -1), Vector3(2, 2, 2))
 
 
-func _build_landmarks() -> void:
-	var plinth_mat := StandardMaterial3D.new()
-	plinth_mat.albedo_color = Color8(58, 76, 94)
-	plinth_mat.roughness = 0.94
+func _build_sculpted_promontory() -> Node3D:
+	var prom := Node3D.new()
+	prom.name = "GlacialPromontory"
+	var st_rock := _make_st()
+	var st_ice := _make_st()
+	var st_rubble := _make_st()
+	# Multi-faceted layered glacial rock base
+	_st_add_prism(st_rock, Transform3D(Basis.IDENTITY, Vector3(0.0, -56.0, 0.0)), 80.0, 44.0, 112.0, 13)
+	_st_add_prism(st_rock, Transform3D(Basis.from_euler(Vector3(0.0, 0.4, 0.0)), Vector3(-18.0, -38.0, 12.0)), 44.0, 22.0, 82.0, 9)
+	_st_add_prism(st_rock, Transform3D(Basis.from_euler(Vector3(0.0, -0.3, 0.0)), Vector3(20.0, -40.0, -10.0)), 42.0, 20.0, 80.0, 8)
+	# Ring of jagged ice pressure slabs
+	for i in range(10):
+		var a: float = (float(i) / 10.0) * TAU + _seeded(float(i) * 5.7) * 0.25
+		var rad: float = 34.0 + _seeded(float(i) * 9.1) * 16.0
+		var h: float = 16.0 + _seeded(float(i) * 3.3) * 20.0
+		var xf := Transform3D(Basis.from_euler(Vector3(0.24 * cos(a), a, -0.24 * sin(a))), Vector3(cos(a) * rad, -h * 0.2, sin(a) * rad))
+		_st_add_prism(st_ice, xf, 11.0, 2.2, h, 5)
+	# Shattered concrete ruin blocks half-buried on the ledge
+	for i in range(7):
+		var a2: float = (float(i) / 7.0) * TAU + 0.3
+		var r2: float = 30.0 + _seeded(float(i) * 11.3) * 12.0
+		var xf2 := Transform3D(Basis.from_euler(Vector3(0.22, a2, -0.18)), Vector3(cos(a2) * r2, -0.6, sin(a2) * r2))
+		_st_add_box(st_rubble, xf2, Vector3(12.0, 6.5, 8.5))
+	_commit_st_mesh(prom, st_rock, "proc_stone", "Rock")
+	_commit_st_mesh(prom, st_ice, "proc_ice", "IceSlabs")
+	_commit_st_mesh(prom, st_rubble, "proc_conc", "RuinBlocks")
+	return prom
 
+
+func _build_landmarks() -> void:
 	for cid in GameData.CONTINENT_ORDER:
 		var cfg: Dictionary = GameData.CONTINENTS[cid]
 		var wrapper := Node3D.new()
@@ -636,15 +1700,7 @@ func _build_landmarks() -> void:
 		var norm: float = (float(cfg["landmark_scale"]) * 1.45) / maxf(box.size.y, 0.01)
 		mesh.scale = Vector3.ONE * norm
 		mesh.position.y = -box.position.y * norm
-		var plinth := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 42.0
-		cyl.bottom_radius = 74.0
-		cyl.height = 110.0
-		cyl.radial_segments = 11
-		plinth.mesh = cyl
-		plinth.material_override = plinth_mat
-		plinth.position.y = -55.0
+		var plinth: Node3D = _build_sculpted_promontory()
 		wrapper.add_child(plinth)
 		wrapper.add_child(mesh)
 		wrapper.visible = false
@@ -709,6 +1765,30 @@ func _build_turbulence_vfx() -> void:
 		})
 
 
+func _continent_macro_relief(cid: String, ws: float, abs_z: float, side: float) -> float:
+	if abs_z <= 24.0:
+		return 0.0
+	var mask: float = clampf((abs_z - 24.0) / 140.0, 0.0, 1.0)
+	match cid:
+		"africa", "oceania":
+			# Stepped flat-topped mesas & wind-scoured dunes
+			var raw: float = sin(ws * 0.011 + side * 0.9) * cos(abs_z * 0.009)
+			return mask * floor(raw * 3.0 + 0.5) * 14.0
+		"south_america", "europe":
+			# High-relief sharp cordillera / alpine crags
+			var crag: float = absf(sin(ws * 0.014 + abs_z * 0.012 + side * 1.4))
+			return mask * pow(crag, 1.6) * 44.0
+		"asia", "north_america":
+			# Terraced sunken urban basins flanking the rail line
+			var basin: float = -sin(clampf((abs_z - 24.0) / 420.0, 0.0, 1.0) * PI)
+			return mask * (basin * 18.0 + floor(sin(ws * 0.02) * 2.0) * 6.0)
+		"antarctica":
+			# Fractured tabular ice shelves & pressure ridges
+			var shelf: float = clampf(sin(ws * 0.015 + abs_z * 0.008) * 2.2, -1.0, 1.0)
+			return mask * shelf * 22.0
+	return 0.0
+
+
 func terrain_height_at(s: Dictionary, side: float, abs_z: float) -> float:
 	var w_bridge: float = maxf(float(s["bridge_w"]), float(s["trestle_w"]))
 	var canyon_w: float = float(s.get("canyon_w", 0.0))
@@ -722,6 +1802,10 @@ func terrain_height_at(s: Dictionary, side: float, abs_z: float) -> float:
 		+ cos(ws * 0.019 - abs_z * 0.016) * 34.0
 		+ 48.0
 	)
+	var macro: float = _continent_macro_relief(_active_relief_from, ws, abs_z, side)
+	if _active_relief_k > 0.01 and _active_relief_from != _active_relief_to:
+		macro = lerpf(macro, _continent_macro_relief(_active_relief_to, ws, abs_z, side), _active_relief_k)
+
 	var chasm_h: float = -98.0 + ridge * 0.65 * tz + dist_mtn * 0.45
 	var sm: float = float(s["cliff_side"]) * side
 	var cliff_f: float = maxf(0.0, sm)
@@ -729,7 +1813,7 @@ func terrain_height_at(s: Dictionary, side: float, abs_z: float) -> float:
 	var cliff_h: float = pow(tz, 0.72) * float(s["cliff_height"]) * (0.65 + 0.55 * (0.5 + 0.5 * sin(ws * 0.029)))
 	var val_h: float = -pow(tz, 0.65) * float(s["valley_depth"])
 	var canyon_wall: float = canyon_w * pow(clampf((abs_z - 12.0) / 140.0, 0.0, 1.0), 0.58) * (78.0 + absf(ridge) * 1.2)
-	var normal_h: float = -1.05 + cliff_f * cliff_h + val_f * val_h + canyon_wall + pow(tz, 0.85) * ridge * 1.4 + dist_mtn + (pow(tz, 1.25) * 16.0 if absf(sm) < 0.2 else 0.0)
+	var normal_h: float = -1.05 + cliff_f * cliff_h + val_f * val_h + canyon_wall + pow(tz, 0.85) * ridge * 1.4 + dist_mtn + macro + (pow(tz, 1.25) * 16.0 if absf(sm) < 0.2 else 0.0)
 	var edge_drop: float = clampf((abs_z - 4.8) / 18.0, 0.0, 1.0)
 	return lerpf(normal_h, chasm_h, w_bridge * pow(edge_drop, 0.55))
 
@@ -805,9 +1889,10 @@ func _rebuild_terrain_side(mesh: ArrayMesh, track: TrackSpline, side: float) -> 
 	var norms := PackedVector3Array()
 	var idxs := PackedInt32Array()
 
-	var c_rock := Color8(30, 40, 52)
+	var c_rock: Color = _ground_dark_color
+	var c_mid: Color = _ground_mid_color
+	var c_snow: Color = _ground_base_color.lerp(Color8(212, 224, 236), 0.55)
 	var c_ice := Color8(84, 134, 172)
-	var c_snow := Color8(204, 218, 232)
 
 	for i in range(TERRAIN_SEGS_U + 1):
 		var u: float = lerpf(RIBBON_U_MIN, RIBBON_U_MAX, float(i) / float(TERRAIN_SEGS_U))
@@ -840,9 +1925,9 @@ func _rebuild_terrain_side(mesh: ArrayMesh, track: TrackSpline, side: float) -> 
 			verts.append(Vector3(p.x + rx * side * abs_z, p.y + h, p.z + rz * side * abs_z))
 			norms.append(nrm)
 			var slope: float = clampf(1.0 - nrm.y, 0.0, 1.0)
-			var col: Color = _ground_base_color.lerp(c_snow, clampf((h + 4.0) / 36.0, 0.0, 1.0) * 0.65)
+			var col: Color = c_mid.lerp(c_snow, clampf((h + 6.0) / 36.0, 0.0, 1.0) * 0.72)
 			if slope > 0.14:
-				col = col.lerp(c_rock, clampf((slope - 0.14) / 0.36, 0.0, 1.0) * 0.85)
+				col = col.lerp(c_rock, clampf((slope - 0.14) / 0.34, 0.0, 1.0) * 0.88)
 			if h < -16.0:
 				col = col.lerp(c_ice, clampf((-h - 16.0) / 36.0, 0.0, 1.0) * 0.78)
 			cols.append(col)
@@ -865,10 +1950,93 @@ func _rebuild_terrain_side(mesh: ArrayMesh, track: TrackSpline, side: float) -> 
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
 
+func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, zero_xf: Transform3D, hide_fn_mode: int, blend_k: float) -> void:
+	# hide_fn_mode: 0=show all, 1=from side (hide fade_seed < k), 2=to side (hide fade_seed >= k)
+	if not _continent_mm_data.has(cid):
+		return
+	var entries: Array = _continent_mm_data[cid]
+	for entry in entries:
+		var slots: Array = entry["slots"]
+		var parts: Array = entry["parts"]
+		for si in range(slots.size()):
+			var sl: Dictionary = slots[si]
+			var hide_slot: bool = false
+			if hide_fn_mode == 1 and float(sl["fade_seed"]) < blend_k:
+				hide_slot = true
+			elif hide_fn_mode == 2 and float(sl["fade_seed"]) >= blend_k:
+				hide_slot = true
+			if hide_slot:
+				for part in parts:
+					(part["mm"] as MultiMesh).set_instance_transform(si, zero_xf)
+				continue
+			var wx: float = fposmod(float(sl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
+			var u: float = clampf(wx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0)
+			var s: Dictionary = track.sample(u)
+			var tang: Vector3 = s["tangent"]
+			var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
+			var rx: float = -tang.z / hlen
+			var rz: float = tang.x / hlen
+			var side: float = float(sl["side"])
+			var dz: float = float(sl["dist_z"])
+			var min_z: float = float(sl["min_safe_z"])
+			var wr: float = float(sl["world_r"])
+			var c_k: float = maxf(0.0, float(s["curvature"]) * side)
+			if c_k > 0.0004:
+				dz = maxf(min_z, minf(dz, 0.68 / c_k))
+			var probe: float = minf(wr * 0.7, 22.0)
+			var gy_mid: float = terrain_height_at(s, side, dz)
+			var gy_in: float = terrain_height_at(s, side, maxf(18.0, dz - probe))
+			var gy_out: float = terrain_height_at(s, side, dz + probe)
+			var gy: float = (s["pos"] as Vector3).y + minf(gy_mid, minf(gy_in, gy_out))
+			var pos := Vector3((s["pos"] as Vector3).x + rx * side * dz, gy + float(sl["min_y_off"]), (s["pos"] as Vector3).z + rz * side * dz)
+			var parent_xf := Transform3D(sl["rot_scaled_basis"] as Basis, pos)
+			for part in parts:
+				(part["mm"] as MultiMesh).set_instance_transform(si, parent_xf * (part["local_xf"] as Transform3D))
+
+	if _continent_rubble_mm.has(cid):
+		var r_mm: MultiMesh = _continent_rubble_mm[cid]
+		var r_slots: Array = _continent_rubble_slots[cid]
+		for ri in range(r_slots.size()):
+			var rsl: Dictionary = r_slots[ri]
+			var hide_r: bool = false
+			if hide_fn_mode == 1 and float(rsl["fade_seed"]) < blend_k:
+				hide_r = true
+			elif hide_fn_mode == 2 and float(rsl["fade_seed"]) >= blend_k:
+				hide_r = true
+			if hide_r:
+				r_mm.set_instance_transform(ri, zero_xf)
+				continue
+			var rwx: float = fposmod(float(rsl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
+			var ru: float = clampf(rwx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0)
+			var rs: Dictionary = track.sample(ru)
+			var rtang: Vector3 = rs["tangent"]
+			var rhlen: float = maxf(0.001, Vector2(rtang.x, rtang.z).length())
+			var rrx: float = -rtang.z / rhlen
+			var rrz: float = rtang.x / rhlen
+			var rside: float = float(rsl["side"])
+			var rdz: float = float(rsl["dist_z"])
+			var rmin_z: float = float(rsl["min_safe_z"])
+			var rck: float = maxf(0.0, float(rs["curvature"]) * rside)
+			if rck > 0.0004:
+				rdz = maxf(rmin_z, minf(rdz, 0.68 / rck))
+			var rgy: float = (rs["pos"] as Vector3).y + terrain_height_at(rs, rside, rdz)
+			var rpos := Vector3((rs["pos"] as Vector3).x + rrx * rside * rdz, rgy - 0.85, (rs["pos"] as Vector3).z + rrz * rside * rdz)
+			r_mm.set_instance_transform(ri, Transform3D(rsl["basis"] as Basis, rpos))
+
+
 func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String, fog_color: Color) -> void:
 	var blend: Dictionary = gs.get_biome_blend()
 	var bid: String = String(blend["id"])
+	var from_id: String = String(blend["from"])
+	var to_id: String = String(blend["to"])
+	var b_k: float = float(blend["k"])
+
 	_ground_base_color = blend["ground0"]
+	_ground_mid_color = blend.get("ground1", blend["ground0"])
+	_ground_dark_color = blend.get("ground2", Color8(36, 48, 62))
+	_active_relief_from = from_id
+	_active_relief_to = to_id
+	_active_relief_k = b_k
 
 	_sky_pivot.rotation.y = -track.world_heading_rad
 	if bid != _last_far_biome and _far_tex_cache.has(bid):
@@ -914,7 +2082,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		else:
 			_piers_mm.multimesh.set_instance_transform(i, zero_xf)
 
-	# MultiMesh catenary pylons
+	# Aged & storm-damaged composite catenary pylons
 	var cat_step: float = 28.0
 	var cat_off: float = fposmod(track.scroll_s, cat_step)
 	for i in range(CATENARY_COUNT):
@@ -924,10 +2092,16 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			_catenary_mm.multimesh.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = 1.0 if i % 2 == 0 else -1.0
-			var pos: Vector3 = (s["pos"] as Vector3) + (s["right"] as Vector3) * (side * 5.2) + (s["up"] as Vector3) * 4.8
-			_catenary_mm.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -float(s["yaw"])), pos))
+			var cs: Dictionary = _catenary_seeds[i]
+			var snapped: bool = bool(cs["snapped"])
+			var lean: float = float(cs["lean"])
+			var y_scl: float = 0.56 if snapped else 1.0
+			var pos: Vector3 = (s["pos"] as Vector3) + (s["right"] as Vector3) * (side * 5.4) + (s["up"] as Vector3) * (4.8 * y_scl)
+			var c_yaw: float = -float(s["yaw"]) + (PI if side < 0.0 else 0.0)
+			var c_basis: Basis = Basis(Vector3.UP, c_yaw) * Basis.from_euler(Vector3(0.0, 0.0, lean)) * Basis.from_scale(Vector3(1.0, y_scl, 1.0))
+			_catenary_mm.multimesh.set_instance_transform(i, Transform3D(c_basis, pos))
 
-	# MultiMesh retaining walls
+	# Weathered & frost-heaved retaining walls
 	var w_step: float = 26.0
 	var w_off: float = fposmod(track.scroll_s, w_step)
 	for i in range(RETAINING_COUNT):
@@ -937,8 +2111,9 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			_retaining_mm.multimesh.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = -1.0 if (float(s["cliff_side"]) < -0.15 or i % 2 == 0) else 1.0
-			var pos: Vector3 = (s["pos"] as Vector3) + (s["right"] as Vector3) * (side * 6.2) + (s["up"] as Vector3) * 1.3
-			_retaining_mm.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -float(s["yaw"])), pos))
+			var pos: Vector3 = (s["pos"] as Vector3) + (s["right"] as Vector3) * (side * 6.3) + (s["up"] as Vector3) * 1.3
+			var w_basis: Basis = Basis(Vector3.UP, -float(s["yaw"])) * Basis.from_euler(Vector3(0.0, 0.0, _retaining_seeds[i]))
+			_retaining_mm.multimesh.set_instance_transform(i, Transform3D(w_basis, pos))
 
 	# Suspension bridge pylons (Colab-baked GLB)
 	var pylon_step: float = 135.0
@@ -968,7 +2143,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		else:
 			slot.visible = false
 
-	# Overhead signal gantries
+	# Aged & storm-tilted overhead signal gantries with dead / flickering lamps
 	var gan_step: float = 125.0
 	var gan_off: float = fposmod(track.scroll_s, gan_step)
 	for i in range(_gantries.size()):
@@ -979,43 +2154,48 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			g.visible = false
 		else:
 			g.visible = true
-			g.transform = Transform3D(s["basis"], s["pos"])
+			var g_meta: Dictionary = _gantry_meta[i]
+			var g_basis: Basis = (s["basis"] as Basis) * Basis.from_euler(Vector3(float(g_meta["lean"]), 0.0, 0.0))
+			g.transform = Transform3D(g_basis, s["pos"])
+			for linfo in g_meta["lamps"]:
+				if String(linfo["state"]) == "flicker":
+					var ph: float = float(linfo["phase"])
+					var fl_sig: float = sin(t * 9.0 + ph) * cos(t * 4.3 + ph * 0.7) * 0.5 + 0.5
+					var fl: float = 1.0 if fl_sig >= 0.32 else 0.15
+					(linfo["mat"] as StandardMaterial3D).albedo_color = (linfo["base_col"] as Color) * fl
 
-	# Per-continent 4-band instanced CC0 scenery (~240 active instances)
-	if bid != _last_prop_biome:
-		for cid_k in _continent_prop_groups.keys():
-			(_continent_prop_groups[cid_k] as Node3D).visible = (cid_k == bid)
-		_last_prop_biome = bid
-	if _continent_mm_data.has(bid):
-		var entries: Array = _continent_mm_data[bid]
-		for entry in entries:
-			var slots: Array = entry["slots"]
-			var parts: Array = entry["parts"]
-			for si in range(slots.size()):
-				var sl: Dictionary = slots[si]
-				var wx: float = fposmod(float(sl["base_x"]) - scroll_m + 800.0, PROP_SPAN_X) - 800.0
-				var u: float = clampf(wx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0)
-				var s: Dictionary = track.sample(u)
-				var tang: Vector3 = s["tangent"]
-				var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
-				var rx: float = -tang.z / hlen
-				var rz: float = tang.x / hlen
-				var side: float = float(sl["side"])
-				var dz: float = float(sl["dist_z"])
-				var min_z: float = float(sl["min_safe_z"])
-				var c_k: float = maxf(0.0, float(s["curvature"]) * side)
-				if c_k > 0.0004:
-					dz = maxf(min_z, minf(dz, 0.68 / c_k))
-				var gy_mid: float = terrain_height_at(s, side, dz)
-				var gy_in: float = terrain_height_at(s, side, maxf(18.0, dz - 8.0))
-				var gy_out: float = terrain_height_at(s, side, dz + 8.0)
-				var gy: float = (s["pos"] as Vector3).y + minf(gy_mid, minf(gy_in, gy_out))
-				var pos := Vector3((s["pos"] as Vector3).x + rx * side * dz, gy + float(sl["min_y_off"]), (s["pos"] as Vector3).z + rz * side * dz)
-				var parent_xf := Transform3D(Basis(Vector3.UP, float(sl["yaw"])).scaled(Vector3.ONE * float(sl["scale"])), pos)
-				for part in parts:
-					(part["mm"] as MultiMesh).set_instance_transform(si, parent_xf * (part["local_xf"] as Transform3D))
+	# Smooth cross-continent blending for 300 post-apocalyptic props + rubble fields
+	var is_blending: bool = (b_k > 0.08 and b_k < 0.92 and from_id != to_id)
+	for cid_k in _continent_prop_groups.keys():
+		var show_grp: bool = (cid_k == from_id or cid_k == to_id) if is_blending else (cid_k == bid)
+		(_continent_prop_groups[cid_k] as Node3D).visible = show_grp
+	if is_blending:
+		_update_continent_props(from_id, track, scroll_m, zero_xf, 1, b_k)
+		_update_continent_props(to_id, track, scroll_m, zero_xf, 2, b_k)
+	else:
+		_update_continent_props(bid, track, scroll_m, zero_xf, 0, b_k)
+	_last_prop_biome = bid
 
-	# Monumental frozen continent landmarks
+	# Low drifting valley mist across ruined city valleys
+	if _valley_mist_mat != null:
+		_valley_mist_mat.albedo_color = fog_color.lightened(0.28)
+		_valley_mist_mat.albedo_color.a = 0.22
+	for mi in range(_valley_mist_slots.size()):
+		var ms: Dictionary = _valley_mist_slots[mi]
+		var mwx: float = fposmod(float(ms["base_x"]) - scroll_m - t * float(ms["drift_spd"]) + 800.0, PROP_SPAN_X) - 800.0
+		var mu: float = clampf(mwx, RIBBON_U_MIN + 20.0, RIBBON_U_MAX - 20.0)
+		var mts: Dictionary = track.sample(mu)
+		var mtang: Vector3 = mts["tangent"]
+		var mhlen: float = maxf(0.001, Vector2(mtang.x, mtang.z).length())
+		var mrx: float = -mtang.z / mhlen
+		var mrz: float = mtang.x / mhlen
+		var mside: float = float(ms["side"])
+		var mdz: float = float(ms["dist_z"])
+		var mgy: float = (mts["pos"] as Vector3).y + terrain_height_at(mts, mside, mdz) + float(ms["y_off"])
+		var mpos := Vector3((mts["pos"] as Vector3).x + mrx * mside * mdz, mgy, (mts["pos"] as Vector3).z + mrz * mside * mdz)
+		_valley_mist_mm.multimesh.set_instance_transform(mi, Transform3D(Basis.from_scale(Vector3.ONE * float(ms["scale"])), mpos))
+
+	# Monumental frozen continent landmarks on sculpted promontories
 	var lm_u: float = clampf(1150.0 - float(blend["local_progress"]) * 1600.0, -450.0, 1180.0)
 	for cid in GameData.CONTINENT_ORDER:
 		var lm: Node3D = _landmarks[cid]
@@ -1027,7 +2207,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 			var rx: float = -tang.z / hlen
 			var rz: float = tang.x / hlen
-			var dist: float = maxf(absf(float(GameData.CONTINENTS[cid]["landmark_z"])) + 55.0, 125.0)
+			var dist: float = maxf(absf(float(GameData.CONTINENTS[cid]["landmark_z"])) + 60.0, 145.0)
 			var gy: float = maxf(-28.0, (s["pos"] as Vector3).y + terrain_height_at(s, -1.0, dist))
 			lm.position = Vector3((s["pos"] as Vector3).x - rx * dist, gy - 3.0, (s["pos"] as Vector3).z - rz * dist)
 			lm.rotation = Vector3(0.0, -float(s["yaw"]), 0.0)

@@ -1157,6 +1157,8 @@ func _compute_biome_blend(km: float) -> Dictionary:
 		"sky_horizon": (cf["sky_horizon"] as Color).lerp(ct["sky_horizon"] as Color, k),
 		"haze": (cf["haze"] as Color).lerp(ct["haze"] as Color, k),
 		"ground0": (cf["ground"][0] as Color).lerp(ct["ground"][0] as Color, k),
+		"ground1": (cf["ground"][1] as Color).lerp(ct["ground"][1] as Color, k),
+		"ground2": (cf["ground"][2] as Color).lerp(ct["ground"][2] as Color, k),
 	}
 
 

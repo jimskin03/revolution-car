@@ -234,7 +234,36 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		_sky_mat.ground_bottom_color = top_c.darkened(0.35)
 	if _sun != null:
 		_sun.light_energy = 0.95 * light_scale
-	if _sky_fill != null:
+		var sun_tint := Color(0.78, 0.88, 0.96)
+		var fill_tint := Color(0.46, 0.59, 0.72)
+		var c_from: String = String(blend["from"])
+		var c_to: String = String(blend["to"])
+		var c_k: float = float(blend["k"])
+		var sun_map: Dictionary = {
+			"europe": Color(0.78, 0.86, 0.95),
+			"asia": Color(0.76, 0.84, 0.92),
+			"africa": Color(0.88, 0.84, 0.76),
+			"north_america": Color(0.74, 0.85, 0.95),
+			"south_america": Color(0.80, 0.88, 0.90),
+			"oceania": Color(0.86, 0.82, 0.76),
+			"antarctica": Color(0.62, 0.90, 0.88),
+		}
+		var fill_map: Dictionary = {
+			"europe": Color(0.46, 0.58, 0.72),
+			"asia": Color(0.44, 0.54, 0.66),
+			"africa": Color(0.58, 0.56, 0.52),
+			"north_america": Color(0.42, 0.56, 0.70),
+			"south_america": Color(0.44, 0.58, 0.64),
+			"oceania": Color(0.56, 0.54, 0.56),
+			"antarctica": Color(0.32, 0.68, 0.68),
+		}
+		sun_tint = (sun_map.get(c_from, sun_tint) as Color).lerp(sun_map.get(c_to, sun_tint) as Color, c_k)
+		fill_tint = (fill_map.get(c_from, fill_tint) as Color).lerp(fill_map.get(c_to, fill_tint) as Color, c_k)
+		_sun.light_color = sun_tint
+		if _sky_fill != null:
+			_sky_fill.light_color = fill_tint
+			_sky_fill.light_energy = 0.62 * light_scale
+	elif _sky_fill != null:
 		_sky_fill.light_energy = 0.62 * light_scale
 
 	# Polar Aurora ribbons
