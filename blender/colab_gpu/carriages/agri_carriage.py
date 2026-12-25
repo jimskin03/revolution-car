@@ -210,14 +210,14 @@ def add_arc_shell(
         inner1, outer1 = rings[1][0], rings[1][1]
         bm.faces.new((outer0[i], outer0[i + 1], outer1[i + 1], outer1[i]))
         bm.faces.new((inner0[i + 1], inner0[i], inner1[i], inner1[i + 1]))
-        bm.faces.new((inner0[i], outer0[i], outer0[i + 1], inner0[i + 1]))
-        bm.faces.new((outer1[i], inner1[i], inner1[i + 1], outer1[i + 1]))
-    # end caps along X
+    # end caps along X (and radial end caps at t0 and t1)
     for xi, flip in ((0, False), (1, True)):
         inner, outer = rings[xi][0], rings[xi][1]
         for i in range(n - 1):
             quad = (inner[i], outer[i], outer[i + 1], inner[i + 1])
             bm.faces.new(quad[::-1] if flip else quad)
+    bm.faces.new((rings[0][0][0], rings[0][1][0], rings[1][1][0], rings[1][0][0]))
+    bm.faces.new((rings[0][1][-1], rings[0][0][-1], rings[1][0][-1], rings[1][1][-1]))
     return _finish_mesh(name, bm, mat, parent)
 
 
