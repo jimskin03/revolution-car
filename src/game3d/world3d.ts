@@ -7,6 +7,7 @@ import {
   CAR_HALF_W,
   ROOF_Y,
   TRAIN_TOTAL_LEN,
+  simToWorldX,
   type CameraMode,
   type SceneSnapshot,
 } from "./types3d";
@@ -445,6 +446,13 @@ export class World3D {
   private bogieSnowPos: Float32Array;
   private bogieSnowSeeds: Float32Array;
 
+  // Outside-view & window-visible dynamic turbulence VFX (zero extra lights)
+  private turbGroup = new THREE.Group();
+  private turbBoulders: Array<{ mesh: THREE.Mesh; phase: number; ratio: number; side: -1 | 1; size: number; speed: number; spin: THREE.Vector3 }> = [];
+  private turbBoulderMat: THREE.MeshStandardMaterial;
+  private turbPlumes: Array<{ mesh: THREE.Mesh; phase: number; ratio: number; side: -1 | 1; speed: number; baseScale: number }> = [];
+  private turbPlumeMat: THREE.MeshBasicMaterial;
+
   private scene: THREE.Scene;
   private tmpMat = new THREE.Matrix4();
   private tmpPos = new THREE.Vector3();
@@ -806,6 +814,57 @@ export class World3D {
     this.bogieSnow = new THREE.Points(bogieGeo, this.bogieSnowMat);
     this.bogieSnow.frustumCulled = false;
     this.group.add(this.bogieSnow);
+
+    // 9. Cause-specific outside & window-visible turbulence VFX pool (avalanche boulders, icefall, seismic plumes, gust sheets, ballast debris)
+    this.turbBoulderMat = new THREE.MeshStandardMaterial({
+      color: 0xc2d5e6,
+      roughness: 0.78,
+      metalness: 0.10,
+      flatShading: true,
+    });
+    const boulderGeo = new THREE.IcosahedronGeometry(0.66, 0);
+    for (let i = 0; i < 36; i++) {
+      const m = new THREE.Mesh(boulderGeo, this.turbBoulderMat);
+      m.frustumCulled = false;
+      this.turbGroup.add(m);
+      this.turbBoulders.push({
+        mesh: m,
+        phase: seeded(i * 37 + 1),
+        ratio: seeded(i * 37 + 5),
+        side: i % 2 === 0 ? 1 : -1,
+        size: 0.45 + seeded(i * 37 + 9) * 1.15,
+        speed: 0.65 + seeded(i * 37 + 13) * 0.85,
+        spin: new THREE.Vector3(
+          1.2 + seeded(i * 19 + 1) * 2.8,
+          1.0 + seeded(i * 19 + 3) * 2.4,
+          0.9 + seeded(i * 19 + 7) * 2.2
+        ),
+      });
+    }
+    this.turbPlumeMat = new THREE.MeshBasicMaterial({
+      map: this.spindriftTex,
+      color: 0xdce8f4,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const plumeGeo = new THREE.PlaneGeometry(11.5, 5.4);
+    for (let i = 0; i < 20; i++) {
+      const m = new THREE.Mesh(plumeGeo, this.turbPlumeMat);
+      m.frustumCulled = false;
+      this.turbGroup.add(m);
+      this.turbPlumes.push({
+        mesh: m,
+        phase: seeded(i * 41 + 2),
+        ratio: seeded(i * 41 + 6),
+        side: i % 2 === 0 ? 1 : -1,
+        speed: 0.55 + seeded(i * 41 + 11) * 0.72,
+        baseScale: 0.78 + seeded(i * 41 + 17) * 0.95,
+      });
+    }
+    this.turbGroup.visible = false;
+    this.group.add(this.turbGroup);
   }
 
   private preloadFarTextures(): void {
@@ -1410,10 +1469,22 @@ export class World3D {
       }
     }
 
-    // 4-Layer Blizzard Physics
-    const intensity =
-      s.weather === "whiteout" ? 1.0 : s.weather === "icestorm" ? 0.92 : s.weather === "coldsnap" ? 0.68 : s.weather === "clear" ? 0.35 : 0.78;
-    const windSpeed = (28 + intensity * 34) + s.throttleCur * 28;
+    // 4-Layer Blizzard Physics (intensified during turbulence / extreme storm gusts)
+    const turb = s.started ? Math.max(0, Math.min(1, s.turbulenceIntensity ?? 0)) : 0;
+    const isSevereTurb = s.turbulenceSeverity === "severe";
+    const turbCause = s.turbulenceCause;
+    const isGustTurb = turbCause === "storm_gust" || turbCause === "bridge_resonance";
+    const isAvalancheTurb = turbCause === "avalanche" || turbCause === "icefall";
+    const isSeismicTurb = turbCause === "seismic";
+    const isTrackTurb =
+      turbCause === "broken_track" || turbCause === "rail_snap" || turbCause === "debris_strike";
+
+    const intensity = Math.min(
+      1.35,
+      (s.weather === "whiteout" ? 1.0 : s.weather === "icestorm" ? 0.92 : s.weather === "coldsnap" ? 0.68 : s.weather === "clear" ? 0.35 : 0.78) +
+        turb * (isGustTurb ? 0.45 : 0.20)
+    );
+    const windSpeed = (28 + intensity * 34) + s.throttleCur * 28 + turb * (isGustTurb ? (isSevereTurb ? 74 : 42) : 22);
     const isWide = cameraMode === "fulltrain";
     const halfX = isWide ? 145 : 62;
     const halfZ = isWide ? 92 : 40;
@@ -1421,6 +1492,21 @@ export class World3D {
     const cx = isWide ? TRAIN_TOTAL_LEN * 0.5 : camPos.x;
     const cy = isWide ? 6 : camPos.y;
     const cz = isWide ? 0 : camPos.z;
+
+    // Exact active-carriage oriented box for preventing snow clipping inside cabins on sharp bends (e.g. Hairpin Gorge)
+    const activeCarSample = track.sample(simToWorldX(s.playerX), this.tmpSample);
+    const acPosX = activeCarSample.pos.x;
+    const acPosY = activeCarSample.pos.y;
+    const acPosZ = activeCarSample.pos.z;
+    const acTx = activeCarSample.tangent.x;
+    const acTy = activeCarSample.tangent.y;
+    const acTz = activeCarSample.tangent.z;
+    const acRx = activeCarSample.right.x;
+    const acRy = activeCarSample.right.y;
+    const acRz = activeCarSample.right.z;
+    const acUx = activeCarSample.up.x;
+    const acUy = activeCarSample.up.y;
+    const acUz = activeCarSample.up.z;
 
     // Layer 1: Fine distant snow veil
     this.farSnowMat.opacity = 0.35 + intensity * 0.42;
@@ -1435,11 +1521,15 @@ export class World3D {
       else if (sy - cy > maxY) sy -= maxY + 20;
       if (sz - cz < -halfZ) sz += halfZ * 2;
       else if (sz - cz > halfZ) sz -= halfZ * 2;
-      if (sx > -4 && sx < TRAIN_TOTAL_LEN + 8) {
-        const ts = track.sample(sx, this.tmpSample);
-        if (sy - ts.pos.y > 0.1 && sy - ts.pos.y < ROOF_Y + 1.2 && Math.abs(sz - ts.pos.z) < CAR_HALF_W + 0.5) {
-          sz += sz >= ts.pos.z ? CAR_HALF_W + 1.4 : -(CAR_HALF_W + 1.4);
-        }
+      const dx1 = sx - acPosX, dy1 = sy - acPosY, dz1 = sz - acPosZ;
+      const locX1 = dx1 * acTx + dy1 * acTy + dz1 * acTz;
+      const locY1 = dx1 * acUx + dy1 * acUy + dz1 * acUz;
+      const locZ1 = dx1 * acRx + dy1 * acRy + dz1 * acRz;
+      if (Math.abs(locX1) < 28 && locY1 > -0.5 && locY1 < ROOF_Y + 1.4 && Math.abs(locZ1) < CAR_HALF_W + 1.2) {
+        const push = (locZ1 >= 0 ? 1 : -1) * (CAR_HALF_W + 1.8 - Math.abs(locZ1));
+        sx += acRx * push;
+        sy += acRy * push;
+        sz += acRz * push;
       }
       this.farSnowPos[ix] = sx;
       this.farSnowPos[ix + 1] = sy;
@@ -1462,18 +1552,23 @@ export class World3D {
       else if (sy - cy > maxY) sy -= maxY + 18;
       if (sz - cz < -halfZ) sz += halfZ * 2;
       else if (sz - cz > halfZ) sz -= halfZ * 2;
-      if (sx > -4 && sx < TRAIN_TOTAL_LEN + 8) {
-        const ts = track.sample(sx, this.tmpSample);
-        if (sy - ts.pos.y > 0.0 && sy - ts.pos.y < ROOF_Y + 1.2 && Math.abs(sz - ts.pos.z) < CAR_HALF_W + 0.6) {
-          sz += sz >= ts.pos.z ? CAR_HALF_W + 1.5 : -(CAR_HALF_W + 1.5);
-        }
+      const dx2 = sx - acPosX, dy2 = sy - acPosY, dz2 = sz - acPosZ;
+      const locX2 = dx2 * acTx + dy2 * acTy + dz2 * acTz;
+      const locY2 = dx2 * acUx + dy2 * acUy + dz2 * acUz;
+      const locZ2 = dx2 * acRx + dy2 * acRy + dz2 * acRz;
+      if (Math.abs(locX2) < 30 && locY2 > -0.6 && locY2 < ROOF_Y + 1.5 && Math.abs(locZ2) < CAR_HALF_W + 1.4) {
+        const push = (locZ2 >= 0 ? 1 : -1) * (CAR_HALF_W + 2.2 - Math.abs(locZ2));
+        sx += acRx * push;
+        sy += acRy * push;
+        sz += acRz * push;
       }
+      // Align streak line segment strictly along active track tangent so curved bends never slice streaks through glass
       this.streakPos[o] = sx;
       this.streakPos[o + 1] = sy;
       this.streakPos[o + 2] = sz;
-      this.streakPos[o + 3] = sx - streakLen;
-      this.streakPos[o + 4] = sy - 0.14;
-      this.streakPos[o + 5] = sz;
+      this.streakPos[o + 3] = sx - acTx * streakLen;
+      this.streakPos[o + 4] = sy - acTy * streakLen - 0.14;
+      this.streakPos[o + 5] = sz - acTz * streakLen;
     }
     this.snowStreaks.geometry.attributes.position.needsUpdate = true;
 
@@ -1482,6 +1577,15 @@ export class World3D {
       const m = this.spindriftBillboards[i];
       m.position.x -= windSpeed * 1.15 * dt;
       if (m.position.x < -30) m.position.x += TRAIN_TOTAL_LEN + 90;
+      const dx3 = m.position.x - acPosX, dy3 = m.position.y - acPosY, dz3 = m.position.z - acPosZ;
+      const locX3 = dx3 * acTx + dy3 * acTy + dz3 * acTz;
+      const locZ3 = dx3 * acRx + dy3 * acRy + dz3 * acRz;
+      if (Math.abs(locX3) < 28 && Math.abs(locZ3) < CAR_HALF_W + 3.2) {
+        const push = (locZ3 >= 0 ? 1 : -1) * (CAR_HALF_W + 4.0 - Math.abs(locZ3));
+        m.position.x += acRx * push;
+        m.position.y += acRy * push;
+        m.position.z += acRz * push;
+      }
       m.lookAt(camPos);
       (m.material as THREE.MeshBasicMaterial).opacity = 0.09 + intensity * 0.16;
     }
@@ -1501,5 +1605,120 @@ export class World3D {
       this.bogieSnowPos[ix + 2] = ts.pos.z + ts.right.z * offZ + ts.up.z * offY;
     }
     this.bogieSnow.geometry.attributes.position.needsUpdate = true;
+
+    // 5. Cause-specific outside & window-visible turbulence VFX
+    const showTurbVfx = turb > 0.02 && turbCause !== null;
+    this.turbGroup.visible = showTurbVfx;
+    if (showTurbVfx) {
+      const playerWorldX = simToWorldX(s.playerX);
+      const focusWindow = !isWide;
+      const spreadScale = isSevereTurb ? 1.25 : 0.85;
+
+      // Update shared boulder / debris material tint per cause
+      if (isAvalancheTurb) {
+        this.turbBoulderMat.color.setHex(turbCause === "icefall" ? 0x9ec8e6 : 0xd4e2ee);
+        this.turbPlumeMat.color.setHex(0xe2edf6);
+      } else if (isSeismicTurb) {
+        this.turbBoulderMat.color.setHex(0x4b5866);
+        this.turbPlumeMat.color.setHex(0x9fb0be);
+      } else if (isTrackTurb) {
+        this.turbBoulderMat.color.setHex(turbCause === "debris_strike" ? 0x5c6874 : 0x3b4652);
+        this.turbPlumeMat.color.setHex(0xc2ced8);
+      } else {
+        this.turbBoulderMat.color.setHex(0xc0d4e6);
+        this.turbPlumeMat.color.setHex(0xdce8f4);
+      }
+
+      // Dynamic boulders / ice chunks / ballast debris (strictly outside CAR_HALF_W + 0.75 so cabins stay clear)
+      const showBoulders = isAvalancheTurb || isSeismicTurb || isTrackTurb;
+      for (let i = 0; i < this.turbBoulders.length; i++) {
+        const bItem = this.turbBoulders[i];
+        bItem.mesh.visible = showBoulders;
+        if (!showBoulders) continue;
+        const ph = (t * bItem.speed * (isSevereTurb ? 1.18 : 0.82) + bItem.phase) % 1;
+        // In follow/exterior/cutaway views, concentrate 70% right outside the player's carriage window
+        const uBase =
+          focusWindow && i % 3 !== 0
+            ? Math.max(2, Math.min(TRAIN_TOTAL_LEN - 2, playerWorldX + (bItem.ratio - 0.5) * 24))
+            : 4 + bItem.ratio * (TRAIN_TOTAL_LEN - 8);
+        let u = uBase;
+        let offZ = bItem.side * (CAR_HALF_W + 1.05);
+        let offY = 4.0;
+        let sMult = 1.0;
+
+        if (isAvalancheTurb) {
+          // Snow/ice boulders cascading diagonally down past both upper & lower windows
+          u = uBase - ph * 11.0;
+          offZ = bItem.side * (CAR_HALF_W + 1.0 + (1 - ph) * 1.6 + (i % 4) * 0.72);
+          offY = 10.6 - ph * 11.8;
+          sMult = turbCause === "icefall" ? 1.25 : 1.02;
+        } else if (isSeismicTurb) {
+          // Rock/ice shards violently ejected upward from the trembling ground/chasm flanks
+          u = uBase - ph * 6.5;
+          offZ = bItem.side * (CAR_HALF_W + 1.15 + ph * 2.6 + (i % 3) * 0.85);
+          offY = -1.6 + Math.sin(ph * Math.PI) * (8.8 + (i % 3) * 1.4);
+          sMult = 0.96;
+        } else {
+          // Broken track / thermal rail snap / debris strike — low ballast & steel shards whipping past glass
+          u = uBase - ph * 14.0;
+          offZ = bItem.side * (CAR_HALF_W + 0.95 + ph * 1.6 + (i % 3) * 0.55);
+          offY = -0.3 + Math.sin(ph * Math.PI) * (5.8 + (i % 4) * 0.85);
+          sMult = turbCause === "debris_strike" ? 0.96 : 0.72;
+        }
+
+        const ts = track.sample(u, this.tmpSample);
+        bItem.mesh.position
+          .copy(ts.pos)
+          .addScaledVector(ts.right, offZ)
+          .addScaledVector(ts.up, offY);
+        bItem.mesh.rotation.set(t * bItem.spin.x, t * bItem.spin.y, t * bItem.spin.z);
+        bItem.mesh.scale.setScalar(bItem.size * sMult * (0.45 + turb * 0.65) * spreadScale);
+      }
+
+      // Billowing cascade / shockwave / whiteout gust sheets clearly visible right outside the carriage windows
+      this.turbPlumeMat.opacity = Math.min(
+        0.62,
+        (isAvalancheTurb ? 0.48 : isGustTurb ? 0.44 : isSeismicTurb ? 0.42 : 0.28) *
+          turb *
+          (isSevereTurb ? 1.15 : 0.78)
+      );
+      for (let i = 0; i < this.turbPlumes.length; i++) {
+        const pItem = this.turbPlumes[i];
+        const ph = (t * pItem.speed * (isGustTurb ? 1.45 : isSevereTurb ? 1.1 : 0.78) + pItem.phase) % 1;
+        const uBase =
+          focusWindow && i % 4 !== 0
+            ? Math.max(2, Math.min(TRAIN_TOTAL_LEN - 2, playerWorldX + (pItem.ratio - 0.5) * 38))
+            : 2 + pItem.ratio * (TRAIN_TOTAL_LEN - 4);
+        let u = uBase;
+        let offZ = pItem.side * (CAR_HALF_W + 1.4);
+        let offY = 3.5;
+
+        if (isAvalancheTurb) {
+          u = uBase - ph * 16;
+          offZ = pItem.side * (CAR_HALF_W + 1.05 + (i % 3) * 1.45);
+          offY = 10.6 - ph * 10.4;
+        } else if (isSeismicTurb) {
+          u = uBase - ph * 8;
+          offZ = pItem.side * (CAR_HALF_W + 1.6 + ph * 3.2);
+          offY = -2.2 + ph * 10.6;
+        } else if (isGustTurb) {
+          u = uBase - ph * 34;
+          offZ = pItem.side * (CAR_HALF_W + 1.1 + (i % 3) * 1.55);
+          offY = 1.6 + (i % 4) * 1.85 + Math.sin(t * 4.2 + i) * 0.75;
+        } else {
+          u = uBase - ph * 22;
+          offZ = pItem.side * (CAR_HALF_W + 1.0 + ph * 2.2);
+          offY = -0.3 + ph * 4.1;
+        }
+
+        const ts = track.sample(u, this.tmpSample);
+        pItem.mesh.position
+          .copy(ts.pos)
+          .addScaledVector(ts.right, offZ)
+          .addScaledVector(ts.up, offY);
+        pItem.mesh.lookAt(camPos);
+        pItem.mesh.scale.setScalar(pItem.baseScale * (0.75 + ph * 0.95) * (isSevereTurb ? 1.18 : 0.88));
+      }
+    }
   }
 }

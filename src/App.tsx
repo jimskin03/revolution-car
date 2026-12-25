@@ -15,6 +15,7 @@ import { cycleTrackSegment, getTrackHud } from "./game3d/trackSpline";
 import {
   generateDynamicEvent,
   rollDynamicWeather,
+  rollTurbulenceEvent,
   type DynamicWeatherState,
 } from "./dynamicEvents";
 import { MeridianScene3D } from "./game3d/MeridianScene3D";
@@ -33,6 +34,8 @@ import {
   type LocoObjectId,
   type PromptAnchor3D,
   type SceneSnapshot,
+  type TurbulenceCauseId,
+  type TurbulenceSeverity,
 } from "./game3d/types3d";
 
 /* ================= types ================= */
@@ -336,6 +339,16 @@ interface GState{
   locoTannoyT:number; locoTannoyCd:number;
   locoScanT:number; locoSparkT:number;
   pendingLocoObjId:LocoObjectId|null;
+  turbulence:{
+    severity:TurbulenceSeverity;
+    causeId:TurbulenceCauseId|null;
+    causeLabel:string;
+    intensity:number;
+    timeLeft:number;
+    duration:number;
+    nextIn:number;
+    emergencyLock:boolean;
+  };
   counters:{actions:number;repairs:number;upgrades:number;talks:number};
 }
 function freshState():GState{
@@ -363,6 +376,16 @@ function freshState():GState{
     locoTannoyT:0,locoTannoyCd:0,
     locoScanT:0,locoSparkT:0,
     pendingLocoObjId:null,
+    turbulence:{
+      severity:"none",
+      causeId:null,
+      causeLabel:"",
+      intensity:0,
+      timeLeft:0,
+      duration:0,
+      nextIn:18+Math.random()*18,
+      emergencyLock:false,
+    },
     counters:{actions:0,repairs:0,upgrades:0,talks:0},
   };
 }
@@ -664,6 +687,9 @@ export default function App(){
       locoTannoyT:st.locoTannoyT,locoScanT:st.locoScanT,locoSparkT:st.locoSparkT,
       steamT:st.steamT,muralFlag:!!st.flags.mural,
       nearCarIdx,nearNpcId:nearNpc?.id??null,nearLocoObjId:nearLoco?.id??null,
+      turbulenceSeverity:st.turbulence.severity,
+      turbulenceIntensity:st.turbulence.intensity,
+      turbulenceCause:st.turbulence.causeId,
       totalPower:st.carriages.reduce((a,c)=>a+c.power,0),
       carriages:st.carriages.map(c=>({id:c.id,short:c.short,condition:c.condition,power:c.power,color:c.color,glow:c.glow,upgradesBought:c.upgrades.map(u=>u.bought)})),
       npcs:st.npcs.map(n=>({id:n.id,name:n.name,role:n.role,car:n.car,floor:n.floor,x:n.x,z:n.z,dir:n.dir,pauseT:n.pauseT,phase:n.phase,coat:n.coat,skin:n.skin,hair:n.hair,hairStyle:n.hairStyle,leader:n.leader})),
@@ -673,6 +699,35 @@ export default function App(){
   const say=(msg:string)=>{ g.current.log=[msg,...g.current.log].slice(0,7); setFlash(msg); };
   const applyRes=(s:GState,r?:Partial<Record<ResKey,number>>)=>{ if(r) for(const k in r) s.res[k as ResKey]=clamp(s.res[k as ResKey]+(r[k as ResKey]||0)); };
   const applyFaction=(s:GState,r?:Partial<Record<FactionKey,number>>)=>{ if(r) for(const k in r) s.factions[k as FactionKey]=clamp(s.factions[k as FactionKey]+(r[k as FactionKey]||0)); };
+
+  const triggerTurbulence=(
+    st:GState,
+    forcedSeverity?:"mild"|"severe",
+    forcedCause?:TurbulenceCauseId
+  )=>{
+    const roll=rollTurbulenceEvent(st.weather,getTrackHud().label,forcedSeverity,forcedCause);
+    st.turbulence.severity=roll.severity;
+    st.turbulence.causeId=roll.causeId;
+    st.turbulence.causeLabel=roll.causeLabel;
+    st.turbulence.duration=roll.duration;
+    st.turbulence.timeLeft=roll.duration;
+    st.turbulence.intensity=0.25;
+    st.turbulence.emergencyLock=roll.severity==="severe";
+    if(!sandboxRef.current){
+      st.carriages.forEach(c=>{ c.condition=clamp(c.condition-roll.wearHit); });
+      st.res.morale=clamp(st.res.morale-roll.moraleHit);
+    }
+    if(roll.severity==="severe"){
+      if(st.throttle>0) st.resumeThrottle=st.throttle;
+      st.throttle=0;
+      st.stopLeft=Math.max(st.stopLeft,22);
+      sound.play("turbulenceSevere");
+    } else {
+      sound.play("turbulenceMild");
+    }
+    say(roll.headline);
+    setTick(t=>t+1);
+  };
 
   const raiseEvent=useCallback((ev:GameEvent, kind:EventKind)=>{
     autoFiredRef.current=false;
@@ -921,7 +976,7 @@ export default function App(){
         const up=(id:string,i:number)=>car(id).upgrades[i].bought&&car(id).power>0?1:0;
         const loco=car("loco");
         const weatherSpeed=s.weatherState.speedMult;
-        /* throttle: smooth ease toward the target multiplier */
+        /* throttle: smooth ease toward the target multiplier (faster emergency brake dump on severe turbulence) */
         if(s.throttle===0 && s.stopLeft>0){
           s.stopLeft-=dt;
           if(s.stopLeft<=0){
@@ -929,15 +984,40 @@ export default function App(){
             say(`Auto-resume — the Meridian rolls again at ${s.throttle===1?"cruise":s.throttle<1?"slow":"fast"}.`);
           }
         }
+        const turb=s.turbulence;
+        if(turb.severity!=="none"){
+          turb.timeLeft=Math.max(0,turb.timeLeft-dt);
+          const elapsed=turb.duration-turb.timeLeft;
+          const attack=Math.min(1,elapsed/0.7);
+          const release=Math.min(1,turb.timeLeft/1.4);
+          turb.intensity=Math.max(0,Math.min(1,Math.min(attack,release)));
+          if(turb.timeLeft<=0){
+            const wasSevere=turb.severity==="severe";
+            turb.severity="none";
+            turb.causeId=null;
+            turb.causeLabel="";
+            turb.intensity=0;
+            turb.emergencyLock=false;
+            turb.nextIn=26+Math.random()*28;
+            if(wasSevere) say("Turbulence cleared — brakes unlocked. You may resume throttle.");
+          }
+        } else if(s.throttleCur>0.08){
+          turb.nextIn-=dt;
+          if(turb.nextIn<=0){
+            triggerTurbulence(s);
+          }
+        }
         const gap=s.throttle-s.throttleCur;
-        s.throttleCur+=gap*(1-Math.exp(-dt*0.9));
+        const brakeRate=turb.severity==="severe"&&s.throttle===0?2.8:0.9;
+        s.throttleCur+=gap*(1-Math.exp(-dt*brakeRate));
         if(Math.abs(s.throttle-s.throttleCur)<0.004) s.throttleCur=s.throttle;
         s.steamT+=dt*s.throttleCur;
         /* stopped in normal mode: everyone loses 10% health per minute */
         if(s.throttle===0 && !sandboxRef.current){
           s.health=clamp(s.health-dt*STOP_HEALTH_DRAIN_PER_SEC);
         }
-        const speed=(0.075+0.115*eff(loco))*(s.speedBoost>0?1.7:1)*weatherSpeed*(1+0.12*up("loco",1))*s.throttleCur;
+        const mildTurbDrag=turb.severity==="mild"?1-0.14*turb.intensity:1;
+        const speed=(0.075+0.115*eff(loco))*(s.speedBoost>0?1.7:1)*weatherSpeed*(1+0.12*up("loco",1))*s.throttleCur*mildTurbDrag;
         s.pace=speed; paceNow=speed;
         s.distance+=speed*dt;
         s.day=1+Math.floor(s.distance/6);
@@ -1070,6 +1150,7 @@ export default function App(){
         biomeId:biomeIdNow,
         cameraMode:engine.getCameraMode(),
         brownout:brownoutNow,
+        turbulence:runningNow ? s.turbulence.intensity : 0,
       });
       if(s.paused && now-lastRender<160) return;
       lastRender=now;
@@ -1101,7 +1182,18 @@ export default function App(){
       }
     };
     raf=requestAnimationFrame(loop);
-    return ()=>{ cancelAnimationFrame(raf); engine.dispose(); scene3dRef.current=null; };
+    (window as unknown as {
+      __meridianTriggerTurbulence?: (sev?:"mild"|"severe", cause?:TurbulenceCauseId)=>void;
+    }).__meridianTriggerTurbulence=(sev,cause)=>{
+      sound.unlock();
+      triggerTurbulence(g.current,sev,cause);
+    };
+    return ()=>{
+      cancelAnimationFrame(raf);
+      delete (window as unknown as {__meridianTriggerTurbulence?:unknown}).__meridianTriggerTurbulence;
+      engine.dispose();
+      scene3dRef.current=null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[]);
 
@@ -1498,6 +1590,12 @@ export default function App(){
   }
   function setThrottle(v:number){
     const st=g.current;
+    if(v>0 && st.turbulence.emergencyLock){
+      sound.play("deny");
+      say(`Emergency brake lock — ${st.turbulence.causeLabel||"turbulence"} active (${Math.ceil(st.turbulence.timeLeft)}s).`);
+      setTick(t=>t+1);
+      return;
+    }
     const wasStopped=st.throttle===0;
     if(v===0){
       if(st.throttle!==0){ st.resumeThrottle=st.throttle>0?st.throttle:1; st.stopLeft=STOP_AUTO_RESUME; }
@@ -2147,6 +2245,9 @@ export default function App(){
             :0.55,
         }}
       />
+      {s.started&&!s.over&&s.turbulence.severity==="severe"&&(
+        <div aria-hidden className="turbulence-pulse pointer-events-none fixed inset-0 z-10"/>
+      )}
       <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col gap-1.5" style={{paddingTop:"var(--safe-area-inset-top, 0px)"}}>
         <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-white/15 bg-black/60 px-2 py-1 shadow-lg backdrop-blur">
@@ -2322,6 +2423,22 @@ export default function App(){
             className="pointer-events-auto self-start min-w-0 max-w-full truncate rounded border border-[var(--amber)]/40 bg-black/55 px-2 py-1 text-left font-mono2 text-[10px] text-[#ffd9a0] backdrop-blur hover:border-[var(--amber)]">
             <ScrollText size={11} className="mr-1 inline"/>{objectivesDone}/{chapter.objectives.length} · {nextObjective.label}
           </button>
+        )}
+
+        {s.started&&!s.over&&s.turbulence.severity!=="none"&&(
+          <div data-testid="hud-turbulence"
+            className={`toast-in self-center max-w-[min(520px,92vw)] rounded-md border px-3 py-1.5 text-center font-mono2 text-[11px] tracking-wider shadow-xl backdrop-blur-md ${
+              s.turbulence.severity==="severe"
+                ?"danger-pulse border-[var(--red)] bg-[#2a0c0b]/88 text-[#ffd0c8]"
+                :"border-[var(--amber)]/80 bg-[#1e1508]/85 text-[#ffe1a8]"
+            }`}>
+            <span className="font-bold">
+              {s.turbulence.severity==="severe"?"⚠ SEVERE TURBULENCE — EMERGENCY STOP":"⚠ MILD TURBULENCE"}
+            </span>
+            <span className="mx-1.5 opacity-60">·</span>
+            <span>{s.turbulence.causeLabel}</span>
+            <span className="ml-2 tabular-nums opacity-80">{Math.ceil(s.turbulence.timeLeft)}s</span>
+          </div>
         )}
 
         {s.started&&!s.over&&s.throttle===0&&(

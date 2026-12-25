@@ -28,6 +28,18 @@ export const deckBaseY = (floor: 0 | 1): number =>
 
 export type CameraMode = "follow" | "exterior" | "cutaway" | "fulltrain";
 
+export type TurbulenceSeverity = "none" | "mild" | "severe";
+
+export type TurbulenceCauseId =
+  | "avalanche"
+  | "broken_track"
+  | "seismic"
+  | "storm_gust"
+  | "icefall"
+  | "debris_strike"
+  | "rail_snap"
+  | "bridge_resonance";
+
 export type LocoObjectId =
   | "reactor_overdrive"
   | "coolant_valve"
@@ -131,6 +143,9 @@ export interface SceneSnapshot {
   nearCarIdx: number;
   nearNpcId: string | null;
   nearLocoObjId: LocoObjectId | null;
+  turbulenceSeverity: TurbulenceSeverity;
+  turbulenceIntensity: number; // 0..1 smooth envelope
+  turbulenceCause: TurbulenceCauseId | null;
   carriages: CarriageSnapshot[];
   npcs: NpcSnapshot[];
   totalPower: number;

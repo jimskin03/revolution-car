@@ -23,7 +23,9 @@ export type SfxName =
   | "biome"
   | "weather"
   | "drawer"
-  | "deny";
+  | "deny"
+  | "turbulenceMild"
+  | "turbulenceSevere";
 
 export interface SoundSyncOptions {
   running: boolean;
@@ -36,6 +38,7 @@ export interface SoundSyncOptions {
   biomeId?: string;
   cameraMode?: string;
   brownout?: boolean;
+  turbulence?: number;
 }
 
 const VOL_KEY = "meridian.volume";
@@ -285,25 +288,27 @@ class SoundEngine {
     const gust = 0.85 + 0.30 * Math.sin(t * 0.42) * Math.sin(t * 0.19);
     const windMix = isWide ? 1.95 : isExterior ? 1.45 : 0.62;
 
+    const turb = Math.max(0, Math.min(1, opts.turbulence ?? 0));
     this.ambient.gain.setTargetAtTime(opts.running ? 1 : 0, t, 0.25);
-    const rumbleBoost = isWide ? 1.28 : isExterior ? 1.12 : 1.0;
-    this.rumble.frequency.setTargetAtTime(38 + p * 27, t, 0.25);
+    const rumbleBoost = (isWide ? 1.28 : isExterior ? 1.12 : 1.0) * (1 + turb * 1.15);
+    const rumbleJitter = turb > 0.02 ? Math.sin(t * 24) * 6.5 * turb : 0;
+    this.rumble.frequency.setTargetAtTime(38 + p * 27 + rumbleJitter, t, 0.14);
     this.rumbleGain.gain.setTargetAtTime(
-      opts.running ? (0.048 + p * 0.075) * rumbleBoost : 0,
+      opts.running ? (0.048 + p * 0.075 + turb * 0.055) * rumbleBoost : 0,
       t,
-      0.25
+      0.16
     );
 
     this.windFilter.frequency.setTargetAtTime(
-      (weatherFreq + p * 950) * (isWide ? 1.12 : 1.0) * (0.94 + 0.12 * gust),
+      (weatherFreq + p * 950 + turb * 420) * (isWide ? 1.12 : 1.0) * (0.94 + 0.12 * gust),
       t,
-      0.38
+      0.26
     );
     this.windFilter.Q.setTargetAtTime(weatherQ, t, 0.4);
     this.windGain.gain.setTargetAtTime(
-      opts.running ? (0.014 + p * 0.022) * weatherWind * windMix * gust : 0,
+      opts.running ? (0.014 + p * 0.022 + turb * 0.025) * weatherWind * windMix * gust : 0,
       t,
-      0.32
+      0.22
     );
 
     // Carriage-specific subtle ambient drone (muted in exterior fulltrain view)
@@ -340,7 +345,7 @@ class SoundEngine {
 
     // Bridge-resonant rhythmic rail clacks
     if (opts.running && !halted) {
-      const interval = Math.max(0.24, 0.58 - p * 0.24);
+      const interval = Math.max(0.18, 0.58 - p * 0.24 - turb * 0.16);
       this.clackAcc += dt;
       if (this.clackAcc >= interval) {
         this.clackAcc %= interval;
@@ -588,6 +593,24 @@ class SoundEngine {
       case "deny":
         this.tone(190, 0.09, 0.07, "square", 0, 145);
         this.tone(145, 0.12, 0.07, "square", 0.11, 110);
+        break;
+      case "turbulenceMild":
+        // Sub-bass track shudder + rapid metallic rattle + short hull groan
+        this.tone(68 * j, 0.55, 0.11, "triangle", 0, 38);
+        this.blip({ noise: 520 * j, dur: 0.16, gain: 0.12, q: 1.4 });
+        this.blip({ noise: 1650 * j, dur: 0.09, gain: 0.08, q: 2.2, delay: 0.14 });
+        this.blip({ noise: 1320 * j, dur: 0.08, gain: 0.065, q: 2.0, delay: 0.30 });
+        this.tone(86 * j, 0.85, 0.048, "sawtooth", 0.06, 60);
+        break;
+      case "turbulenceSevere":
+        // Deep shockwave thud + steel stress groan + emergency air-brake dump & iron shoe squeal
+        this.tone(54, 0.95, 0.17, "sine", 0, 28);
+        this.tone(92 * j, 1.35, 0.085, "sawtooth", 0.02, 46);
+        this.blip({ noise: 390 * j, dur: 0.28, gain: 0.18, q: 1.1 });
+        this.sweepNoise(2800, 620, 1.45, 0.16, 1.15);
+        this.tone(1920 * j, 1.1, 0.042, "sine", 0.18, 980);
+        this.tone(1310 * j, 0.95, 0.030, "triangle", 0.26, 720);
+        this.blip({ noise: 2150 * j, dur: 0.14, gain: 0.09, q: 2.6, delay: 0.38 });
         break;
     }
   }

@@ -222,6 +222,10 @@ export class Train3D {
   private doors: DoorPair[] = [];
   private steamPuffs: SteamPuff[] = [];
   private couplingMist: Array<{ mesh: THREE.Mesh; junctionIdx: number; side: -1 | 1; phase: number; isBrake: boolean }> = [];
+  private brakeSparks: THREE.Points;
+  private brakeSparkMat: THREE.PointsMaterial;
+  private brakeSparkPos: Float32Array;
+  private brakeSparkSeeds: Float32Array;
   private interiorLights: THREE.PointLight[] = [];
   private lanternLight: THREE.PointLight;
   private headlightCenter: THREE.Mesh;
@@ -232,6 +236,8 @@ export class Train3D {
   private crestMat: THREE.MeshBasicMaterial;
   private tmpVec = new THREE.Vector3();
   private tmpCamLocal = new THREE.Vector3();
+  private tmpTurbQuat = new THREE.Quaternion();
+  private tmpTurbAxis = new THREE.Vector3(1, 0, 0);
   private tmpSample: TrackSample = {
     u: 0,
     pos: new THREE.Vector3(),
@@ -378,6 +384,31 @@ export class Train3D {
         isBrake: i % 3 === 0,
       });
     }
+
+    // Undercarriage rail & emergency brake sparks (visible outside & arcing past lower windows)
+    const sparkCount = 160;
+    this.brakeSparkPos = new Float32Array(sparkCount * 3);
+    this.brakeSparkSeeds = new Float32Array(sparkCount * 4);
+    for (let i = 0; i < sparkCount; i++) {
+      this.brakeSparkSeeds[i * 4 + 0] = Math.random(); // phase
+      this.brakeSparkSeeds[i * 4 + 1] = Math.random(); // along-train ratio
+      this.brakeSparkSeeds[i * 4 + 2] = i % 2 === 0 ? 1 : -1; // side
+      this.brakeSparkSeeds[i * 4 + 3] = 0.5 + Math.random() * 0.9; // lift/speed variance
+    }
+    const sparkGeo = new THREE.BufferGeometry();
+    sparkGeo.setAttribute("position", new THREE.BufferAttribute(this.brakeSparkPos, 3));
+    this.brakeSparkMat = new THREE.PointsMaterial({
+      color: 0xffa642,
+      size: 0.28,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.brakeSparks = new THREE.Points(sparkGeo, this.brakeSparkMat);
+    this.brakeSparks.frustumCulled = false;
+    this.brakeSparks.visible = false;
+    this.group.add(this.brakeSparks);
   }
 
   private buildCarriage(c: CarriageSnapshot, idx: number, total: number): CarriageRig {
@@ -1903,14 +1934,39 @@ export class Train3D {
     const solidExterior = cameraMode === "fulltrain" || !s.started;
     const allowCutaway = cameraMode === "exterior" || cameraMode === "cutaway";
     const isFollowMode = cameraMode === "follow";
+    const turb = s.started ? Math.max(0, Math.min(1, s.turbulenceIntensity ?? 0)) : 0;
+    const isSevereTurb = s.turbulenceSeverity === "severe";
+    const sparkCause =
+      s.turbulenceCause === "broken_track" ||
+      s.turbulenceCause === "rail_snap" ||
+      s.turbulenceCause === "debris_strike";
 
     // Articulate every carriage pivot along the 3D curved, pitched, banked rail spline
+    // plus subtle phase-offset rocking during turbulence events
     if (track) {
       for (let i = 0; i < this.rigs.length; i++) {
         const rig = this.rigs[i];
         const ts = track.sample(i * CAR_LEN + CAR_LEN * 0.5, this.tmpSample);
         rig.pivotGroup.position.copy(ts.pos);
         rig.pivotGroup.quaternion.copy(ts.quat);
+        if (turb > 0.005) {
+          const ph = i * 0.92;
+          const vertAmp = isSevereTurb ? 0.13 : 0.045;
+          const latAmp = isSevereTurb ? 0.095 : 0.032;
+          const rollAmp = isSevereTurb ? 0.024 : 0.008;
+          const dy =
+            (Math.sin(t * 14.5 + ph) * 0.65 + Math.sin(t * 23.0 + ph * 1.3) * 0.35) *
+            turb *
+            vertAmp;
+          const dz =
+            (Math.sin(t * 11.2 + ph * 1.7) * 0.7 + Math.cos(t * 19.3 + ph) * 0.3) *
+            turb *
+            latAmp;
+          const roll = Math.sin(t * 8.6 + ph * 1.1) * turb * rollAmp;
+          rig.pivotGroup.position.addScaledVector(ts.up, dy).addScaledVector(ts.right, dz);
+          this.tmpTurbQuat.setFromAxisAngle(this.tmpTurbAxis, roll);
+          rig.pivotGroup.quaternion.multiply(this.tmpTurbQuat);
+        }
       }
     }
 
@@ -1945,9 +2001,16 @@ export class Train3D {
         continue;
       }
       const flick = brownout ? 0.65 + 0.35 * Math.abs(Math.sin(t * 21 + cIdx * 5)) : 1.0;
+      const turbFlick =
+        turb > 0.02
+          ? 1 -
+            turb *
+              (isSevereTurb ? 0.42 : 0.16) *
+              (0.5 + 0.5 * Math.sin(t * 31 + cIdx * 4.1) * Math.sin(t * 13 + cIdx * 1.9))
+          : 1.0;
       const lit = car.power > 0;
       pl.color.set(car.condition < 38 ? "#ff6848" : car.glow);
-      pl.intensity = lit ? (1.9 + car.power * 0.65) * flick : 0.25;
+      pl.intensity = lit ? (1.9 + car.power * 0.65) * flick * turbFlick : 0.25;
     }
 
     // Smart Cutaway: transform camera into active carriage local coordinates so curves never invert cutaway walls
@@ -1969,6 +2032,13 @@ export class Train3D {
 
       const lit = c.power > 0;
       const flick = brownout ? 0.65 + 0.35 * Math.abs(Math.sin(t * 23 + i * 7)) : 1;
+      const carTurbFlick =
+        turb > 0.02
+          ? 1 -
+            turb *
+              (isSevereTurb ? 0.44 : 0.18) *
+              (0.5 + 0.5 * Math.sin(t * 29 + i * 3.7) * Math.sin(t * 11 + i * 2.1))
+          : 1;
 
       if (solidExterior) {
         rig.wallPosZ.visible = true;
@@ -1982,7 +2052,7 @@ export class Train3D {
           c.condition < 38 ? "#ff5c42" : isCoolCar ? "#c8ecff" : "#ffc868"
         );
         // Stronger warm amber glow cuts sharply through the cold slate blizzard & tunnel darkness
-        rig.extWindowMat.emissiveIntensity = lit ? (0.82 + c.power * 0.28) * flick : 0.03;
+        rig.extWindowMat.emissiveIntensity = lit ? (0.82 + c.power * 0.28) * flick * carTurbFlick : 0.03;
         for (const wm of rig.windowMeshes) {
           if (wm.material !== rig.extWindowMat) wm.material = rig.extWindowMat;
         }
@@ -2004,7 +2074,7 @@ export class Train3D {
 
       for (const m of rig.lampMats) {
         m.emissive.set(c.condition < 38 ? "#ff5c42" : c.glow);
-        m.emissiveIntensity = lit ? (0.95 + c.power * 0.42) * flick : 0.05;
+        m.emissiveIntensity = lit ? (0.95 + c.power * 0.42) * flick * carTurbFlick : 0.05;
       }
       if (rig.beaconMat) {
         rig.beaconMat.emissiveIntensity = Math.sin(t * 5) > 0 ? 2.4 : 0.25;
@@ -2086,26 +2156,69 @@ export class Train3D {
     }
 
     // Cold mist / pneumatic steam venting from inter-carriage couplings & brake lines
+    // Intensifies dramatically on severe turbulence (emergency air-brake dump)
+    const mistBoost = 1 + turb * (isSevereTurb ? 2.3 : 0.72);
     for (const cm of this.couplingMist) {
-      const ph = (t * (cm.isBrake ? 0.95 : 0.58) + cm.phase) % 1;
+      const rate = cm.isBrake ? 0.95 + turb * (isSevereTurb ? 1.7 : 0.55) : 0.58 + turb * (isSevereTurb ? 0.9 : 0.35);
+      const ph = (t * rate + cm.phase) % 1;
       const ju = cm.junctionIdx * CAR_LEN - (cm.isBrake ? 3.5 : 0);
+      const outSpread = cm.isBrake ? 1.9 + ph * (2.4 + turb * 1.4) : 2.9 + ph * (2.6 + turb * 1.2);
+      const upLift = (cm.isBrake ? 0.15 : 1.35) + ph * ((cm.isBrake ? 0.65 : 1.45) + turb * 0.9);
       if (track) {
-        const ts = track.sample(ju - ph * 5.2, this.tmpSample);
+        const ts = track.sample(ju - ph * (5.2 + turb * 2.5), this.tmpSample);
         this.tmpVec
           .copy(ts.pos)
-          .addScaledVector(ts.right, cm.side * (cm.isBrake ? 1.9 + ph * 2.4 : 2.9 + ph * 2.6))
-          .addScaledVector(ts.up, (cm.isBrake ? 0.15 : 1.35) + ph * (cm.isBrake ? 0.65 : 1.45));
+          .addScaledVector(ts.right, cm.side * outSpread)
+          .addScaledVector(ts.up, upLift);
         cm.mesh.position.copy(this.tmpVec);
       } else {
         cm.mesh.position.set(
           ju - ph * 5.2,
-          (cm.isBrake ? 0.15 : 1.35) + ph * 1.1,
+          upLift,
           cm.side * (2.6 + ph * 2.4)
         );
       }
-      cm.mesh.scale.setScalar(0.6 + ph * 2.1);
+      cm.mesh.scale.setScalar((0.6 + ph * 2.1) * (1 + turb * (isSevereTurb ? 0.85 : 0.25)));
       (cm.mesh.material as THREE.MeshBasicMaterial).opacity =
-        (cm.isBrake ? 0.24 : 0.30) * (1 - ph);
+        Math.min(0.72, (cm.isBrake ? 0.24 : 0.30) * mistBoost * (1 - ph));
+    }
+
+    // Undercarriage emergency brake & broken-rail sparks arcing outside bogies & past lower windows
+    const showSparks = turb > 0.05 && (isSevereTurb || sparkCause);
+    this.brakeSparks.visible = showSparks;
+    if (showSparks) {
+      const sparkCount = this.brakeSparkSeeds.length / 4;
+      const trainLen = CAR_LEN * this.carCount;
+      const playerWorldX = px;
+      const isWide = cameraMode === "fulltrain";
+      for (let i = 0; i < sparkCount; i++) {
+        const ph0 = this.brakeSparkSeeds[i * 4 + 0];
+        const ratio = this.brakeSparkSeeds[i * 4 + 1];
+        const side = this.brakeSparkSeeds[i * 4 + 2];
+        const vel = this.brakeSparkSeeds[i * 4 + 3];
+        const ph = (t * (1.8 + vel * 1.1) + ph0) % 1;
+        // In interior/exterior modes, concentrate half the sparks near player's carriage window
+        const uBase = !isWide && i % 2 === 0
+          ? Math.max(2, Math.min(trainLen - 2, playerWorldX + (ratio - 0.5) * 26))
+          : 4 + ratio * (trainLen - 8);
+        const u = uBase - ph * (8.5 + vel * 6.5);
+        const arcZ = side * (3.75 + ph * (1.6 + vel * 0.9));
+        const arcY = -0.35 + Math.sin(ph * Math.PI) * (2.6 * vel + (isSevereTurb ? 1.1 : 0.4));
+        const ix = i * 3;
+        if (track) {
+          const ts = track.sample(u, this.tmpSample);
+          this.brakeSparkPos[ix] = ts.pos.x + ts.right.x * arcZ + ts.up.x * arcY;
+          this.brakeSparkPos[ix + 1] = ts.pos.y + ts.right.y * arcZ + ts.up.y * arcY;
+          this.brakeSparkPos[ix + 2] = ts.pos.z + ts.right.z * arcZ + ts.up.z * arcY;
+        } else {
+          this.brakeSparkPos[ix] = u;
+          this.brakeSparkPos[ix + 1] = arcY;
+          this.brakeSparkPos[ix + 2] = arcZ;
+        }
+      }
+      this.brakeSparks.geometry.attributes.position.needsUpdate = true;
+      this.brakeSparkMat.opacity = Math.min(0.95, 0.35 + turb * 0.65);
+      this.brakeSparkMat.size = isSevereTurb ? 0.32 : 0.24;
     }
 
     // Apply prow searchlight mode (0 = STD, 1 = HIGH BEAM, 2 = AMBER FOG)

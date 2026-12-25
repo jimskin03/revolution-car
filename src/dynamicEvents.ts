@@ -5,6 +5,7 @@ import type {
   ResKey,
   WeatherId,
 } from "./game3d/continents/types";
+import type { TurbulenceCauseId } from "./game3d/types3d";
 
 export interface DynamicWeatherState {
   id: WeatherId;
@@ -313,4 +314,151 @@ export function generateDynamicEvent(ctx: DynamicEventContext): {
   }
 
   return { ev: pick(templates) };
+}
+
+export interface TurbulenceEventRoll {
+  severity: "mild" | "severe";
+  causeId: TurbulenceCauseId;
+  causeLabel: string;
+  headline: string;
+  duration: number;
+  wearHit: number;
+  moraleHit: number;
+}
+
+interface TurbulenceCauseMeta {
+  id: TurbulenceCauseId;
+  label: string;
+  mildLine: string;
+  severeLine: string;
+  baseWeight: number;
+}
+
+const TURBULENCE_CAUSES: readonly TurbulenceCauseMeta[] = [
+  {
+    id: "avalanche",
+    label: "Avalanche",
+    mildLine: "A loose snow slide hammers the outer armor plates.",
+    severeLine: "Avalanche! A wall of snow and ice slams the hull — emergency stop engaged.",
+    baseWeight: 1.35,
+  },
+  {
+    id: "broken_track",
+    label: "Broken track",
+    mildLine: "The bogies jolt sharply over a frost-heaved rail joint.",
+    severeLine: "Broken track ahead! Buckled steel jars every carriage — emergency brakes dumped.",
+    baseWeight: 1.3,
+  },
+  {
+    id: "seismic",
+    label: "Seismic shift",
+    mildLine: "A permafrost tremor ripples up through the embankment.",
+    severeLine: "Seismic shift! Tectonic cracks jar the viaduct — full emergency halt.",
+    baseWeight: 1.0,
+  },
+  {
+    id: "storm_gust",
+    label: "Extreme storm gust",
+    mildLine: "Katabatic crosswinds shove the carriages laterally.",
+    severeLine: "Extreme storm gust! Violent wind shear rocks the train — halting to hold the rails.",
+    baseWeight: 1.25,
+  },
+  {
+    id: "icefall",
+    label: "Glacier icefall",
+    mildLine: "Shattered ice chunks glance off the upper window sills.",
+    severeLine: "Glacier icefall! Heavy ice boulders crash beside the hull — emergency stop.",
+    baseWeight: 0.9,
+  },
+  {
+    id: "debris_strike",
+    label: "Frozen debris strike",
+    mildLine: "Wind-borne wreckage scrapes loud across the lower skirts.",
+    severeLine: "Frozen debris strike! Torn steel slams the plow — braking to a complete stop.",
+    baseWeight: 0.8,
+  },
+  {
+    id: "rail_snap",
+    label: "Thermal rail snap",
+    mildLine: "Sub-zero steel cracks sharp under the axles.",
+    severeLine: "Thermal rail snap! Brittle rail split sparks under the bogies — halting immediately.",
+    baseWeight: 0.85,
+  },
+  {
+    id: "bridge_resonance",
+    label: "Viaduct harmonic sway",
+    mildLine: "Crosswinds set the steel girders humming underfoot.",
+    severeLine: "Viaduct harmonic sway! Dangerous oscillation across the span — stopping to damp sway.",
+    baseWeight: 0.75,
+  },
+];
+
+export function rollTurbulenceEvent(
+  weatherId: WeatherId,
+  sectorLabel: string,
+  forcedSeverity?: "mild" | "severe",
+  forcedCause?: TurbulenceCauseId
+): TurbulenceEventRoll {
+  const highRiskWeather =
+    weatherId === "whiteout" || weatherId === "icestorm" || weatherId === "duststorm";
+  const highRiskSector =
+    sectorLabel === "Abyssal Viaduct" ||
+    sectorLabel === "Hairpin Gorge" ||
+    sectorLabel === "Ridge Descent" ||
+    sectorLabel === "Mountain Ledge";
+
+  const severeProb = 0.34 + (highRiskWeather ? 0.08 : 0) + (highRiskSector ? 0.07 : 0);
+  const severity: "mild" | "severe" =
+    forcedSeverity ?? (Math.random() < severeProb ? "severe" : "mild");
+
+  let meta: TurbulenceCauseMeta;
+  if (forcedCause) {
+    meta = TURBULENCE_CAUSES.find((c) => c.id === forcedCause) ?? TURBULENCE_CAUSES[0];
+  } else {
+    const weighted = TURBULENCE_CAUSES.map((c) => {
+      let w = c.baseWeight;
+      if ((weatherId === "whiteout" || weatherId === "icestorm") && (c.id === "storm_gust" || c.id === "avalanche" || c.id === "icefall")) {
+        w *= 1.65;
+      }
+      if (weatherId === "coldsnap" && c.id === "rail_snap") {
+        w *= 1.9;
+      }
+      if (weatherId === "duststorm" && (c.id === "debris_strike" || c.id === "storm_gust")) {
+        w *= 1.5;
+      }
+      if ((sectorLabel === "Abyssal Viaduct" || sectorLabel === "Hairpin Gorge") && c.id === "bridge_resonance") {
+        w *= 2.4;
+      }
+      if ((sectorLabel === "Mountain Ledge" || sectorLabel === "Ridge Descent" || sectorLabel === "Avalanche Tunnel") && (c.id === "avalanche" || c.id === "icefall")) {
+        w *= 1.75;
+      }
+      if (sectorLabel === "Glacier S-Bend" && (c.id === "broken_track" || c.id === "rail_snap")) {
+        w *= 1.4;
+      }
+      return [c, w] as const;
+    });
+    const total = weighted.reduce((acc, [, w]) => acc + w, 0);
+    let r = Math.random() * total;
+    meta = weighted[0][0];
+    for (const [c, w] of weighted) {
+      r -= w;
+      if (r <= 0) {
+        meta = c;
+        break;
+      }
+    }
+  }
+
+  return {
+    severity,
+    causeId: meta.id,
+    causeLabel: meta.label,
+    headline: severity === "severe" ? meta.severeLine : meta.mildLine,
+    duration:
+      severity === "severe"
+        ? 7.5 + Math.random() * 2.5
+        : 5.5 + Math.random() * 3.0,
+    wearHit: severity === "severe" ? 2.8 : 0.8,
+    moraleHit: severity === "severe" ? 4 : 1,
+  };
 }

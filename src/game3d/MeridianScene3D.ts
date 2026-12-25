@@ -430,6 +430,7 @@ export class MeridianScene3D {
       }
       this.camera.position.copy(this.smoothCamPos);
       this.camera.lookAt(this.smoothTarget);
+      this.applyTurbulenceShake(s, t, "fulltrain");
       return;
     }
 
@@ -522,6 +523,33 @@ export class MeridianScene3D {
 
     this.camera.position.copy(this.smoothCamPos);
     this.camera.lookAt(this.smoothTarget);
+    this.applyTurbulenceShake(s, t, this.mode);
+  }
+
+  private applyTurbulenceShake(s: SceneSnapshot, t: number, mode: CameraMode): void {
+    const turb = s.started ? Math.max(0, Math.min(1, s.turbulenceIntensity ?? 0)) : 0;
+    if (turb <= 0.004) return;
+    const isSevere = s.turbulenceSeverity === "severe";
+    // Calibrated smooth harmonic tremor — evocative & cinematic, never jarring or disruptive
+    const ampPos =
+      mode === "follow"
+        ? isSevere ? 0.072 : 0.026
+        : mode === "fulltrain"
+        ? isSevere ? 0.46 : 0.17
+        : isSevere ? 0.18 : 0.068;
+    const ampRoll =
+      mode === "follow"
+        ? isSevere ? 0.013 : 0.005
+        : mode === "fulltrain"
+        ? isSevere ? 0.016 : 0.006
+        : isSevere ? 0.020 : 0.008;
+
+    const sx = (Math.sin(t * 11.4) * 0.65 + Math.sin(t * 21.8 + 1.2) * 0.35) * ampPos * turb;
+    const sy = (Math.sin(t * 14.2 + 0.7) * 0.6 + Math.cos(t * 24.5) * 0.4) * ampPos * turb;
+    const sr = Math.sin(t * 8.1 + 0.4) * ampRoll * turb;
+    this.camera.translateX(sx);
+    this.camera.translateY(sy);
+    this.camera.rotateZ(sr);
   }
 
   private projectPoint(v: THREE.Vector3): { x: number; y: number; visible: boolean } {
