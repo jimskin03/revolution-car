@@ -221,6 +221,7 @@ export class Train3D {
   readonly rigs: CarriageRig[] = [];
   private doors: DoorPair[] = [];
   private steamPuffs: SteamPuff[] = [];
+  private couplingMist: Array<{ mesh: THREE.Mesh; junctionIdx: number; side: -1 | 1; phase: number; isBrake: boolean }> = [];
   private interiorLights: THREE.PointLight[] = [];
   private lanternLight: THREE.PointLight;
   private headlightCenter: THREE.Mesh;
@@ -353,6 +354,28 @@ export class Train3D {
         mesh,
         phase: (i % 9) / 9,
         stackOffset: i < 9 ? -1.3 : 1.3,
+      });
+    }
+
+    // Cold mist & pneumatic steam venting from inter-carriage couplings & undercarriage brake lines
+    const mistGeo = new THREE.SphereGeometry(0.55, 7, 5);
+    for (let i = 0; i < 24; i++) {
+      const mesh = new THREE.Mesh(
+        mistGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xd8e8f2,
+          transparent: true,
+          opacity: 0.28,
+          depthWrite: false,
+        })
+      );
+      this.group.add(mesh);
+      this.couplingMist.push({
+        mesh,
+        junctionIdx: 1 + (i % Math.max(1, carriages.length - 1)),
+        side: i % 2 === 0 ? 1 : -1,
+        phase: (i * 0.37) % 1,
+        isBrake: i % 3 === 0,
       });
     }
   }
@@ -1857,9 +1880,10 @@ export class Train3D {
 
         const isCoolCar = c.id === "medical" || c.id === "water" || c.id === "security";
         rig.extWindowMat.emissive.set(
-          c.condition < 38 ? "#ff5c42" : isCoolCar ? "#d8f1ff" : "#ffd27a"
+          c.condition < 38 ? "#ff5c42" : isCoolCar ? "#c8ecff" : "#ffc868"
         );
-        rig.extWindowMat.emissiveIntensity = lit ? (0.48 + c.power * 0.22) * flick : 0.03;
+        // Stronger warm amber glow cuts sharply through the cold slate blizzard & tunnel darkness
+        rig.extWindowMat.emissiveIntensity = lit ? (0.82 + c.power * 0.28) * flick : 0.03;
         for (const wm of rig.windowMeshes) {
           if (wm.material !== rig.extWindowMat) wm.material = rig.extWindowMat;
         }
@@ -1962,6 +1986,29 @@ export class Train3D {
         Math.min(0.62, 0.34 * hornBoost) * (1 - ph);
     }
 
+    // Cold mist / pneumatic steam venting from inter-carriage couplings & brake lines
+    for (const cm of this.couplingMist) {
+      const ph = (t * (cm.isBrake ? 0.95 : 0.58) + cm.phase) % 1;
+      const ju = cm.junctionIdx * CAR_LEN - (cm.isBrake ? 3.5 : 0);
+      if (track) {
+        const ts = track.sample(ju - ph * 5.2, this.tmpSample);
+        this.tmpVec
+          .copy(ts.pos)
+          .addScaledVector(ts.right, cm.side * (cm.isBrake ? 1.9 + ph * 2.4 : 2.9 + ph * 2.6))
+          .addScaledVector(ts.up, (cm.isBrake ? 0.15 : 1.35) + ph * (cm.isBrake ? 0.65 : 1.45));
+        cm.mesh.position.copy(this.tmpVec);
+      } else {
+        cm.mesh.position.set(
+          ju - ph * 5.2,
+          (cm.isBrake ? 0.15 : 1.35) + ph * 1.1,
+          cm.side * (2.6 + ph * 2.4)
+        );
+      }
+      cm.mesh.scale.setScalar(0.6 + ph * 2.1);
+      (cm.mesh.material as THREE.MeshBasicMaterial).opacity =
+        (cm.isBrake ? 0.24 : 0.30) * (1 - ph);
+    }
+
     // Apply prow searchlight mode (0 = STD, 1 = HIGH BEAM, 2 = AMBER FOG)
     const locoLit = s.carriages[s.carriages.length - 1]?.power > 0;
     this.headlightCenter.visible = locoLit;
@@ -1971,14 +2018,14 @@ export class Train3D {
       const hlMode = s.headlightMode ?? 0;
       const cColor = hlMode === 2 ? 0xffae38 : hlMode === 1 ? 0xf2fbff : 0xfff0c8;
       const sColor = hlMode === 2 ? 0xff9f28 : hlMode === 1 ? 0xe0f6ff : 0xffe4a8;
-      const lenScale = hlMode === 1 ? 1.35 : hlMode === 2 ? 0.90 : 1.0;
-      const opMult = hlMode === 1 ? 1.75 : hlMode === 2 ? 1.25 : 1.0;
+      const lenScale = hlMode === 1 ? 1.42 : hlMode === 2 ? 0.96 : 1.12;
+      const opMult = hlMode === 1 ? 1.95 : hlMode === 2 ? 1.45 : 1.35;
       const cm = this.headlightCenter.material as THREE.MeshBasicMaterial;
       const sm = this.headlightL.material as THREE.MeshBasicMaterial;
       cm.color.setHex(cColor);
       sm.color.setHex(sColor);
-      cm.opacity = Math.min(0.32, 0.17 * opMult);
-      sm.opacity = Math.min(0.26, 0.14 * opMult);
+      cm.opacity = Math.min(0.38, 0.22 * opMult);
+      sm.opacity = Math.min(0.32, 0.17 * opMult);
       this.headlightCenter.scale.set(lenScale, hlMode === 2 ? 1.25 : 1.0, hlMode === 2 ? 1.25 : 1.0);
       this.headlightL.scale.set(lenScale, hlMode === 2 ? 1.2 : 1.0, hlMode === 2 ? 1.2 : 1.0);
       this.headlightR.scale.set(lenScale, hlMode === 2 ? 1.2 : 1.0, hlMode === 2 ? 1.2 : 1.0);

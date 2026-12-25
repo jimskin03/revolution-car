@@ -51,8 +51,8 @@ DOOR_HALF_Y = 1.15
 
 # Unified matte obsidian gunmetal hull across all carriages; warm amber vs cool ice window contrast
 CARRIAGE_SPECS: Dict[str, Dict[str, object]] = {
-    "security": {"glow": (0.82, 0.92, 1.00), "index": 0},
-    "rear": {"glow": (1.00, 0.78, 0.44), "index": 1},
+    "rear": {"glow": (1.00, 0.78, 0.44), "index": 0},
+    "security": {"glow": (0.82, 0.92, 1.00), "index": 1},
     "residential": {"glow": (1.00, 0.80, 0.46), "index": 2},
     "engineering": {"glow": (1.00, 0.76, 0.40), "index": 3},
     "industrial": {"glow": (1.00, 0.74, 0.36), "index": 4},
@@ -535,7 +535,7 @@ def build_carriage_scene(
     reset_scene()
     gpu_info = configure_cycles_gpu(samples=bake_samples, prefer_optix=True)
     is_loco = car_id == "loco"
-    is_rear = car_id == "security"
+    is_rear = car_id == "rear"
     wall_len = CAR_LEN - 0.8 if is_loco else CAR_LEN
 
     # Photo-accurate Obsidian Matte Gunmetal & Art-Deco Gold material suite

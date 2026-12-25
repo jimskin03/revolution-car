@@ -98,6 +98,13 @@ def bake(req: BakeRequest) -> dict:
         if req.skip_panoramas:
             biome_args.append("--skip-panoramas")
         logs["continents"] = run_blender("build_3d_biomes.py", biome_args)
+        apoc_args = ["--samples", str(min(req.samples, 32)), "--bake-res", str(min(req.bake_res, 512)), "--skip-panoramas"]
+        logs["snowpiercer_assets"] = run_blender("build_apocalypse_assets.py", apoc_args)
+        if not req.skip_panoramas:
+            logs["snowpiercer_midlayer"] = run_blender(
+                "build_apocalypse_assets.py",
+                ["--samples", str(min(req.samples, 32)), "--only-midlayer"],
+            )
     if not logs:
         raise HTTPException(status_code=400, detail=f"Unknown job: {req.job}")
     return {"ok": True, "job": req.job, "logs": logs}

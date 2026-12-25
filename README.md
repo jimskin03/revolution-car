@@ -25,7 +25,7 @@
 
 ## Features
 
-- **Ten 3D carriages**, each with a lower and an upper deck: Security (Detention), Rear Compartments, Residential (The Commons), Engineering, Industrial, Water Processing, Agriculture, Medical, Executive and the Locomotive.
+- **Ten 3D carriages**, each with a lower and an upper deck: Rear Compartments, Security (Detention), Residential (The Commons), Engineering, Industrial, Water Processing, Agriculture, Medical, Executive and the Locomotive.
 - **People aboard:** sixteen named characters spread across the train who talk to you when you stand close enough, plus background passengers and crew whose numbers follow a density gradient — crowded in the Rear and Security cars, medium in Residential, sparse toward the Executive car and Locomotive.
 - **Five dynamic scrolling biomes** that change as the train travels: Frozen Pine Valley, Glacial Mountain Pass, Abyssal Steel Bridge, Ruined Industrial City and Aurora Ice Shelf. Press `B` or click the biome label to skip ahead.
 - **Sandbox Mode:** a continuous, stress-free journey with sustained resources and no game over. Toggle it on the title screen or in the top bar.

@@ -77,14 +77,14 @@ function initialCarriages():Carriage[]{
   const up=(a:[string,string,number],b:[string,string,number]):Upgrade[]=>[
     {name:a[0],desc:a[1],cost:a[2],bought:false},{name:b[0],desc:b[1],cost:b[2],bought:false}];
   return [
-    {id:"security",name:"Security — Detention",short:"SEC",pop:650,condition:76,power:1,color:"#2c3138",glow:"#b8c4cc",
-     desc:"Policing, checkpoints between classes, and cells that are never quite empty.",
-     action:{label:"Patrol the corridors",detail:"Order rises. So does resentment",cost:{},gain:{order:8,morale:-4},faction:{directorate:5,rear:-6,commons:-3}},
-     upgrades:up(["Civilian liaison officers","Order with less fear",16],["Restorative justice wing","Fewer cells, more mediation",22])},
     {id:"rear",name:"Rear Compartments",short:"REAR",pop:1120,condition:44,power:0,color:"#322c30",glow:"#c98a7a",
      desc:"Overcrowded bunks near the tail. Many here have never seen the front of their own train.",
      action:{label:"Open the heating vents",detail:"Send executive heat to the rear",cost:{heat:8},gain:{morale:8},faction:{rear:10,directorate:-6,commons:4}},
      upgrades:up(["Insulation & sealed seams","The rear stops bleeding heat",16],["Rear clinic & schoolroom","Care and lessons at the tail",24])},
+    {id:"security",name:"Security — Detention",short:"SEC",pop:650,condition:76,power:1,color:"#2c3138",glow:"#b8c4cc",
+     desc:"Policing, checkpoints between classes, and cells that are never quite empty.",
+     action:{label:"Patrol the corridors",detail:"Order rises. So does resentment",cost:{},gain:{order:8,morale:-4},faction:{directorate:5,rear:-6,commons:-3}},
+     upgrades:up(["Civilian liaison officers","Order with less fear",16],["Restorative justice wing","Fewer cells, more mediation",22])},
     {id:"residential",name:"Residential — The Commons",short:"HOMES",pop:1640,condition:72,power:1,color:"#3a322c",glow:"#f0c98a",
      desc:"Family compartments, a ration kitchen, a schoolroom with a map of a world that no longer exists.",
      action:{label:"Communal hot meal",detail:"Real food, served to everyone in the carriage",cost:{food:8},gain:{morale:9,order:2},faction:{commons:7,rear:3}},
@@ -249,7 +249,7 @@ const POLICIES:{key:PolicyKey;name:string;options:{id:string;label:string;desc:s
 
 /* ================= state ================= */
 const GOAL_KM=60, CAR_W=380;
-const CARRIAGE_ORDER = ["security","rear","residential","engineering","industrial","water","agri","medical","exec","loco"] as const;
+const CARRIAGE_ORDER = ["rear","security","residential","engineering","industrial","water","agri","medical","exec","loco"] as const;
 const PROP_BY_CAR:Record<string,string> = {
   loco:"reactor-core", exec:"council-table", security:"security-console", medical:"med-bed",
   agri:"hydro-rack", water:"water-tank", industrial:"cargo-crate", engineering:"workshop-gear",
@@ -2135,6 +2135,18 @@ export default function App(){
         )}
       </main>
 
+      <div
+        aria-hidden
+        className="frost-vignette pointer-events-none fixed inset-0 z-10 transition-opacity duration-700"
+        style={{
+          opacity:
+            s.weather==="whiteout"?0.95
+            :s.weather==="icestorm"?0.82
+            :s.weather==="coldsnap"?0.72
+            :s.weather==="clear"?0.30
+            :0.55,
+        }}
+      />
       <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col gap-1.5" style={{paddingTop:"var(--safe-area-inset-top, 0px)"}}>
         <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-2xl border border-white/15 bg-black/60 px-2 py-1 shadow-lg backdrop-blur">

@@ -47,6 +47,10 @@ export class MeridianScene3D {
   private train: Train3D;
   private chars: CharactersManager3D;
   private track = new TrackSpline();
+  private hemiLight: THREE.HemisphereLight;
+  private dirLight: THREE.DirectionalLight;
+  private tunnelDim = 0;
+  private tmpTunnelSample: ReturnType<TrackSpline["sample"]> | null = null;
   private callbacks: MeridianSceneCallbacks;
 
   private mode: CameraMode = "follow";
@@ -91,7 +95,7 @@ export class MeridianScene3D {
     preloadAllItemProps();
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x281416);
+    this.scene.background = new THREE.Color(0x283848);
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -116,11 +120,11 @@ export class MeridianScene3D {
     container.appendChild(canvas);
 
     // 2 global lights (leaves 6 of 8 budget for Train3D interior pool + lantern)
-    // Moody apocalyptic ash-slate sky / ember ground bounce + warm amber-crimson key sun
-    const hemi = new THREE.HemisphereLight(0xa89298, 0x4c2418, 0.92);
-    const dir = new THREE.DirectionalLight(0xffb87e, 1.18);
-    dir.position.set(60, 74, 56);
-    this.scene.add(hemi, dir);
+    // Cold desaturated sub-zero Snowpiercer exterior lighting
+    this.hemiLight = new THREE.HemisphereLight(0x8ea8c2, 0x223040, 0.85);
+    this.dirLight = new THREE.DirectionalLight(0xc8dff2, 0.95);
+    this.dirLight.position.set(60, 78, 54);
+    this.scene.add(this.hemiLight, this.dirLight);
 
     this.world = new World3D(this.scene);
     this.train = new Train3D(this.scene, initial.carriages, callbacks.onDoorEvent);
@@ -538,6 +542,18 @@ export class MeridianScene3D {
     const scrollM = s.distance * 48 + (s.started ? 0 : t * 4.2);
 
     this.track.update(scrollM);
+
+    // Dynamic tunnel darkness plunge when passing through avalanche sheds / rock tunnels
+    const sampleU = s.started ? simToWorldX(s.playerX) : TRAIN_TOTAL_LEN * 0.5;
+    const tSample = this.track.sample(
+      Math.max(0, Math.min(TRAIN_TOTAL_LEN, sampleU)),
+      this.tmpTunnelSample ?? undefined
+    );
+    const targetDim = tSample.tunnelW > 0.2 ? Math.min(1, (tSample.tunnelW - 0.15) / 0.55) : 0;
+    this.tunnelDim += (targetDim - this.tunnelDim) * Math.min(1, dt * 3.5);
+    const lightScale = 1 - this.tunnelDim * 0.84;
+    this.hemiLight.intensity = 0.85 * lightScale;
+    this.dirLight.intensity = 0.95 * lightScale;
 
     const hideInterior = this.mode === "fulltrain" || !s.started;
     this.chars.group.visible = !hideInterior;
