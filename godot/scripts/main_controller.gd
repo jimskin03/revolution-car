@@ -1,0 +1,176 @@
+class_name MeridianMainController
+extends Node3D
+
+var _gs: GameState
+var _sound: SoundEngine
+var _track: TrackSpline
+var _world: MeridianWorldGenerator
+var _weather: MeridianWeatherSystem
+var _train: TrainManager
+var _npcs: NpcManager
+var _player: MeridianPlayerController
+var _ui: MeridianWorldUI
+var _mobile: MobileTouchControls
+
+
+func _ready() -> void:
+	_gs = get_node("GameState") as GameState
+	_sound = get_node("SoundEngine") as SoundEngine
+	_world = get_node("WorldGenerator") as MeridianWorldGenerator
+	_weather = get_node("WeatherSystem") as MeridianWeatherSystem
+	_train = get_node("TrainManager") as TrainManager
+	_npcs = get_node("NpcManager") as NpcManager
+	_player = get_node("PlayerController") as MeridianPlayerController
+	_ui = get_node("WorldUI") as MeridianWorldUI
+	_mobile = get_node("WorldUI/MobileControls") as MobileTouchControls
+
+	_track = TrackSpline.new()
+	_ui.setup(_gs, _player, _track, _sound)
+
+	# Wire signals
+	_gs.sfx_requested.connect(func(s: String): _sound.play(s))
+	_ui.start_requested.connect(func(): _sound.unlock(); _gs.start_game(); _player.set_camera_mode("follow"))
+	_ui.restart_requested.connect(func(): _sound.unlock(); _gs.restart_game(); _player.set_camera_mode("follow"))
+	_ui.sandbox_toggled.connect(func(): _sound.unlock(); _gs.toggle_sandbox())
+	_ui.throttle_selected.connect(func(v: float): _sound.unlock(); _gs.set_throttle(v))
+	_ui.camera_cycle_requested.connect(func(): _sound.unlock(); _sound.play("camera"); _player.cycle_camera_mode(); _ui.refresh_hud())
+	_ui.zoom_requested.connect(func(dir: float): _sound.unlock(); _sound.play("camera"); _player.zoom_by(dir))
+	_ui.biome_cycle_requested.connect(func(): _sound.unlock(); _gs.cycle_biome())
+	_ui.track_cycle_requested.connect(func(): _sound.unlock(); _cycle_track())
+	_ui.carriage_clicked.connect(func(idx: int): _sound.unlock(); _player.jump_to_carriage(_gs, idx))
+	_ui.interact_clicked.connect(func(): _sound.unlock(); _do_interact())
+	_ui.climb_clicked.connect(func(): _sound.unlock(); _player.try_climb(_gs, 1 if _gs.floor_idx == 0 else 0))
+	_ui.pause_toggled.connect(func(): _gs.paused = not _gs.paused; _ui.refresh_hud())
+	_ui.mute_toggled.connect(func(): _sound.unlock(); _sound.set_muted(not _sound.muted); _ui.refresh_hud())
+	_ui.volume_changed.connect(func(v: float): _sound.unlock(); _sound.set_muted(false); _sound.set_volume(v))
+
+	_mobile.move_key_changed.connect(func(k: String, p: bool): _player.set_touch_key(k, p))
+	_mobile.climb_requested.connect(func(): _sound.unlock(); _player.try_climb(_gs, 1 if _gs.floor_idx == 0 else 0))
+	_mobile.interact_requested.connect(func(): _sound.unlock(); _do_interact())
+	_mobile.look_dragged.connect(func(rel: Vector2): _player.apply_look_drag(rel))
+
+
+func _cycle_track() -> void:
+	var nxt: Dictionary = _track.cycle_sector()
+	_sound.play("biome")
+	_gs.say("%s %s — %s" % [nxt["icon"], nxt["label"], nxt["tagline"]])
+	_ui.refresh_hud()
+
+
+func _find_near_npc() -> Dictionary:
+	var best: Dictionary = {}
+	var best_d: float = 2.8
+	for n in _gs.npcs:
+		if int(n["floor"]) != _gs.floor_idx:
+			continue
+		var d: float = Vector2(float(n["x"]) - _gs.player_x, float(n["z"]) - _gs.player_z).length()
+		if d < best_d:
+			best_d = d
+			best = n
+	return best
+
+
+func _do_interact() -> void:
+	if not _gs.started or _gs.over_reason != "" or _gs.dialogue_npc_id != "":
+		return
+	var nn: Dictionary = _find_near_npc()
+	if not nn.is_empty():
+		_ui.open_dialogue(String(nn["id"]))
+		return
+	_gs.run_carriage_action(_gs.get_player_car_idx())
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and not _gs.active_event.is_empty():
+		var kc_ev: int = (event as InputEventKey).physical_keycode
+		if kc_ev == KEY_1:
+			_sound.unlock(); _gs.apply_event_choice(0); get_viewport().set_input_as_handled()
+		elif kc_ev == KEY_2:
+			_sound.unlock(); _gs.apply_event_choice(1); get_viewport().set_input_as_handled()
+		elif kc_ev == KEY_3:
+			_sound.unlock(); _gs.apply_event_choice(2); get_viewport().set_input_as_handled()
+		elif kc_ev == KEY_4:
+			_sound.unlock(); _gs.apply_event_choice(3); get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		_sound.unlock()
+		var kc: int = (event as InputEventKey).keycode
+		if kc == KEY_TAB:
+			_ui.toggle_drawer("car")
+			get_viewport().set_input_as_handled()
+			return
+		elif kc == KEY_P:
+			_ui.toggle_drawer("passengers")
+			get_viewport().set_input_as_handled()
+			return
+		elif kc == KEY_B:
+			_gs.cycle_biome()
+			return
+		elif kc == KEY_T:
+			_cycle_track()
+			return
+		elif kc == KEY_V:
+			_sound.play("camera")
+			_player.cycle_camera_mode()
+			_ui.refresh_hud()
+			return
+		elif kc == KEY_E:
+			_do_interact()
+			return
+		elif kc == KEY_SPACE:
+			_player.try_climb(_gs, 1 if _gs.floor_idx == 0 else 0)
+			return
+		elif kc == KEY_EQUAL or kc == KEY_PLUS:
+			_player.zoom_by(-1.0)
+			return
+		elif kc == KEY_MINUS:
+			_player.zoom_by(1.0)
+			return
+		elif not _gs.active_event.is_empty():
+			if kc == KEY_1: _gs.apply_event_choice(0)
+			elif kc == KEY_2: _gs.apply_event_choice(1)
+			elif kc == KEY_3: _gs.apply_event_choice(2)
+			elif kc == KEY_4: _gs.apply_event_choice(3)
+
+	if event is InputEventMouseButton and event.pressed:
+		_sound.unlock()
+	if _gs.started and _gs.dialogue_npc_id == "":
+		_player.handle_unhandled_input(event)
+
+
+func _process(delta: float) -> void:
+	var dt: float = minf(delta, 0.05)
+	var t: float = float(Time.get_ticks_msec()) / 1000.0
+
+	_gs.current_sector_label = String(_track.get_track_hud()["label"])
+	_gs.tick(dt)
+
+	var scroll_m: float = _gs.distance * 48.0 + (0.0 if _gs.started else t * 4.2)
+	_track.update(scroll_m)
+
+	_player.update_movement_and_camera(_gs, _track, dt, t)
+	var cam_pos: Vector3 = _player.camera.global_position
+
+	_npcs.update_characters(_gs, _track, dt, t, _player.camera_mode)
+	_train.update_train(_gs, _track, t, cam_pos, _npcs.get_hero_lantern_world_pos(), _player.camera_mode)
+	_weather.update_weather(_gs, _track, dt, t, cam_pos, _player.camera_mode)
+	_world.update_world(_gs, _track, t, _player.camera_mode, _weather.get_fog_color())
+
+	var running_now: bool = _gs.started and not _gs.paused and _gs.over_reason == "" and _gs.dialogue_npc_id == ""
+	_sound.sync_ambient(dt, running_now, _gs.pace, _gs.walking, _gs.sprinting, _gs.climb_active, _gs.weather_id, _player.camera_mode, _gs.turb_intensity if running_now else 0.0)
+
+	_mobile.visible = _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == ""
+
+	var nn: Dictionary = _find_near_npc()
+	var anchor_w: Vector3
+	var vis_p: bool = false
+	if _gs.started and not nn.is_empty():
+		anchor_w = _npcs.get_npc_world_pos(String(nn["id"])) + Vector3.UP * 2.15
+		vis_p = not _player.camera.is_position_behind(anchor_w)
+	elif _gs.started:
+		anchor_w = _track.local_to_world(_gs.player_x, GameData.deck_base_y(_gs.floor_idx) + 2.05, _gs.player_z)
+		vis_p = false
+	var sp: Vector2 = _player.camera.unproject_position(anchor_w) if vis_p else Vector2.ZERO
+	_ui.update_ui(dt, t, nn, sp, vis_p)

@@ -1,0 +1,292 @@
+class_name MeridianPlayerController
+extends Node3D
+
+# Adapted from SummerEngine/template-3d-procedural-road-world/scripts/movement_player.gd
+# Handles Commander train-local locomotion, deck ladder climbing, bottom-bar carriage jumps,
+# 4 camera modes (follow / exterior / cutaway / fulltrain), mouse/touch orbit & zoom,
+# and smooth non-disruptive turbulence camera sway.
+
+signal camera_mode_changed(mode: String)
+
+var camera: Camera3D
+var camera_mode: String = "follow" # "follow" | "exterior" | "cutaway" | "fulltrain"
+
+var _cam_yaw: float = PI
+var _cam_pitch: float = 0.16
+var _cam_dist: float = 3.6
+var _target_dist: float = 3.6
+var _cam_init: bool = false
+var _manual_orbit_cd: float = 0.0
+var _smooth_target: Vector3 = Vector3.ZERO
+var _smooth_pos: Vector3 = Vector3.ZERO
+
+var _dragging: bool = false
+var _last_drag_pos: Vector2 = Vector2.ZERO
+var _touch_keys: Dictionary = {}
+
+
+func _ready() -> void:
+	camera = Camera3D.new()
+	camera.name = "MainCamera"
+	camera.fov = 58.0
+	camera.near = 0.14
+	camera.far = 1100.0
+	camera.current = true
+	add_child(camera)
+
+
+func set_touch_key(key_name: String, pressed: bool) -> void:
+	_touch_keys[key_name] = pressed
+
+
+func set_camera_mode(mode: String) -> void:
+	camera_mode = mode
+	if mode == "follow":
+		_cam_dist = 3.6
+		_target_dist = 3.6
+		_cam_pitch = 0.16
+		_manual_orbit_cd = 0.0
+	elif mode == "exterior":
+		_cam_dist = 12.5
+		_target_dist = 12.5
+		_cam_pitch = 0.24
+	elif mode == "cutaway":
+		_cam_yaw = -PI * 0.5
+		_cam_dist = 15.8
+		_target_dist = 15.8
+		_cam_pitch = 0.12
+	else:
+		_cam_yaw = -PI * 0.5
+		_cam_dist = 132.0
+		_target_dist = 132.0
+		_cam_pitch = 0.23
+		_cam_init = false
+	camera_mode_changed.emit(mode)
+
+
+func cycle_camera_mode() -> String:
+	var order: Array[String] = ["follow", "exterior", "cutaway", "fulltrain"]
+	var idx: int = order.find(camera_mode)
+	var next: String = order[(idx + 1) % order.size()]
+	set_camera_mode(next)
+	return next
+
+
+func zoom_by(dir: float) -> void:
+	if camera_mode == "fulltrain":
+		_target_dist = clampf(_target_dist + dir * maxf(10.0, _target_dist * 0.22), 24.0, 175.0)
+	elif camera_mode == "cutaway":
+		_target_dist = clampf(_target_dist + dir * 2.6, 7.0, 32.0)
+	else:
+		var step: float = 0.85 if _target_dist <= 5.5 else 2.2
+		_target_dist = clampf(_target_dist + dir * step, 2.0, 24.0)
+		if _target_dist > 5.0 and camera_mode == "follow":
+			camera_mode = "exterior"
+			camera_mode_changed.emit("exterior")
+		elif _target_dist <= 4.4 and camera_mode == "exterior":
+			camera_mode = "follow"
+			_manual_orbit_cd = 0.0
+			camera_mode_changed.emit("follow")
+
+
+func jump_to_carriage(gs: GameState, car_idx: int) -> void:
+	var ci: int = clampi(car_idx, 0, gs.carriages.size() - 1)
+	gs.player_x = (float(ci) + 0.5) * GameData.CAR_LEN
+	gs.player_z = 0.0
+	gs.climb_active = false
+	_cam_init = false
+	_manual_orbit_cd = 0.0
+	gs.sfx_requested.emit("couple")
+	gs.say("Moved to %s." % gs.carriages[ci]["name"])
+	gs.state_changed.emit()
+
+
+func try_climb(gs: GameState, to_floor: int) -> void:
+	if not gs.started or gs.over_reason != "" or gs.dialogue_npc_id != "" or gs.climb_active or gs.floor_idx == to_floor:
+		return
+	var ci: int = gs.get_player_car_idx()
+	var lx: float = GameData.ladder_world_x(ci)
+	gs.climb_active = true
+	gs.climb_from = gs.floor_idx
+	gs.climb_to = to_floor
+	gs.climb_t = 0.0
+	gs.climb_x = lx if absf(gs.player_x - lx) < 2.4 else gs.player_x
+	gs.sfx_requested.emit("power")
+
+
+func apply_look_drag(rel: Vector2) -> void:
+	if camera_mode == "cutaway" and absf(rel.x) > 10.0:
+		camera_mode = "exterior"
+		_cam_dist = 12.5
+		_target_dist = 12.5
+		_cam_pitch = 0.24
+		camera_mode_changed.emit("exterior")
+	_cam_yaw = wrapf(_cam_yaw + rel.x * 0.0052, -PI, PI)
+	if camera_mode == "follow":
+		_manual_orbit_cd = 1.8
+	var p_min: float = 0.04 if camera_mode == "fulltrain" else -0.18
+	var p_max: float = 0.92 if camera_mode == "fulltrain" else 0.70
+	_cam_pitch = clampf(_cam_pitch + rel.y * 0.0040, p_min, p_max)
+
+
+func handle_unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_dragging = mb.pressed
+			_last_drag_pos = mb.position
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			zoom_by(-1.0)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			zoom_by(1.0)
+	elif event is InputEventMouseMotion and _dragging:
+		var mm := event as InputEventMouseMotion
+		var rel: Vector2 = mm.position - _last_drag_pos
+		_last_drag_pos = mm.position
+		apply_look_drag(rel)
+
+
+func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t: float) -> void:
+	if not gs.started:
+		# Title screen sweeping cinematic orbit
+		var focus_x: float = 110.0 + sin(t * 0.14) * 32.0
+		var target_w: Vector3 = track.local_to_world(focus_x, 3.6, 0.0)
+		var orbit_a: float = t * 0.12
+		var cpos := Vector3(target_w.x + cos(orbit_a) * 36.0, target_w.y + 11.5 + sin(t * 0.15) * 3.2, target_w.z + 40.0 + sin(t * 0.18) * 6.0)
+		camera.global_position = cpos
+		camera.look_at(target_w, Vector3.UP)
+		return
+
+	# Train-local locomotion when not paused/dialogue
+	if not gs.paused and gs.over_reason == "" and gs.dialogue_npc_id == "":
+		var fwd_in: float = (1.0 if (Input.is_action_pressed("move_forward") or bool(_touch_keys.get("fwd", false))) else 0.0) - (1.0 if (Input.is_action_pressed("move_back") or bool(_touch_keys.get("back", false))) else 0.0)
+		var right_in: float = (1.0 if (Input.is_action_pressed("move_right") or bool(_touch_keys.get("right", false))) else 0.0) - (1.0 if (Input.is_action_pressed("move_left") or bool(_touch_keys.get("left", false))) else 0.0)
+		var sprinting: bool = Input.is_action_pressed("sprint")
+
+		if gs.climb_active:
+			gs.climb_t += dt / 0.52
+			gs.player_x = lerpf(gs.player_x, gs.climb_x, minf(1.0, dt * 10.0))
+			gs.player_z = lerpf(gs.player_z, GameData.LADDER_Z + 0.34, minf(1.0, dt * 10.0))
+			if gs.climb_t >= 1.0:
+				gs.climb_active = false
+				gs.floor_idx = gs.climb_to
+				gs.player_z = clampf(gs.player_z + 0.38, -GameData.WALK_HALF_Z, GameData.WALK_HALF_Z)
+		else:
+			var vx: float = 0.0
+			var vz: float = 0.0
+			var turning: bool = false
+			if camera_mode == "follow":
+				if absf(right_in) > 0.01:
+					var turn_rate: float = 2.15 if absf(fwd_in) > 0.01 else 2.55
+					gs.player_yaw = wrapf(gs.player_yaw + right_in * turn_rate * dt, -PI, PI)
+					turning = true
+					_manual_orbit_cd = 0.0
+				if fwd_in > 0.01:
+					vx = cos(gs.player_yaw)
+					vz = sin(gs.player_yaw)
+				elif fwd_in < -0.01:
+					vx = -cos(gs.player_yaw) * 0.72
+					vz = -sin(gs.player_yaw) * 0.72
+			else:
+				vx = cos(_cam_yaw) * fwd_in - sin(_cam_yaw) * right_in
+				vz = sin(_cam_yaw) * fwd_in + cos(_cam_yaw) * right_in
+				var l: float = Vector2(vx, vz).length()
+				if l > 0.01:
+					vx /= l
+					vz /= l
+					var tyaw: float = atan2(vz, vx)
+					gs.player_yaw = wrapf(gs.player_yaw + wrapf(tyaw - gs.player_yaw, -PI, PI) * minf(1.0, dt * 12.0), -PI, PI)
+
+			var moving: bool = Vector2(vx, vz).length() > 0.01
+			gs.walking = moving
+			gs.sprinting = moving and sprinting
+			gs.turning = turning
+			if moving:
+				var spd: float = 8.4 if sprinting else 5.4
+				var wx: float = clampf(gs.player_x + vx * spd * dt, 0.85, GameData.TRAIN_TOTAL_LEN - 3.6)
+				var wz: float = clampf(gs.player_z + vz * spd * dt, -GameData.WALK_HALF_Z, GameData.WALK_HALF_Z)
+				var loc_x: float = fposmod(wx, GameData.CAR_LEN)
+				if loc_x < 0.75 or loc_x > GameData.CAR_LEN - 0.75:
+					wz = clampf(wz, -(GameData.DOOR_HALF_Z - 0.14), GameData.DOOR_HALF_Z - 0.14)
+				gs.player_x = wx
+				gs.player_z = wz
+
+	# Update Camera
+	_cam_dist += (_target_dist - _cam_dist) * (1.0 - exp(-dt * 12.0))
+	if camera_mode == "fulltrain":
+		var t_w: Vector3 = track.local_to_world(GameData.TRAIN_TOTAL_LEN * 0.5, GameData.ROOF_Y * 0.48, 0.0)
+		var fx: float = cos(_cam_yaw)
+		var fz: float = sin(_cam_yaw)
+		var hd: float = cos(_cam_pitch) * _cam_dist
+		var des_pos := Vector3(t_w.x - fx * hd, t_w.y + sin(_cam_pitch) * _cam_dist + 4.0, t_w.z - fz * hd)
+		if not _cam_init:
+			_smooth_target = t_w
+			_smooth_pos = des_pos
+			_cam_init = true
+		else:
+			_smooth_target = _smooth_target.lerp(t_w, minf(1.0, dt * 7.0))
+			_smooth_pos = _smooth_pos.lerp(des_pos, minf(1.0, dt * 7.0))
+		camera.global_position = _smooth_pos
+		camera.look_at(_smooth_target, Vector3.UP)
+		_apply_turb_shake(gs, t)
+		return
+
+	if _manual_orbit_cd > 0.0:
+		_manual_orbit_cd = maxf(0.0, _manual_orbit_cd - dt * (1.5 if gs.walking else 1.0))
+	if camera_mode == "follow" and not _dragging and not gs.climb_active and _manual_orbit_cd <= 0.0:
+		var yd: float = wrapf(gs.player_yaw - _cam_yaw, -PI, PI)
+		if gs.turning:
+			_cam_yaw = wrapf(_cam_yaw + yd * (1.0 - exp(-dt * 11.0)), -PI, PI)
+		elif gs.walking:
+			_cam_yaw = wrapf(_cam_yaw + yd * (1.0 - exp(-dt * 6.0)), -PI, PI)
+
+	if camera_mode == "cutaway":
+		_cam_yaw = -PI * 0.5
+
+	var dy: float = GameData.deck_base_y(gs.floor_idx)
+	if gs.climb_active:
+		dy = lerpf(GameData.deck_base_y(gs.climb_from), GameData.deck_base_y(gs.climb_to), smoothstep(0.0, 1.0, gs.climb_t))
+	var target_loc := Vector3(gs.player_x, dy + (1.42 if camera_mode == "follow" else 2.2), gs.player_z)
+	var fwd_x: float = cos(_cam_yaw)
+	var fwd_z: float = sin(_cam_yaw)
+	var rgt_x: float = -fwd_z
+	var rgt_z: float = fwd_x
+	var sh: float = 0.28 if camera_mode == "follow" else 0.0
+	var hor_d: float = cos(_cam_pitch) * _cam_dist
+	var cam_loc := Vector3(
+		target_loc.x - fwd_x * hor_d + rgt_x * sh,
+		target_loc.y + sin(_cam_pitch) * _cam_dist + (0.28 if camera_mode == "follow" else 1.2),
+		target_loc.z - fwd_z * hor_d + rgt_z * sh
+	)
+	if camera_mode == "follow":
+		cam_loc.y = clampf(cam_loc.y, dy + 0.52, dy + GameData.DECK_HEIGHT - 0.35)
+		cam_loc.z = clampf(cam_loc.z, -GameData.CAR_HALF_W + 0.36, GameData.CAR_HALF_W - 0.36)
+		cam_loc.x = clampf(cam_loc.x, 0.55, GameData.TRAIN_TOTAL_LEN - 2.6)
+
+	var wt: Vector3 = track.local_to_world(target_loc.x, target_loc.y, target_loc.z)
+	var wp: Vector3 = track.local_to_world(cam_loc.x, cam_loc.y, cam_loc.z)
+	if not _cam_init:
+		_smooth_target = wt
+		_smooth_pos = wp
+		_cam_init = true
+	else:
+		var k: float = 1.0 - exp(-dt * 10.0)
+		_smooth_target = _smooth_target.lerp(wt, k)
+		_smooth_pos = _smooth_pos.lerp(wp, k)
+	camera.global_position = _smooth_pos
+	camera.look_at(_smooth_target, Vector3.UP)
+	_apply_turb_shake(gs, t)
+
+
+func _apply_turb_shake(gs: GameState, t: float) -> void:
+	var turb: float = gs.turb_intensity if gs.started else 0.0
+	if turb <= 0.004:
+		return
+	var is_sev: bool = (gs.turb_severity == "severe")
+	var amp_p: float = (0.072 if is_sev else 0.026) if camera_mode == "follow" else ((0.44 if is_sev else 0.16) if camera_mode == "fulltrain" else (0.18 if is_sev else 0.068))
+	var amp_r: float = (0.012 if is_sev else 0.005) if camera_mode == "follow" else ((0.016 if is_sev else 0.006) if camera_mode == "fulltrain" else (0.020 if is_sev else 0.008))
+	var sx: float = (sin(t * 11.4) * 0.65 + sin(t * 21.8 + 1.2) * 0.35) * amp_p * turb
+	var sy: float = (sin(t * 14.2 + 0.7) * 0.60 + cos(t * 24.5) * 0.40) * amp_p * turb
+	var sr: float = sin(t * 8.1 + 0.4) * amp_r * turb
+	camera.global_position += camera.global_transform.basis.x * sx + camera.global_transform.basis.y * sy
+	camera.rotate_object_local(Vector3.FORWARD, sr)

@@ -1,0 +1,1065 @@
+class_name MeridianWorldUI
+extends CanvasLayer
+
+# Complete Meridian HUD, Title Screen, Bottom 10-Carriage Bar, 5-Tab Command Drawer,
+# NPC Dialogue Modal, Timed Event Card, Ending/Game Over Modal, and Status Vignettes.
+
+signal start_requested
+signal restart_requested
+signal sandbox_toggled
+signal throttle_selected(v: float)
+signal camera_cycle_requested
+signal zoom_requested(dir: float)
+signal biome_cycle_requested
+signal track_cycle_requested
+signal carriage_clicked(idx: int)
+signal interact_clicked
+signal climb_clicked
+signal pause_toggled
+signal mute_toggled
+signal volume_changed(v: float)
+
+const C_INK := Color("#0b0f13")
+const C_PANEL := Color("#0d1218")
+const C_LINE := Color("#2c3944")
+const C_PAPER := Color("#e8e2d4")
+const C_MUTED := Color("#9aa7b0")
+const C_AMBER := Color("#e09a2e")
+const C_AMBER2 := Color("#ffb84d")
+const C_RED := Color("#d95f43")
+const C_GREEN := Color("#7fb069")
+const C_EMERALD := Color("#6ee7b7")
+
+var _gs: GameState
+var _player: MeridianPlayerController
+var _track: TrackSpline
+var _sound: SoundEngine
+
+var _root: Control
+var _title_overlay: Control
+var _title_sandbox_btn: Button
+var _hud_layer: Control
+var _turb_vignette: ColorRect
+var _frost_vignette: ColorRect
+
+# Top HUD widgets
+var _hud_ch_lbl: Label
+var _hud_stats_lbl: Label
+var _pause_btn: Button
+var _mute_btn: Button
+var _vol_slider: HSlider
+var _sandbox_btn: Button
+var _throttle_btns: Dictionary = {}
+var _continent_btn: Button
+var _track_btn: Button
+var _camera_btn: Button
+var _res_lbls: Dictionary = {}
+var _res_panels: Dictionary = {}
+var _health_lbl: Label
+var _health_panel: PanelContainer
+var _cmd_btn: Button
+
+# Dynamic banners
+var _turb_banner: PanelContainer
+var _turb_lbl: Label
+var _landmark_banner: PanelContainer
+var _landmark_kicker: Label
+var _landmark_title: Label
+var _landmark_sub: Label
+var _landmark_timer: float = 0.0
+var _stop_badge: PanelContainer
+var _stop_lbl: Label
+var _obj_btn: Button
+var _flash_panel: PanelContainer
+var _flash_lbl: Label
+var _flash_timer: float = 0.0
+
+# Floating prompt
+var _prompt_btn: Button
+var _car_bar_btns: Array[Button] = []
+var _car_bar_bars: Array[ColorRect] = []
+
+# Right Command Drawer
+var _drawer_open: bool = false
+var _drawer_tab: String = "car"
+var _drawer_panel: PanelContainer
+var _drawer_body: VBoxContainer
+var _tab_btns: Dictionary = {}
+var _passenger_filter: String = ""
+
+# Event Card
+var _event_card: PanelContainer
+var _event_bar: ColorRect
+var _event_kicker: Label
+var _event_title: Label
+var _event_timer_lbl: Label
+var _event_body: Label
+var _event_choices_box: VBoxContainer
+var _event_min: bool = false
+
+# Dialogue Modal
+var _dlg_overlay: ColorRect
+var _dlg_name: Label
+var _dlg_role: Label
+var _dlg_text: Label
+var _dlg_listen_btn: Button
+var _dlg_help_btn: Button
+var _dlg_role_opt: OptionButton
+
+# Game Over / Ending Modal
+var _over_overlay: ColorRect
+var _over_kicker: Label
+var _over_title: Label
+var _over_body: Label
+var _over_stats: Label
+
+var _dirty_drawer: bool = true
+var _ui_acc: float = 0.0
+
+
+func setup(gs: GameState, player: MeridianPlayerController, track: TrackSpline, snd: SoundEngine) -> void:
+	_gs = gs
+	_player = player
+	_track = track
+	_sound = snd
+
+	_build_ui()
+	_gs.state_changed.connect(func(): _dirty_drawer = true; refresh_hud())
+	_gs.log_message.connect(func(msg: String): _show_flash(msg))
+	_gs.event_raised.connect(func(ev: Dictionary, _k: String): _render_event_card(ev))
+	_gs.event_closed.connect(func(): if _event_card != null: _event_card.visible = false)
+	_gs.landmark_entered.connect(_show_landmark_banner)
+	refresh_hud()
+
+
+func _style(bg: Color, border: Color = C_LINE, bw: int = 1, radius: int = 6, pad_h: int = 8, pad_v: int = 4) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
+	return sb
+
+
+func _mk_btn(txt: String, border: Color = Color(1, 1, 1, 0.16), bg: Color = Color(0, 0, 0, 0.60), fsize: int = 11) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_stylebox_override("normal", _style(bg, border, 1, 6, 8, 4))
+	b.add_theme_stylebox_override("hover", _style(bg.lightened(0.12), C_AMBER, 1, 6, 8, 4))
+	b.add_theme_stylebox_override("pressed", _style(C_AMBER, C_AMBER, 1, 6, 8, 4))
+	b.add_theme_color_override("font_color", C_PAPER)
+	b.add_theme_color_override("font_pressed_color", C_INK)
+	b.add_theme_font_size_override("font_size", fsize)
+	return b
+
+
+func _mk_lbl(txt: String, fsize: int = 12, col: Color = C_PAPER) -> Label:
+	var l := Label.new()
+	l.text = txt
+	l.add_theme_font_size_override("font_size", fsize)
+	l.add_theme_color_override("font_color", col)
+	return l
+
+
+func _build_ui() -> void:
+	layer = 20
+	_root = Control.new()
+	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_root)
+
+	# Frost vignette (subtle border tint)
+	_frost_vignette = ColorRect.new()
+	_frost_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_frost_vignette.color = Color(0.55, 0.72, 0.86, 0.05)
+	_frost_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_frost_vignette)
+
+	# Severe turbulence pulsing red overlay
+	_turb_vignette = ColorRect.new()
+	_turb_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_turb_vignette.color = Color(0.85, 0.22, 0.16, 0.0)
+	_turb_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_turb_vignette.visible = false
+	_root.add_child(_turb_vignette)
+
+	_build_hud()
+	_build_drawer()
+	_build_event_card()
+	_build_dialogue_modal()
+	_build_over_modal()
+	_build_title_overlay()
+
+
+func _build_title_overlay() -> void:
+	_title_overlay = ColorRect.new()
+	_title_overlay.name = "TitleOverlay"
+	_title_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_title_overlay.color = Color(0.03, 0.05, 0.07, 0.42)
+	_root.add_child(_title_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_title_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(590, 0)
+	card.add_theme_stylebox_override("panel", _style(Color(0.05, 0.07, 0.09, 0.94), C_LINE, 1, 10, 0, 0))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 0)
+	card.add_child(vb)
+
+	var tex_path: String = "res://assets/ui/train-ref.png"
+	if ResourceLoader.exists(tex_path):
+		var hero := TextureRect.new()
+		hero.texture = load(tex_path)
+		hero.custom_minimum_size = Vector2(590, 178)
+		hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		vb.add_child(hero)
+
+	var pad := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		pad.add_theme_constant_override("margin_%s" % side, 18)
+	vb.add_child(pad)
+
+	var inner := VBoxContainer.new()
+	inner.add_theme_constant_override("separation", 9)
+	pad.add_child(inner)
+
+	inner.add_child(_mk_lbl("3D THIRD-PERSON · A CIVILISATION ON RAILS", 10, C_AMBER))
+	inner.add_child(_mk_lbl("The council is dead. The train is yours.", 26, C_PAPER))
+	var desc := _mk_lbl("Walk both decks of all ten 3D carriages, climb the ladders, and govern face to face with sixteen crew members across five chapters and seven frozen continents.", 12, Color("#c8cfd4"))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	inner.add_child(desc)
+
+	var hints := HBoxContainer.new()
+	hints.add_theme_constant_override("separation", 6)
+	for htxt in ["WASD · walk", "P / TAB · cmd", "SPACE · climb", "E · talk/act", "V · camera"]:
+		var hp := PanelContainer.new()
+		hp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hp.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.35), C_LINE, 1, 5, 4, 5))
+		var hl := _mk_lbl(htxt, 10, C_MUTED)
+		hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hp.add_child(hl)
+		hints.add_child(hp)
+	inner.add_child(hints)
+
+	var play_btn := _mk_btn("TAKE COMMAND", C_AMBER, C_AMBER, 18)
+	play_btn.name = "TakeCommandBtn"
+	play_btn.custom_minimum_size = Vector2(0, 48)
+	play_btn.add_theme_color_override("font_color", C_INK)
+	play_btn.add_theme_stylebox_override("normal", _style(C_AMBER, C_AMBER, 1, 6, 12, 8))
+	play_btn.add_theme_stylebox_override("hover", _style(C_AMBER2, C_AMBER2, 1, 6, 12, 8))
+	play_btn.pressed.connect(func(): start_requested.emit())
+	inner.add_child(play_btn)
+
+	_title_sandbox_btn = _mk_btn("SANDBOX MODE: OFF", C_LINE, Color(0, 0, 0, 0.35), 13)
+	_title_sandbox_btn.name = "TitleSandboxBtn"
+	_title_sandbox_btn.custom_minimum_size = Vector2(0, 38)
+	_title_sandbox_btn.pressed.connect(func(): sandbox_toggled.emit())
+	inner.add_child(_title_sandbox_btn)
+
+
+func _build_hud() -> void:
+	_hud_layer = Control.new()
+	_hud_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_hud_layer)
+
+	var top_vb := VBoxContainer.new()
+	top_vb.anchor_right = 1.0
+	top_vb.offset_left = 8.0
+	top_vb.offset_top = 8.0
+	top_vb.offset_right = -8.0
+	top_vb.add_theme_constant_override("separation", 5)
+	top_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_layer.add_child(top_vb)
+
+	# Row 1: Main status + throttle + continent/track/camera + resources
+	var row1 := HFlowContainer.new()
+	row1.add_theme_constant_override("h_separation", 6)
+	row1.add_theme_constant_override("v_separation", 4)
+	row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_vb.add_child(row1)
+
+	# Left cluster pill
+	var left_p := PanelContainer.new()
+	left_p.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.65), Color(1, 1, 1, 0.16), 1, 14, 8, 4))
+	row1.add_child(left_p)
+	var lhb := HBoxContainer.new()
+	lhb.add_theme_constant_override("separation", 6)
+	left_p.add_child(lhb)
+
+	var info_vb := VBoxContainer.new()
+	info_vb.add_theme_constant_override("separation", 0)
+	_hud_ch_lbl = _mk_lbl("CH 1 · DAY 1", 12, C_PAPER)
+	_hud_stats_lbl = _mk_lbl("0.0 km · 0 km/h", 10, C_MUTED)
+	info_vb.add_child(_hud_ch_lbl)
+	info_vb.add_child(_hud_stats_lbl)
+	lhb.add_child(info_vb)
+
+	_pause_btn = _mk_btn("II", Color(1, 1, 1, 0.16), Color(0, 0, 0, 0.4), 10)
+	_pause_btn.pressed.connect(func(): pause_toggled.emit())
+	lhb.add_child(_pause_btn)
+
+	var rst := _mk_btn("RST", Color(1, 1, 1, 0.16), Color(0, 0, 0, 0.4), 10)
+	rst.pressed.connect(func(): restart_requested.emit())
+	lhb.add_child(rst)
+
+	_mute_btn = _mk_btn("SND", Color(1, 1, 1, 0.16), Color(0, 0, 0, 0.4), 10)
+	_mute_btn.pressed.connect(func(): mute_toggled.emit())
+	lhb.add_child(_mute_btn)
+
+	_vol_slider = HSlider.new()
+	_vol_slider.min_value = 0.0
+	_vol_slider.max_value = 1.0
+	_vol_slider.step = 0.02
+	_vol_slider.value = _sound.volume
+	_vol_slider.custom_minimum_size = Vector2(54, 18)
+	_vol_slider.value_changed.connect(func(val: float): volume_changed.emit(val))
+	lhb.add_child(_vol_slider)
+
+	_sandbox_btn = _mk_btn("SBX OFF", Color(1, 1, 1, 0.18), Color(0, 0, 0, 0.4), 10)
+	_sandbox_btn.pressed.connect(func(): sandbox_toggled.emit())
+	lhb.add_child(_sandbox_btn)
+
+	for th in GameData.THROTTLES:
+		var tv: float = float(th["v"])
+		var tb := _mk_btn(String(th["label"]), Color(1, 1, 1, 0.16), Color(0, 0, 0, 0.45), 10)
+		tb.pressed.connect(func(): throttle_selected.emit(tv))
+		lhb.add_child(tb)
+		_throttle_btns[String(th["label"])] = tb
+
+	# Center cluster: Continent / Track / Camera / Zoom
+	_continent_btn = _mk_btn("EU Europe", Color(1, 1, 1, 0.16), Color(0, 0, 0, 0.62), 10)
+	_continent_btn.pressed.connect(func(): biome_cycle_requested.emit())
+	row1.add_child(_continent_btn)
+
+	_track_btn = _mk_btn("^ Mountain Ledge", Color(1, 1, 1, 0.16), Color(0, 0, 0, 0.62), 10)
+	_track_btn.pressed.connect(func(): track_cycle_requested.emit())
+	row1.add_child(_track_btn)
+
+	_camera_btn = _mk_btn("CAM: 3RD PERSON", C_AMBER, Color(0, 0, 0, 0.62), 10)
+	_camera_btn.pressed.connect(func(): camera_cycle_requested.emit())
+	row1.add_child(_camera_btn)
+
+	var zo := _mk_btn("-", Color(1, 1, 1, 0.16), Color(0, 0, 0, 0.62), 12)
+	zo.pressed.connect(func(): zoom_requested.emit(1.0))
+	row1.add_child(zo)
+	var zi := _mk_btn("+", Color(1, 1, 1, 0.16), Color(0, 0, 0, 0.62), 12)
+	zi.pressed.connect(func(): zoom_requested.emit(-1.0))
+	row1.add_child(zi)
+
+	# Row 2: Resources + Health + Passengers + CMD
+	var row2 := HFlowContainer.new()
+	row2.add_theme_constant_override("h_separation", 4)
+	row2.add_theme_constant_override("v_separation", 3)
+	row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_vb.add_child(row2)
+
+	var short_res := {"food": "FOD", "water": "WTR", "heat": "HT", "medicine": "MED", "parts": "PRT", "morale": "MOR", "order": "ORD"}
+	for rk in GameData.RES_KEYS:
+		var rp := PanelContainer.new()
+		rp.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), Color(1, 1, 1, 0.15), 1, 10, 6, 2))
+		var rl := _mk_lbl("%s 50" % short_res[rk], 10, C_PAPER)
+		rp.add_child(rl)
+		row2.add_child(rp)
+		_res_lbls[rk] = rl
+		_res_panels[rk] = rp
+
+	_health_panel = PanelContainer.new()
+	_health_panel.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), Color(1, 1, 1, 0.15), 1, 10, 6, 2))
+	_health_lbl = _mk_lbl("HP 100", 10, C_PAPER)
+	_health_panel.add_child(_health_lbl)
+	row2.add_child(_health_panel)
+
+	var p_btn := _mk_btn("CREW (P)", Color(1, 1, 1, 0.2), Color(0, 0, 0, 0.62), 10)
+	p_btn.pressed.connect(func(): toggle_drawer("passengers"))
+	row2.add_child(p_btn)
+
+	_cmd_btn = _mk_btn("CMD (Tab)", Color(1, 1, 1, 0.2), Color(0, 0, 0, 0.62), 10)
+	_cmd_btn.pressed.connect(func(): toggle_drawer("car"))
+	row2.add_child(_cmd_btn)
+
+	# Objective chip
+	_obj_btn = _mk_btn("0/4 · Objective", Color(0.88, 0.60, 0.18, 0.45), Color(0, 0, 0, 0.56), 10)
+	_obj_btn.pressed.connect(func(): toggle_drawer("story"))
+	top_vb.add_child(_obj_btn)
+
+	# Center banners
+	_turb_banner = PanelContainer.new()
+	_turb_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_turb_banner.add_theme_stylebox_override("panel", _style(Color(0.16, 0.05, 0.04, 0.90), C_RED, 1, 6, 14, 6))
+	_turb_lbl = _mk_lbl("", 11, C_PAPER)
+	_turb_banner.add_child(_turb_lbl)
+	_turb_banner.visible = false
+	top_vb.add_child(_turb_banner)
+
+	_landmark_banner = PanelContainer.new()
+	_landmark_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_landmark_banner.add_theme_stylebox_override("panel", _style(Color(0.05, 0.07, 0.09, 0.88), C_AMBER, 1, 8, 16, 7))
+	var lmvb := VBoxContainer.new()
+	lmvb.add_theme_constant_override("separation", 1)
+	_landmark_kicker = _mk_lbl("", 9, C_AMBER)
+	_landmark_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_landmark_title = _mk_lbl("", 18, C_PAPER)
+	_landmark_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_landmark_sub = _mk_lbl("", 10, C_MUTED)
+	_landmark_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lmvb.add_child(_landmark_kicker)
+	lmvb.add_child(_landmark_title)
+	lmvb.add_child(_landmark_sub)
+	_landmark_banner.add_child(lmvb)
+	_landmark_banner.visible = false
+	top_vb.add_child(_landmark_banner)
+
+	_stop_badge = PanelContainer.new()
+	_stop_badge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_stop_badge.add_theme_stylebox_override("panel", _style(Color(0.18, 0.05, 0.05, 0.85), C_RED, 1, 5, 10, 4))
+	_stop_lbl = _mk_lbl("", 10, Color("#ffb3a8"))
+	_stop_badge.add_child(_stop_lbl)
+	_stop_badge.visible = false
+	top_vb.add_child(_stop_badge)
+
+	_flash_panel = PanelContainer.new()
+	_flash_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_flash_panel.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.72), Color(0.88, 0.60, 0.18, 0.42), 1, 5, 12, 4))
+	_flash_lbl = _mk_lbl("", 11, Color("#ffd9a0"))
+	_flash_panel.add_child(_flash_lbl)
+	_flash_panel.visible = false
+	top_vb.add_child(_flash_panel)
+
+	# Floating world interaction prompt
+	_prompt_btn = _mk_btn("[E] Interact", C_AMBER, Color(0, 0, 0, 0.78), 11)
+	_prompt_btn.pressed.connect(func(): interact_clicked.emit())
+	_prompt_btn.visible = false
+	_hud_layer.add_child(_prompt_btn)
+
+	# Bottom 10-Carriage Bar (REAR -> LOCO)
+	var car_bar_wrap := CenterContainer.new()
+	car_bar_wrap.anchor_left = 0.0
+	car_bar_wrap.anchor_right = 1.0
+	car_bar_wrap.anchor_top = 1.0
+	car_bar_wrap.anchor_bottom = 1.0
+	car_bar_wrap.offset_top = -44.0
+	car_bar_wrap.offset_bottom = -6.0
+	car_bar_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_layer.add_child(car_bar_wrap)
+
+	var cbh := HBoxContainer.new()
+	cbh.add_theme_constant_override("separation", 3)
+	car_bar_wrap.add_child(cbh)
+	cbh.add_child(_mk_lbl("REAR", 9, C_MUTED))
+
+	for i in range(GameData.CAR_COUNT):
+		var cid_idx: int = i
+		var cb := _mk_btn(_gs.carriages[i]["short"], Color(1, 1, 1, 0.14), Color(0, 0, 0, 0.62), 9)
+		cb.custom_minimum_size = Vector2(54, 30)
+		cb.pressed.connect(func(): carriage_clicked.emit(cid_idx))
+		var bar := ColorRect.new()
+		bar.anchor_left = 0.08
+		bar.anchor_right = 0.92
+		bar.anchor_top = 0.84
+		bar.anchor_bottom = 0.94
+		bar.color = C_GREEN
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cb.add_child(bar)
+		cbh.add_child(cb)
+		_car_bar_btns.append(cb)
+		_car_bar_bars.append(bar)
+
+	cbh.add_child(_mk_lbl("LOCO", 9, C_MUTED))
+
+
+func _build_drawer() -> void:
+	_drawer_panel = PanelContainer.new()
+	_drawer_panel.anchor_left = 1.0
+	_drawer_panel.anchor_right = 1.0
+	_drawer_panel.anchor_top = 0.0
+	_drawer_panel.anchor_bottom = 1.0
+	_drawer_panel.offset_left = -360.0
+	_drawer_panel.offset_right = 0.0
+	_drawer_panel.add_theme_stylebox_override("panel", _style(Color(0.05, 0.07, 0.09, 0.94), C_LINE, 1, 0, 10, 10))
+	_drawer_panel.visible = false
+	_hud_layer.add_child(_drawer_panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	_drawer_panel.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	var title := _mk_lbl("COMMAND DRAWER", 14, C_AMBER)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title)
+	var close_b := _mk_btn("CLOSE", C_LINE, Color(0, 0, 0, 0.5), 10)
+	close_b.pressed.connect(func(): _drawer_open = false; _drawer_panel.visible = false)
+	hdr.add_child(close_b)
+	vb.add_child(hdr)
+
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 3)
+	for pair in [["car", "Car"], ["passengers", "Crew"], ["story", "Story"], ["decrees", "Decrees"], ["factions", "Factions"]]:
+		var tid: String = pair[0]
+		var tb := _mk_btn(pair[1], C_LINE, Color(0, 0, 0, 0.35), 10)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.pressed.connect(func(): _drawer_tab = tid; _dirty_drawer = true; _rebuild_drawer_content())
+		tabs.add_child(tb)
+		_tab_btns[tid] = tb
+	vb.add_child(tabs)
+
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(sc)
+	_drawer_body = VBoxContainer.new()
+	_drawer_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_body.add_theme_constant_override("separation", 7)
+	sc.add_child(_drawer_body)
+
+
+func toggle_drawer(tab_id: String = "") -> void:
+	if tab_id != "" and _drawer_open and _drawer_tab == tab_id:
+		_drawer_open = false
+	elif tab_id != "":
+		_drawer_open = true
+		_drawer_tab = tab_id
+	else:
+		_drawer_open = not _drawer_open
+	_drawer_panel.visible = _drawer_open
+	_sound.play("drawer")
+	if _drawer_open:
+		_dirty_drawer = true
+		_rebuild_drawer_content()
+
+
+func _rebuild_drawer_content() -> void:
+	if not _drawer_open or not _dirty_drawer:
+		return
+	_dirty_drawer = false
+	for ch in _drawer_body.get_children():
+		ch.queue_free()
+	for tid in _tab_btns.keys():
+		var b: Button = _tab_btns[tid]
+		var act: bool = (tid == _drawer_tab)
+		b.add_theme_stylebox_override("normal", _style(Color("#241b0e") if act else Color(0, 0, 0, 0.35), C_AMBER if act else C_LINE, 1, 5, 6, 4))
+
+	match _drawer_tab:
+		"car": _populate_car_tab()
+		"passengers": _populate_passengers_tab()
+		"story": _populate_story_tab()
+		"decrees": _populate_decrees_tab()
+		"factions": _populate_factions_tab()
+
+
+func _populate_car_tab() -> void:
+	var ci: int = _gs.get_player_car_idx()
+	var c: Dictionary = _gs.carriages[ci]
+	var cs: Dictionary = _gs.get_crew_stats(c["id"])
+	_drawer_body.add_child(_mk_lbl(String(c["name"]), 18, C_PAPER))
+	_drawer_body.add_child(_mk_lbl("%d pop · cond %d%% · %d crew · power %d/3" % [int(c["pop"]), int(round(c["condition"])), int(cs["assigned"]), int(c["power"])], 11, C_MUTED))
+	var d := _mk_lbl(String(c["desc"]), 11, Color("#c8cfd4"))
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_drawer_body.add_child(d)
+
+	var a: Dictionary = c["action"]
+	var ab := _mk_btn("ACTION: %s" % a["label"], C_AMBER, Color("#1f160a"), 11)
+	ab.pressed.connect(func(): _gs.run_carriage_action(ci))
+	_drawer_body.add_child(ab)
+
+	var rb := _mk_btn("REPAIR (+20% · 8 parts)", C_LINE, Color(0, 0, 0, 0.45), 11)
+	rb.pressed.connect(func(): _gs.repair_carriage(ci))
+	_drawer_body.add_child(rb)
+
+	var p_row := HBoxContainer.new()
+	p_row.add_child(_mk_lbl("Grid Power (%d/16 total):" % _gs.total_power(), 11, C_AMBER if _gs.is_brownout() else C_PAPER))
+	var pm := _mk_btn("−", C_LINE, Color(0, 0, 0, 0.5), 11)
+	pm.pressed.connect(func(): _gs.set_power(ci, -1))
+	var pp := _mk_btn("+", C_LINE, Color(0, 0, 0, 0.5), 11)
+	pp.pressed.connect(func(): _gs.set_power(ci, 1))
+	p_row.add_child(pm)
+	p_row.add_child(pp)
+	_drawer_body.add_child(p_row)
+
+	_drawer_body.add_child(_mk_lbl("UPGRADES", 10, C_MUTED))
+	for ui in range(c["upgrades"].size()):
+		var u: Dictionary = c["upgrades"][ui]
+		var ub := _mk_btn("%s (%s)" % [u["name"], "BUILT" if bool(u["bought"]) else ("%d parts" % int(u["cost"]))], C_GREEN if bool(u["bought"]) else C_LINE, Color(0, 0, 0, 0.4), 10)
+		ub.disabled = bool(u["bought"])
+		var idx_u: int = ui
+		ub.pressed.connect(func(): _gs.buy_upgrade(ci, idx_u))
+		_drawer_body.add_child(ub)
+
+	_drawer_body.add_child(_mk_lbl("PEOPLE HERE", 10, C_MUTED))
+	for n in _gs.npcs:
+		if n["car"] == c["id"]:
+			var nid: String = String(n["id"])
+			var nb := _mk_btn("%s · %s (%s deck)" % [n["name"], n["role"], "upper" if int(n["floor"]) == 1 else "lower"], C_LINE, Color(0, 0, 0, 0.35), 10)
+			nb.pressed.connect(func(): open_dialogue(nid))
+			_drawer_body.add_child(nb)
+
+
+func _populate_passengers_tab() -> void:
+	var search := LineEdit.new()
+	search.placeholder_text = "Filter crew by name, role, car..."
+	search.text = _passenger_filter
+	search.text_changed.connect(func(nt: String): _passenger_filter = nt; _dirty_drawer = true; _rebuild_drawer_content())
+	_drawer_body.add_child(search)
+
+	var rst := _mk_btn("Restore Default Posts", C_LINE, Color(0, 0, 0, 0.45), 10)
+	rst.pressed.connect(func(): _gs.reset_all_roles())
+	_drawer_body.add_child(rst)
+
+	var q: String = _passenger_filter.strip_edges().to_lower()
+	for n in _gs.npcs:
+		var hay: String = ("%s %s %s" % [n["name"], n["role"], n["car"]]).to_lower()
+		if q != "" and not (q in hay):
+			continue
+		var nid: String = String(n["id"])
+		var ci: int = _gs.find_car_idx(n["car"])
+		var hb := HBoxContainer.new()
+		var go := _mk_btn("%s\n%s · %s" % [n["name"], n["role"], _gs.carriages[ci]["short"]], C_LINE, Color(0, 0, 0, 0.38), 10)
+		go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		go.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		go.pressed.connect(func():
+			carriage_clicked.emit(ci)
+			_gs.floor_idx = int(n["floor"])
+			open_dialogue(nid)
+		)
+		hb.add_child(go)
+		_drawer_body.add_child(hb)
+
+
+func _populate_story_tab() -> void:
+	var ci: int = mini(_gs.chapter_idx, GameData.CHAPTERS.size() - 1)
+	var ch: Dictionary = GameData.CHAPTERS[ci]
+	_drawer_body.add_child(_mk_lbl(String(ch["title"]), 16, C_AMBER))
+	_drawer_body.add_child(_mk_lbl("Distance goal: %.1f / %.0f km" % [_gs.distance, float(ch["cap"])], 11, C_MUTED))
+	for o in ch["objectives"]:
+		var done: bool = _gs.check_objective(String(o["id"]))
+		var lbl := _mk_lbl("%s %s" % ["[X]" if done else "[ ]", o["label"]], 11, C_GREEN if done else C_PAPER)
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_drawer_body.add_child(lbl)
+
+
+func _populate_decrees_tab() -> void:
+	if _gs.policy_cd > 0.0:
+		_drawer_body.add_child(_mk_lbl("Decree cooldown: %ds" % int(ceil(_gs.policy_cd)), 11, C_AMBER))
+	for p in GameData.POLICIES:
+		var pk: String = String(p["key"])
+		_drawer_body.add_child(_mk_lbl(String(p["name"]).to_upper(), 11, C_AMBER))
+		for o in p["options"]:
+			var oid: String = String(o["id"])
+			var active: bool = (_gs.policies[pk] == oid)
+			var ob := _mk_btn("%s — %s" % [o["label"], o["desc"]], C_AMBER if active else C_LINE, Color("#241b0e") if active else Color(0, 0, 0, 0.38), 10)
+			ob.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ob.disabled = (active or _gs.policy_cd > 0.0)
+			ob.pressed.connect(func(): _gs.set_policy(pk, oid))
+			_drawer_body.add_child(ob)
+
+
+func _populate_factions_tab() -> void:
+	for f in GameData.FACTIONS:
+		var fk: String = String(f["key"])
+		var val: float = float(_gs.factions[fk])
+		var status: String = " · HOSTILE" if val < 30.0 else (" · LOYAL" if val >= 65.0 else "")
+		_drawer_body.add_child(_mk_lbl("%s — %d%s" % [f["name"], int(round(val)), status], 12, C_RED if val < 30.0 else Color(String(f["color"]))))
+		var pb := ProgressBar.new()
+		pb.min_value = 0.0
+		pb.max_value = 100.0
+		pb.value = val
+		pb.show_percentage = false
+		pb.custom_minimum_size = Vector2(0, 8)
+		_drawer_body.add_child(pb)
+		var note := _mk_lbl("%s — %s" % [f["leader"], f["note"]], 10, C_MUTED)
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_drawer_body.add_child(note)
+
+
+func _build_event_card() -> void:
+	_event_card = PanelContainer.new()
+	_event_card.anchor_left = 1.0
+	_event_card.anchor_right = 1.0
+	_event_card.offset_left = -310.0
+	_event_card.offset_right = -12.0
+	_event_card.offset_top = 86.0
+	_event_card.add_theme_stylebox_override("panel", _style(Color(0.05, 0.07, 0.09, 0.88), C_AMBER, 1, 7, 10, 8))
+	_event_card.visible = false
+	_hud_layer.add_child(_event_card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 5)
+	_event_card.add_child(vb)
+
+	_event_bar = ColorRect.new()
+	_event_bar.custom_minimum_size = Vector2(0, 3)
+	_event_bar.color = C_AMBER
+	vb.add_child(_event_bar)
+
+	var hdr := HBoxContainer.new()
+	var tvb := VBoxContainer.new()
+	tvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_event_kicker = _mk_lbl("", 9, C_AMBER)
+	_event_title = _mk_lbl("", 13, C_PAPER)
+	tvb.add_child(_event_kicker)
+	tvb.add_child(_event_title)
+	hdr.add_child(tvb)
+	_event_timer_lbl = _mk_lbl("20s", 10, C_AMBER)
+	hdr.add_child(_event_timer_lbl)
+	var min_b := _mk_btn("-", C_LINE, Color(0, 0, 0, 0.4), 10)
+	min_b.pressed.connect(func():
+		_event_min = not _event_min
+		_event_body.visible = not _event_min
+		_event_choices_box.visible = not _event_min
+		min_b.text = "+" if _event_min else "-"
+	)
+	hdr.add_child(min_b)
+	vb.add_child(hdr)
+
+	_event_body = _mk_lbl("", 11, Color("#d8dde0"))
+	_event_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_event_body)
+
+	_event_choices_box = VBoxContainer.new()
+	_event_choices_box.add_theme_constant_override("separation", 4)
+	vb.add_child(_event_choices_box)
+
+
+func _render_event_card(ev: Dictionary) -> void:
+	_event_min = false
+	_event_body.visible = true
+	_event_choices_box.visible = true
+	_event_kicker.text = String(ev.get("kicker", "EVENT")).to_upper()
+	_event_title.text = String(ev.get("title", "Decision"))
+	_event_body.text = String(ev.get("body", ""))
+	for ch in _event_choices_box.get_children():
+		ch.queue_free()
+	var choices: Array = ev.get("choices", [])
+	for i in range(choices.size()):
+		var c: Dictionary = choices[i]
+		var locked: bool = c.has("locked_flag") and not bool(_gs.flags.get(String(c["locked_flag"]), false))
+		var cb := _mk_btn("[%d] %s" % [i + 1, c["label"]], C_LINE, Color(0, 0, 0, 0.55), 10)
+		cb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		cb.disabled = locked
+		cb.tooltip_text = String(c.get("lock_note", c.get("detail", ""))) if locked else String(c.get("detail", ""))
+		var idx_c: int = i
+		cb.pressed.connect(func(): _gs.apply_event_choice(idx_c))
+		_event_choices_box.add_child(cb)
+	_event_card.visible = true
+
+
+func _build_dialogue_modal() -> void:
+	_dlg_overlay = ColorRect.new()
+	_dlg_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dlg_overlay.color = Color(0, 0, 0, 0.62)
+	_dlg_overlay.visible = false
+	_hud_layer.add_child(_dlg_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dlg_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(520, 0)
+	card.add_theme_stylebox_override("panel", _style(Color("#10161d"), C_AMBER, 1, 8, 18, 16))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+
+	_dlg_name = _mk_lbl("", 22, C_PAPER)
+	_dlg_role = _mk_lbl("", 11, C_MUTED)
+	_dlg_text = _mk_lbl("", 13, Color("#e2ddd0"))
+	_dlg_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_dlg_name)
+	vb.add_child(_dlg_role)
+	vb.add_child(_dlg_text)
+
+	_dlg_listen_btn = _mk_btn("Listen properly", C_LINE, Color(0, 0, 0, 0.45), 12)
+	_dlg_listen_btn.pressed.connect(_on_dlg_listen)
+	vb.add_child(_dlg_listen_btn)
+
+	_dlg_help_btn = _mk_btn("Help", C_LINE, Color(0, 0, 0, 0.45), 12)
+	_dlg_help_btn.pressed.connect(_on_dlg_help)
+	vb.add_child(_dlg_help_btn)
+
+	var rrow := HBoxContainer.new()
+	rrow.add_child(_mk_lbl("RE-ASSIGN ROLE:", 10, C_MUTED))
+	_dlg_role_opt = OptionButton.new()
+	_dlg_role_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dlg_role_opt.item_selected.connect(func(sel_i: int):
+		if _gs.dialogue_npc_id != "":
+			var key: String = String(_dlg_role_opt.get_item_metadata(sel_i))
+			_gs.reassign_npc_role(_gs.dialogue_npc_id, key)
+	)
+	rrow.add_child(_dlg_role_opt)
+	vb.add_child(rrow)
+
+	var close_b := _mk_btn("BACK TO THE TRAIN", C_AMBER, C_AMBER, 14)
+	close_b.add_theme_color_override("font_color", C_INK)
+	close_b.add_theme_stylebox_override("normal", _style(C_AMBER, C_AMBER, 1, 6, 10, 8))
+	close_b.pressed.connect(func(): _gs.dialogue_npc_id = ""; _dlg_overlay.visible = false)
+	vb.add_child(close_b)
+
+
+func open_dialogue(npc_id: String) -> void:
+	var n: Dictionary = {}
+	for cand in _gs.npcs:
+		if cand["id"] == npc_id:
+			n = cand
+			break
+	if n.is_empty():
+		return
+	_gs.dialogue_npc_id = npc_id
+	_gs.flags["talk_%s" % npc_id] = true
+	_gs.counters["talks"] = int(_gs.counters["talks"]) + 1
+	_gs.sfx_requested.emit("talk")
+	_dlg_name.text = "%s%s" % ["◆ " if bool(n["leader"]) else "", n["name"]]
+	_dlg_role.text = "%s · %s (%d)" % [n["role"], GameData.faction_name(n["faction"]), int(round(_gs.factions[n["faction"]]))]
+	_dlg_text.text = "\"%s\"" % n["voice"]
+	_dlg_listen_btn.disabled = (int(n["listened_ch"]) == _gs.chapter_idx)
+	_dlg_help_btn.text = String(n["help_label"])
+	_dlg_help_btn.disabled = (int(n["helped_ch"]) == _gs.chapter_idx or not _gs.can_afford(n["help_cost"]))
+
+	_dlg_role_opt.clear()
+	_dlg_role_opt.add_item("Default Post")
+	_dlg_role_opt.set_item_metadata(0, "__default__")
+	var sel_idx: int = 0
+	for ri in range(GameData.ROLE_CATALOG.size()):
+		var r: Dictionary = GameData.ROLE_CATALOG[ri]
+		_dlg_role_opt.add_item("%s (%s)" % [r["title"], String(r["car"]).to_upper()])
+		_dlg_role_opt.set_item_metadata(ri + 1, r["id"])
+		if String(n["role_id"]) == String(r["id"]):
+			sel_idx = ri + 1
+	_dlg_role_opt.select(sel_idx)
+	_dlg_overlay.visible = true
+
+
+func _on_dlg_listen() -> void:
+	for n in _gs.npcs:
+		if n["id"] == _gs.dialogue_npc_id:
+			n["listened_ch"] = _gs.chapter_idx
+			_gs.factions[n["faction"]] = clampf(float(_gs.factions[n["faction"]]) + 3.0, 0.0, 100.0)
+			_gs.res["morale"] = clampf(float(_gs.res["morale"]) + 1.0, 0.0, 100.0)
+			_dlg_text.text = "\"%s\"" % n["lore"]
+			_dlg_listen_btn.disabled = true
+			_gs.sfx_requested.emit("confirm")
+			break
+
+
+func _on_dlg_help() -> void:
+	for n in _gs.npcs:
+		if n["id"] == _gs.dialogue_npc_id:
+			var cost: Dictionary = n["help_cost"]
+			if not _gs.can_afford(cost):
+				return
+			if not _gs.sandbox:
+				for k in cost.keys():
+					_gs.res[k] = clampf(float(_gs.res[k]) - float(cost[k]), 0.0, 100.0)
+			_gs.apply_res(n["help_gain"])
+			_gs.factions[n["faction"]] = clampf(float(_gs.factions[n["faction"]]) + 4.0, 0.0, 100.0)
+			n["helped_ch"] = _gs.chapter_idx
+			_dlg_text.text = "\"%s\"" % n["help_text"]
+			_dlg_help_btn.disabled = true
+			_gs.say(String(n["help_text"]))
+			_gs.sfx_requested.emit("confirm")
+			break
+
+
+func _build_over_modal() -> void:
+	_over_overlay = ColorRect.new()
+	_over_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_over_overlay.color = Color(0, 0, 0, 0.72)
+	_over_overlay.visible = false
+	_hud_layer.add_child(_over_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_over_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(520, 0)
+	card.add_theme_stylebox_override("panel", _style(Color("#0d1218"), C_AMBER, 1, 8, 22, 20))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+
+	_over_kicker = _mk_lbl("THE MERIDIAN FALLS SILENT", 11, C_AMBER)
+	_over_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_over_title = _mk_lbl("The Broken Meridian", 30, C_PAPER)
+	_over_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_over_body = _mk_lbl("", 13, Color("#c8cfd4"))
+	_over_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_over_stats = _mk_lbl("", 12, C_MUTED)
+	_over_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var rb := _mk_btn("COMMAND AGAIN", C_AMBER, C_AMBER, 16)
+	rb.add_theme_color_override("font_color", C_INK)
+	rb.add_theme_stylebox_override("normal", _style(C_AMBER, C_AMBER, 1, 6, 12, 10))
+	rb.pressed.connect(func(): restart_requested.emit())
+	vb.add_child(_over_kicker)
+	vb.add_child(_over_title)
+	vb.add_child(_over_body)
+	vb.add_child(_over_stats)
+	vb.add_child(rb)
+
+
+func _show_flash(msg: String) -> void:
+	if _flash_lbl == null:
+		return
+	_flash_lbl.text = msg
+	_flash_panel.visible = true
+	_flash_timer = 5.0
+
+
+func _show_landmark_banner(info: Dictionary) -> void:
+	if _landmark_banner == null:
+		return
+	_landmark_kicker.text = "NOW ENTERING · %s — %s" % [String(info["name"]).to_upper(), String(info["region"]).to_upper()]
+	_landmark_title.text = "%s · %s" % [info["icon"], info["landmark"]]
+	_landmark_sub.text = String(info["tagline"])
+	_landmark_banner.visible = true
+	_landmark_timer = 6.2
+
+
+func _fmt_clock(sec: float) -> String:
+	var s: int = maxi(0, int(ceil(sec)))
+	return "%d:%02d" % [s / 60, s % 60]
+
+
+func update_ui(dt: float, t: float, near_npc: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool) -> void:
+	if _flash_timer > 0.0:
+		_flash_timer -= dt
+		if _flash_timer <= 0.0:
+			_flash_panel.visible = false
+	if _landmark_timer > 0.0:
+		_landmark_timer -= dt
+		if _landmark_timer <= 0.0:
+			_landmark_banner.visible = false
+
+	# Smooth pulsing red vignette during severe turbulence
+	var sev: bool = (_gs.started and _gs.over_reason == "" and _gs.turb_severity == "severe")
+	_turb_vignette.visible = sev
+	if sev:
+		_turb_vignette.color.a = 0.08 + 0.14 * (0.5 + 0.5 * sin(t * 5.8))
+
+	# Event countdown bar
+	if _event_card.visible and not _gs.active_event.is_empty():
+		_event_timer_lbl.text = "%ds" % int(ceil(_gs.event_left))
+		_event_bar.size.x = maxf(0.0, 290.0 * clampf(_gs.event_left / 20.0, 0.0, 1.0))
+
+	# Floating prompt button
+	if prompt_visible and _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _player.camera_mode != "fulltrain":
+		_prompt_btn.visible = true
+		_prompt_btn.text = ("[E] Talk · %s" % String(near_npc["name"]).split(" ")[0]) if not near_npc.is_empty() else ("[E] %s" % _gs.carriages[_gs.get_player_car_idx()]["action"]["label"])
+		_prompt_btn.position = Vector2(clampf(prompt_screen_pos.x - 65.0, 80.0, 1080.0), clampf(prompt_screen_pos.y - 36.0, 72.0, 620.0))
+	else:
+		_prompt_btn.visible = false
+
+	_ui_acc += dt
+	if _ui_acc >= 0.15:
+		_ui_acc = 0.0
+		refresh_hud()
+
+
+func refresh_hud() -> void:
+	if _gs == null or _title_overlay == null:
+		return
+	_title_overlay.visible = not _gs.started
+	_hud_layer.visible = _gs.started
+	_title_sandbox_btn.text = "SANDBOX MODE: %s" % ("ON (Stress-Free)" if _gs.sandbox else "OFF")
+	_title_sandbox_btn.add_theme_stylebox_override("normal", _style(Color(0.08, 0.25, 0.18, 0.55) if _gs.sandbox else Color(0, 0, 0, 0.35), C_EMERALD if _gs.sandbox else C_LINE, 1, 6, 10, 6))
+
+	if not _gs.started:
+		return
+
+	_hud_ch_lbl.text = "CH %d · DAY %d" % [mini(_gs.chapter_idx, 4) + 1, _gs.day]
+	var kmh: int = int(round(_gs.pace * 3600.0))
+	var brown: String = " · BROWNOUT" if _gs.is_brownout() else ""
+	_hud_stats_lbl.text = "%.1f km · %d km/h · %s %d°C · %d km/h%s" % [_gs.distance, kmh, _gs.weather_state.get("label", "Snow"), int(_gs.weather_state.get("temp_c", -30)), int(_gs.weather_state.get("wind_kmh", 40)), brown]
+	_pause_btn.text = ">" if _gs.paused else "II"
+	_mute_btn.text = "MUTE" if _sound.muted else "SND"
+	_sandbox_btn.text = "SBX ON" if _gs.sandbox else "SBX OFF"
+	_sandbox_btn.add_theme_stylebox_override("normal", _style(Color(0.08, 0.30, 0.20, 0.72) if _gs.sandbox else Color(0, 0, 0, 0.4), C_EMERALD if _gs.sandbox else Color(1, 1, 1, 0.18), 1, 6, 8, 4))
+
+	for th in GameData.THROTTLES:
+		var lbl: String = String(th["label"])
+		var tv: float = float(th["v"])
+		var b: Button = _throttle_btns[lbl]
+		var active: bool = absf(_gs.throttle - tv) < 0.05
+		b.text = ("STOP · %s" % _fmt_clock(_gs.stop_left)) if (tv == 0.0 and active) else lbl
+		var bg: Color = (C_RED if tv == 0.0 else C_AMBER) if active else Color(0, 0, 0, 0.45)
+		b.add_theme_stylebox_override("normal", _style(bg, bg if active else Color(1, 1, 1, 0.15), 1, 6, 7, 3))
+		b.add_theme_color_override("font_color", Color.WHITE if (active and tv == 0.0) else (C_INK if active else C_MUTED))
+
+	var bh: Dictionary = _gs.get_biome_hud()
+	_continent_btn.text = "%s %s" % [bh["icon"], bh["label"]]
+	var thd: Dictionary = _track.get_track_hud()
+	_track_btn.text = "%s %s" % [thd["icon"], thd["label"]]
+
+	var cm_map := {"follow": "3RD PERSON", "exterior": "EXTERIOR 3D", "cutaway": "3D CUTAWAY", "fulltrain": "FULL TRAIN"}
+	_camera_btn.text = "CAM: %s" % cm_map.get(_player.camera_mode, "3RD PERSON")
+
+	var short_res := {"food": "FOD", "water": "WTR", "heat": "HT", "medicine": "MED", "parts": "PRT", "morale": "MOR", "order": "ORD"}
+	for rk in GameData.RES_KEYS:
+		var v: float = float(_gs.res[rk])
+		var danger: bool = v < 25.0
+		(_res_lbls[rk] as Label).text = "%s %d" % [short_res[rk], int(round(v))]
+		(_res_lbls[rk] as Label).add_theme_color_override("font_color", C_RED if danger else C_PAPER)
+		(_res_panels[rk] as PanelContainer).add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), C_RED if danger else Color(1, 1, 1, 0.15), 1, 10, 6, 2))
+
+	_health_lbl.text = "HP %d" % int(round(_gs.health))
+	_health_lbl.add_theme_color_override("font_color", C_RED if _gs.health < 25.0 else (C_AMBER if _gs.health < 60.0 else C_PAPER))
+
+	var ci_ch: int = mini(_gs.chapter_idx, GameData.CHAPTERS.size() - 1)
+	var objs: Array = GameData.CHAPTERS[ci_ch]["objectives"]
+	var done_cnt: int = 0
+	var next_lbl: String = ""
+	for o in objs:
+		if _gs.check_objective(String(o["id"])):
+			done_cnt += 1
+		elif next_lbl == "":
+			next_lbl = String(o["label"])
+	_cmd_btn.text = "CMD %d/%d" % [done_cnt, objs.size()]
+	_obj_btn.visible = (_gs.phase == "objectives" and next_lbl != "")
+	if _obj_btn.visible:
+		_obj_btn.text = "%d/%d · %s" % [done_cnt, objs.size(), next_lbl]
+
+	_turb_banner.visible = (_gs.turb_severity != "none")
+	if _turb_banner.visible:
+		var sev_t: bool = (_gs.turb_severity == "severe")
+		_turb_banner.add_theme_stylebox_override("panel", _style(Color(0.22, 0.04, 0.04, 0.92) if sev_t else Color(0.14, 0.09, 0.03, 0.88), C_RED if sev_t else C_AMBER, 1, 6, 14, 6))
+		_turb_lbl.text = "%s · %s · %ds" % ["[!] SEVERE TURBULENCE — EMERGENCY STOP" if sev_t else "[!] MILD TURBULENCE", _gs.turb_cause_label, int(ceil(_gs.turb_time_left))]
+
+	_stop_badge.visible = (_gs.throttle == 0.0 and _gs.over_reason == "")
+	if _stop_badge.visible:
+		_stop_lbl.text = ("STOPPED · SAFE · AUTO %s" % _fmt_clock(_gs.stop_left)) if _gs.sandbox else ("FREEZING -10%%/m · HP %d · AUTO %s" % [int(round(_gs.health)), _fmt_clock(_gs.stop_left)])
+
+	var cur_car: int = _gs.get_player_car_idx()
+	for i in range(_car_bar_btns.size()):
+		var c: Dictionary = _gs.carriages[i]
+		var b: Button = _car_bar_btns[i]
+		var sel: bool = (i == cur_car)
+		b.add_theme_stylebox_override("normal", _style(Color("#241b0e") if sel else Color(0, 0, 0, 0.62), C_AMBER if sel else Color(1, 1, 1, 0.14), 1, 5, 4, 2))
+		var cond: float = float(c["condition"])
+		_car_bar_bars[i].color = C_GREEN if cond > 55.0 else (C_AMBER if cond > 30.0 else C_RED)
+		_car_bar_bars[i].anchor_right = 0.08 + 0.84 * clampf(cond / 100.0, 0.0, 1.0)
+
+	if _drawer_open and _dirty_drawer:
+		_rebuild_drawer_content()
+
+	# Game Over / Ending Modal
+	_over_overlay.visible = (_gs.over_reason != "")
+	if _over_overlay.visible:
+		_over_kicker.text = "ENDING" if _gs.ending_title != "" else "THE MERIDIAN FALLS SILENT"
+		_over_title.text = _gs.ending_title if _gs.ending_title != "" else "The Broken Meridian"
+		_over_body.text = ("After %d days and %.0f km, %d people arrive at a future you chose." % [_gs.day, _gs.distance, int(round(_gs.pop))]) if _gs.ending_title != "" else _gs.over_reason
+		_over_stats.text = "%.1f km · %d survivors · Day %d" % [_gs.distance, int(round(_gs.pop)), _gs.day]
