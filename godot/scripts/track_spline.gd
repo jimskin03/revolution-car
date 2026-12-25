@@ -3,9 +3,9 @@ extends RefCounted
 
 const SECTOR_LEN: float = 240.0
 const TRACK_CYCLE_LEN: float = SECTOR_LEN * 6.0 # 1440m repeating loop
-const U_MIN: float = -210.0
-const U_MAX: float = 330.0
-const SAMPLE_COUNT: int = 261
+const U_MIN: float = -320.0
+const U_MAX: float = 520.0
+const SAMPLE_COUNT: int = 421
 const DU: float = (U_MAX - U_MIN) / float(SAMPLE_COUNT - 1)
 const U_REF: float = GameData.TRAIN_TOTAL_LEN * 0.5 # 90m
 

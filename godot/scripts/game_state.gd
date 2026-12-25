@@ -10,8 +10,8 @@ signal sfx_requested(name: String)
 signal weather_changed(weather_id: String)
 signal carriage_jump_requested(car_idx: int)
 
-const SEG_KM: float = 7.5
-const FADE_KM: float = 0.85
+const SEG_KM: float = 22.0
+const FADE_KM: float = 2.2
 
 # Core game state
 var started: bool = false
@@ -107,6 +107,7 @@ var current_sector_label: String = "Mountain Ledge"
 
 var _prev_brownout: bool = false
 var _last_car_idx: int = -1
+var _prev_revolution: int = 1
 
 
 func _ready() -> void:
@@ -205,6 +206,7 @@ func reset_state(start_immediately: bool) -> void:
 	_last_biome_blend = _compute_biome_blend(0.0)
 	_prev_brownout = false
 	_last_car_idx = get_player_car_idx()
+	_prev_revolution = 1
 
 	log_entries.clear()
 	say("Day 1 — You take command of the Meridian.")
@@ -817,6 +819,11 @@ func tick(dt: float) -> void:
 
 	# Continent biome sync & transition
 	_last_biome_blend = _compute_biome_blend(distance)
+	var cur_rev: int = get_revolution()
+	var rev_completed: int = 0
+	if cur_rev > _prev_revolution:
+		rev_completed = _prev_revolution
+		_prev_revolution = cur_rev
 	var b_id: String = _last_biome_blend["id"]
 	if b_id != _prev_biome_id:
 		_prev_biome_id = b_id
@@ -833,7 +840,14 @@ func tick(dt: float) -> void:
 			"landmark": cont["landmark_name"],
 			"tagline": cont["landmark_tagline"],
 		})
-		say("Entering %s — Landmark: %s (%s, %d°C)." % [cont["name"], cont["landmark_name"], weather_state["label"], int(weather_state["temp_c"])])
+		if rev_completed > 0:
+			sfx_requested.emit("horn")
+			say("Rev %d complete! Entering Rev %d — %s (%s, %d°C)." % [rev_completed, cur_rev, cont["name"], weather_state["label"], int(weather_state["temp_c"])])
+		else:
+			say("Entering %s — Landmark: %s (%s, %d°C)." % [cont["name"], cont["landmark_name"], weather_state["label"], int(weather_state["temp_c"])])
+	elif rev_completed > 0:
+		sfx_requested.emit("horn")
+		say("Global Revolution %d complete — all 7 continents crossed! Entering Revolution %d." % [rev_completed, cur_rev])
 
 	# Dynamic continent-aware weather changes
 	weather_t -= dt
@@ -905,7 +919,7 @@ func tick(dt: float) -> void:
 	var mild_drag: float = (1.0 - 0.14 * turb_intensity) if turb_severity == "mild" else 1.0
 	pace = (0.075 + 0.115 * loco_eff) * (1.7 if speed_boost > 0.0 else 1.0) * float(weather_state.get("speed_mult", 1.0)) * (1.0 + 0.12 * up.call("loco", 1)) * throttle_cur * mild_drag
 	distance += pace * dt
-	day = 1 + int(floor(distance / 6.0))
+	day = 1 + int(floor(distance / 17.6))
 	if speed_boost > 0.0:
 		speed_boost = maxf(0.0, speed_boost - dt)
 
@@ -1163,6 +1177,12 @@ func get_log_live_telemetry(log_id: String) -> String:
 				bh["label"], current_sector_label, int(weather_state.get("wind_kmh", 40)), distance
 			]
 	return ""
+
+
+func get_revolution() -> int:
+	var loop_len: float = SEG_KM * float(GameData.CONTINENT_ORDER.size())
+	var d: float = maxf(0.0, distance) + _biome_manual_shift
+	return int(floor(d / loop_len)) + 1
 
 
 func get_biome_blend() -> Dictionary:
