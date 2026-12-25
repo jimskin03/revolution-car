@@ -11,6 +11,7 @@ import trainImg from "./assets/train-ref.png";
 import { sound } from "./sound";
 import { cycleBiome, getBiomeHud } from "./biomes";
 import { CONTINENTS, type WeatherId } from "./game3d/continents";
+import { cycleTrackSegment, getTrackHud } from "./game3d/trackSpline";
 import {
   generateDynamicEvent,
   rollDynamicWeather,
@@ -1117,6 +1118,13 @@ export default function App(){
       if(k==="tab"){ sound.play("drawer"); drawerToggleRef.current(); return; }
       if(k==="p"){ sound.play("drawer"); openPassengersRef.current(); return; }
       if(k==="b"){ sound.play("biome"); cycleBiome(); setTick(t=>t+1); return; }
+      if(k==="t"){
+        sound.play("biome");
+        const next=cycleTrackSegment();
+        setFlash(`${next.icon} ${next.label} — ${next.tagline}`);
+        setTick(t=>t+1);
+        return;
+      }
       if(k==="+"||k==="="){ sound.play("camera"); scene3dRef.current?.zoomIn(); return; }
       if(k==="-"||k==="_"){ sound.play("camera"); scene3dRef.current?.zoomOut(); return; }
       if(k==="v"){
@@ -2184,6 +2192,21 @@ export default function App(){
               <span aria-hidden>{bh.icon}</span>
               <span className="whitespace-nowrap font-semibold text-[#ffd9a0]">{bh.label}</span>
               <span className="hidden md:inline whitespace-nowrap text-[var(--muted)]">· {bh.landmarkName}</span>
+            </button>
+          );})()}
+          {(()=>{const th=getTrackHud();const gradeTxt=th.gradeDeg>=2?`+${th.gradeDeg}°`:th.gradeDeg<=-2?`${th.gradeDeg}°`:th.curveDeg!==0&&Math.abs(th.curveDeg)>=18?`${th.curveDeg>0?"↱":"↰"}${Math.abs(th.curveDeg)}°`:"";return (
+            <button data-testid="hud-track"
+              onClick={()=>{
+                sound.play("biome");
+                const next=cycleTrackSegment();
+                setFlash(`${next.icon} ${next.label} — ${next.tagline}`);
+                setTick(t=>t+1);
+              }}
+              title={`${th.label} — ${th.tagline}. Click or press T to jump to the next rail sector.`}
+              className="flex items-center gap-1 rounded-full border border-white/15 bg-black/55 px-2 py-0.5 font-mono2 text-[10px] text-[#dbe6ee] backdrop-blur hover:border-[var(--amber)]">
+              <span aria-hidden>{th.icon}</span>
+              <span className="whitespace-nowrap font-semibold text-[#ff9f78]">{th.label}</span>
+              {gradeTxt && <span className="whitespace-nowrap text-[var(--muted)] tabular-nums">{gradeTxt}</span>}
             </button>
           );})()}
           <button type="button" data-testid="hud-camera"

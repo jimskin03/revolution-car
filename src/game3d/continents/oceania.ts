@@ -1007,14 +1007,14 @@ export const oceaniaContinent: ContinentModule = {
     auroraBase: 0.14,
     starsVisible: true,
     sky: {
-      top: [14, 34, 54], // deep Pacific twilight teal-blue
-      mid: [104, 72, 86], // terracotta-mauve twilight transition
-      horizon: [228, 138, 108], // warm sunset rust-coral & peach horizon
-      haze: [158, 178, 192], // crisp sea-frost haze
+      top: [22, 8, 12],
+      mid: [96, 32, 22],
+      horizon: [232, 98, 44],
+      haze: [94, 38, 28],
       ground: [
-        [46, 58, 70], // dark frosted harbor slate
-        [88, 62, 54], // weathered basalt-ochre edge
-        [144, 76, 52], // rust-red outback ochre
+        [72, 34, 28],
+        [52, 26, 22],
+        [34, 18, 16],
       ],
     },
     baseTempC: [-30, -14],

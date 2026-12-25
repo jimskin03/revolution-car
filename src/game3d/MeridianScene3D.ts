@@ -3,6 +3,7 @@ import { CharactersManager3D } from "./characters3d";
 import { loadColabManifest } from "./colabRegistry";
 import { getLocoObjectWorldPos } from "./locoInterior3d";
 import { preloadAllItemProps } from "./propsLoader";
+import { TrackSpline } from "./trackSpline";
 import { Train3D } from "./train3d";
 import {
   CAR_HALF_W,
@@ -45,6 +46,7 @@ export class MeridianScene3D {
   private world: World3D;
   private train: Train3D;
   private chars: CharactersManager3D;
+  private track = new TrackSpline();
   private callbacks: MeridianSceneCallbacks;
 
   private mode: CameraMode = "follow";
@@ -69,6 +71,10 @@ export class MeridianScene3D {
   private tmpLantern = new THREE.Vector3();
   private tmpAnchor = new THREE.Vector3();
   private tmpLadder = new THREE.Vector3();
+  private tmpFloorLocal = new THREE.Vector3();
+  private tmpPlayerWorld = new THREE.Vector3();
+  private tmpWorldTarget = new THREE.Vector3();
+  private tmpWorldCam = new THREE.Vector3();
 
   constructor(
     container: HTMLElement,
@@ -85,11 +91,11 @@ export class MeridianScene3D {
     preloadAllItemProps();
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x162230);
+    this.scene.background = new THREE.Color(0x281416);
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.12, 1100);
+    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.12, 1200);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -110,9 +116,10 @@ export class MeridianScene3D {
     container.appendChild(canvas);
 
     // 2 global lights (leaves 6 of 8 budget for Train3D interior pool + lantern)
-    const hemi = new THREE.HemisphereLight(0xb6d2e8, 0x3b2c1d, 0.94);
-    const dir = new THREE.DirectionalLight(0xffe7c2, 1.12);
-    dir.position.set(60, 82, 56);
+    // Moody apocalyptic ash-slate sky / ember ground bounce + warm amber-crimson key sun
+    const hemi = new THREE.HemisphereLight(0xa89298, 0x4c2418, 0.92);
+    const dir = new THREE.DirectionalLight(0xffb87e, 1.18);
+    dir.position.set(60, 74, 56);
     this.scene.add(hemi, dir);
 
     this.world = new World3D(this.scene);
@@ -276,10 +283,14 @@ export class MeridianScene3D {
         : undefined) ?? hits.find((h) => h.object.userData?.clickKind === "floor");
 
     if (floorHit) {
+      const hitCarIdx = typeof floorHit.object.userData.carIdx === "number"
+        ? floorHit.object.userData.carIdx
+        : Math.max(0, Math.min(9, Math.floor(floorHit.point.x / CAR_LEN)));
+      this.track.worldToLocalAt(floorHit.point, hitCarIdx, this.tmpFloorLocal);
       this.callbacks.onSceneClick({
         kind: "floor",
-        worldX: floorHit.point.x,
-        worldZ: floorHit.point.z,
+        worldX: this.tmpFloorLocal.x,
+        worldZ: this.tmpFloorLocal.z,
         floor: floorHit.object.userData.floor as 0 | 1,
       });
     }
@@ -380,35 +391,37 @@ export class MeridianScene3D {
 
   private updateCamera(s: SceneSnapshot, dt: number, t: number): void {
     if (!s.started) {
-      // Title screen cinematic sweep beside the monumental Snowpiercer locomotive & train
-      const focusX = 148 + Math.sin(t * 0.14) * 34;
-      const cx = focusX + Math.cos(t * 0.16) * 24;
-      const cz = 28 + Math.sin(t * 0.2) * 5;
-      const cy = 9.5 + Math.sin(t * 0.15) * 2.2;
+      // Title screen cinematic sweep beside the curving, climbing Snowpiercer against the apocalyptic skyline
+      const focusX = 112 + Math.sin(t * 0.14) * 34;
+      this.track.localToWorld(focusX, 4.5, 0, this.tmpWorldTarget);
+      const orbitA = t * 0.12;
+      const cx = this.tmpWorldTarget.x + Math.cos(orbitA) * 38;
+      const cz = this.tmpWorldTarget.z + 44 + Math.sin(t * 0.18) * 8;
+      const cy = this.tmpWorldTarget.y + 13 + Math.sin(t * 0.15) * 4;
       this.camera.position.set(cx, cy, cz);
-      this.camera.lookAt(focusX - 4, 4.0, 0);
+      this.camera.lookAt(this.tmpWorldTarget);
       return;
     }
 
     this.camDist += (this.targetCamDist - this.camDist) * (1 - Math.exp(-dt * 12));
 
     if (this.mode === "fulltrain") {
-      const desiredTarget = new THREE.Vector3(TRAIN_TOTAL_LEN * 0.5, ROOF_Y * 0.50, 0);
+      this.track.localToWorld(TRAIN_TOTAL_LEN * 0.5, ROOF_Y * 0.50, 0, this.tmpWorldTarget);
       const fwdX = Math.cos(this.camYaw);
       const fwdZ = Math.sin(this.camYaw);
       const horDist = Math.cos(this.camPitch) * this.camDist;
       const desiredCam = new THREE.Vector3(
-        desiredTarget.x - fwdX * horDist,
-        desiredTarget.y + Math.sin(this.camPitch) * this.camDist + 3.0,
-        desiredTarget.z - fwdZ * horDist
+        this.tmpWorldTarget.x - fwdX * horDist,
+        this.tmpWorldTarget.y + Math.sin(this.camPitch) * this.camDist + 4.0,
+        this.tmpWorldTarget.z - fwdZ * horDist
       );
       if (!this.camInitialized) {
-        this.smoothTarget.copy(desiredTarget);
+        this.smoothTarget.copy(this.tmpWorldTarget);
         this.smoothCamPos.copy(desiredCam);
         this.camInitialized = true;
       } else {
         const k = Math.min(1, dt * 7);
-        this.smoothTarget.lerp(desiredTarget, k);
+        this.smoothTarget.lerp(this.tmpWorldTarget, k);
         this.smoothCamPos.lerp(desiredCam, k);
       }
       this.camera.position.copy(this.smoothCamPos);
@@ -489,14 +502,18 @@ export class MeridianScene3D {
       desiredCam.x = Math.max(0.45, Math.min(CAR_LEN * 10 - 2.9, desiredCam.x));
     }
 
+    // Transform train-local clamped target & camera into curved 3D rail world space
+    this.track.localToWorld(desiredTarget.x, desiredTarget.y, desiredTarget.z, this.tmpWorldTarget);
+    this.track.localToWorld(desiredCam.x, desiredCam.y, desiredCam.z, this.tmpWorldCam);
+
     if (!this.camInitialized) {
-      this.smoothTarget.copy(desiredTarget);
-      this.smoothCamPos.copy(desiredCam);
+      this.smoothTarget.copy(this.tmpWorldTarget);
+      this.smoothCamPos.copy(this.tmpWorldCam);
       this.camInitialized = true;
     } else {
       const k = 1 - Math.exp(-dt * 10);
-      this.smoothTarget.lerp(desiredTarget, k);
-      this.smoothCamPos.lerp(desiredCam, k);
+      this.smoothTarget.lerp(this.tmpWorldTarget, k);
+      this.smoothCamPos.lerp(this.tmpWorldCam, k);
     }
 
     this.camera.position.copy(this.smoothCamPos);
@@ -518,16 +535,19 @@ export class MeridianScene3D {
   renderFrame(s: SceneSnapshot, dt: number): PromptAnchor3D {
     this.lastSnap = s;
     const t = performance.now() / 1000;
+    const scrollM = s.distance * 48 + (s.started ? 0 : t * 4.2);
+
+    this.track.update(scrollM);
 
     const hideInterior = this.mode === "fulltrain" || !s.started;
     this.chars.group.visible = !hideInterior;
     if (!hideInterior) {
-      this.chars.update(s, dt, t);
+      this.chars.update(s, dt, t, this.track);
     }
     this.updateCamera(s, dt, t);
     this.chars.getHeroLanternWorldPos(this.tmpLantern);
-    this.train.update(s, dt, t, this.camera.position, this.tmpLantern, this.mode);
-    this.world.update(s, dt, t, this.camera.position, this.mode);
+    this.train.update(s, dt, t, this.camera.position, this.tmpLantern, this.mode, this.track);
+    this.world.update(s, dt, t, this.camera.position, this.mode, this.track);
 
     this.renderer.render(this.scene, this.camera);
 
@@ -536,16 +556,20 @@ export class MeridianScene3D {
       return { x: 0, y: 0, visible: false, ladderX: 0, ladderY: 0, ladderVisible: false };
     }
     const npcPos = s.nearNpcId ? this.chars.getNpcWorldPos(s.nearNpcId) : null;
-    const locoPos = s.nearLocoObjId ? getLocoObjectWorldPos(s.nearLocoObjId, 9) : null;
+    const locoLocalPos = s.nearLocoObjId ? getLocoObjectWorldPos(s.nearLocoObjId, 9) : null;
     const pwx = simToWorldX(s.playerX);
-    const dNpc = npcPos ? Math.hypot(npcPos.x - pwx, npcPos.z - s.playerZ) : Infinity;
-    const dLoco = locoPos ? Math.hypot(locoPos.x - pwx, locoPos.z - s.playerZ) : Infinity;
-    if (locoPos && dLoco <= dNpc) {
-      this.tmpAnchor.set(locoPos.x, locoPos.y, locoPos.z);
+    this.track.localToWorld(pwx, deckBaseY(s.floor), s.playerZ, this.tmpPlayerWorld);
+    const locoWorldPos = locoLocalPos
+      ? this.track.localToWorld(locoLocalPos.x, locoLocalPos.y, locoLocalPos.z, new THREE.Vector3())
+      : null;
+    const dNpc = npcPos ? npcPos.distanceTo(this.tmpPlayerWorld) : Infinity;
+    const dLoco = locoWorldPos ? locoWorldPos.distanceTo(this.tmpPlayerWorld) : Infinity;
+    if (locoWorldPos && dLoco <= dNpc) {
+      this.tmpAnchor.copy(locoWorldPos);
     } else if (npcPos) {
       this.tmpAnchor.set(npcPos.x, npcPos.y + 2.12, npcPos.z);
     } else {
-      this.tmpAnchor.set(pwx, deckBaseY(s.floor) + 2.08, s.playerZ);
+      this.track.localToWorld(pwx, deckBaseY(s.floor) + 2.08, s.playerZ, this.tmpAnchor);
     }
     const main = this.projectPoint(this.tmpAnchor);
 
@@ -554,7 +578,7 @@ export class MeridianScene3D {
       !s.climb && Math.abs(simToWorldX(s.playerX) - lwx) < 1.65 && Math.abs(s.playerZ - LADDER_Z) < 1.6;
     let ladder = { x: 0, y: 0, visible: false };
     if (nearLadder) {
-      this.tmpLadder.set(lwx, (s.floor === 0 ? LOWER_Y : UPPER_Y) + 1.85, LADDER_Z + 0.15);
+      this.track.localToWorld(lwx, (s.floor === 0 ? LOWER_Y : UPPER_Y) + 1.85, LADDER_Z + 0.15, this.tmpLadder);
       ladder = this.projectPoint(this.tmpLadder);
     }
 

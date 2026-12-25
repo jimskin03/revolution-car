@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 import { loadColabCharacter } from "./colabRegistry";
+import type { TrackSpline } from "./trackSpline";
 import {
   CAR_LEN,
   LADDER_Z,
@@ -1086,11 +1087,15 @@ export class CharactersManager3D {
 
   getNpcWorldPos(id: string): THREE.Vector3 | null {
     const r = this.npcRigs.get(id);
-    return r ? r.root.position.clone() : null;
+    if (!r) return null;
+    r.root.updateWorldMatrix(true, false);
+    const out = new THREE.Vector3();
+    return r.root.getWorldPosition(out);
   }
 
   getHeroLanternWorldPos(out: THREE.Vector3): THREE.Vector3 {
     if (this.hero.lanternPivot) {
+      this.hero.root.updateWorldMatrix(true, true);
       this.hero.lanternPivot.getWorldPosition(out);
     } else {
       out.copy(this.hero.root.position).add(new THREE.Vector3(0, 1.2, 0));
@@ -1098,7 +1103,7 @@ export class CharactersManager3D {
     return out;
   }
 
-  update(s: SceneSnapshot, dt: number, t: number): void {
+  update(s: SceneSnapshot, dt: number, t: number, track?: TrackSpline): void {
     const px = simToWorldX(s.playerX);
     const pz = s.playerZ;
     let py = deckBaseY(s.floor);
@@ -1108,10 +1113,18 @@ export class CharactersManager3D {
           ? 2 * s.climb.t * s.climb.t
           : 1 - Math.pow(-2 * s.climb.t + 2, 2) / 2;
       py = deckBaseY(s.climb.from) + (deckBaseY(s.climb.to) - deckBaseY(s.climb.from)) * e;
-      this.hero.root.position.set(simToWorldX(s.climb.x), py, LADDER_Z + 0.36);
+      if (track) {
+        track.placeObjectOnTrain(this.hero.root, simToWorldX(s.climb.x), py, LADDER_Z + 0.36, 0);
+      } else {
+        this.hero.root.position.set(simToWorldX(s.climb.x), py, LADDER_Z + 0.36);
+      }
       this.hero.body.rotation.y = Math.PI / 2;
     } else {
-      this.hero.root.position.set(px, py, pz);
+      if (track) {
+        track.placeObjectOnTrain(this.hero.root, px, py, pz, 0);
+      } else {
+        this.hero.root.position.set(px, py, pz);
+      }
       this.hero.body.rotation.y = -s.playerYaw;
     }
     this.hero.root.visible = s.started;
@@ -1135,7 +1148,11 @@ export class CharactersManager3D {
         slot.age = 0;
         const fx = Math.cos(s.playerYaw);
         const fz = Math.sin(s.playerYaw);
-        slot.mesh.position.set(px + fx * 0.22, py + 1.58, pz + fz * 0.22);
+        if (track) {
+          track.localToWorld(px + fx * 0.22, py + 1.58, pz + fz * 0.22, slot.mesh.position);
+        } else {
+          slot.mesh.position.set(px + fx * 0.22, py + 1.58, pz + fz * 0.22);
+        }
         slot.vx = fx * 0.28;
         slot.vy = 0.26;
         slot.vz = fz * 0.28;
@@ -1163,7 +1180,11 @@ export class CharactersManager3D {
       if (!rig) continue;
       const nx = simToWorldX(n.x);
       const ny = deckBaseY(n.floor);
-      rig.root.position.set(nx, ny, n.z);
+      if (track) {
+        track.placeObjectOnTrain(rig.root, nx, ny, n.z, 0);
+      } else {
+        rig.root.position.set(nx, ny, n.z);
+      }
 
       const dx = px - nx;
       const dz = pz - n.z;
@@ -1209,7 +1230,11 @@ export class CharactersManager3D {
       const wy = c.spec.floor === 1 ? UPPER_Y : LOWER_Y;
       const lwx = ladderWorldX(c.carIdx);
       const lz = Math.abs(wx - lwx) < 1.2 && Math.abs(c.laneZ - LADDER_Z) < 1.1 ? 1.48 : c.laneZ;
-      c.rig.root.position.set(wx, wy, lz);
+      if (track) {
+        track.placeObjectOnTrain(c.rig.root, wx, wy, lz, 0);
+      } else {
+        c.rig.root.position.set(wx, wy, lz);
+      }
       c.rig.body.rotation.y = vel >= 0 ? 0 : Math.PI;
       const moving = Math.abs(vel) > 0.22;
       if (c.rig.colabApplied) {

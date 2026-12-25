@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { loadColabCarriage } from "./colabRegistry";
 import { LocoInterior3D } from "./locoInterior3d";
 import { attachGlbProp } from "./propsLoader";
+import type { TrackSample, TrackSpline } from "./trackSpline";
 import {
   CAR_HALF_W,
   CAR_LEN,
@@ -31,6 +32,7 @@ interface DoorPair {
 interface CarriageRig {
   index: number;
   id: string;
+  pivotGroup: THREE.Group;
   group: THREE.Group;
   interiorGroup: THREE.Group;
   extSealGroup: THREE.Group;
@@ -227,6 +229,27 @@ export class Train3D {
   private onDoorEvent?: (open: boolean) => void;
   private carCount = 10;
   private crestMat: THREE.MeshBasicMaterial;
+  private tmpVec = new THREE.Vector3();
+  private tmpCamLocal = new THREE.Vector3();
+  private tmpSample: TrackSample = {
+    u: 0,
+    pos: new THREE.Vector3(),
+    tangent: new THREE.Vector3(1, 0, 0),
+    right: new THREE.Vector3(0, 0, 1),
+    up: new THREE.Vector3(0, 1, 0),
+    quat: new THREE.Quaternion(),
+    yaw: 0,
+    pitch: 0,
+    bank: 0,
+    curvature: 0,
+    bridgeW: 0,
+    trestleW: 0,
+    tunnelW: 0,
+    cliffSide: 0,
+    cliffHeight: 0,
+    valleyDepth: 0,
+    worldS: 0,
+  };
 
   // Shared obsidian matte-gunmetal Snowpiercer materials (matching reference photo)
   private steelDark = new THREE.MeshStandardMaterial({ color: 0x0b0f14, roughness: 0.44, metalness: 0.80 });
@@ -271,14 +294,14 @@ export class Train3D {
     this.lanternLight = new THREE.PointLight(0xffba5c, 2.9, 13, 1.55);
     scene.add(this.lanternLight);
 
-    // Build all 10 super-gauge Snowpiercer carriages along +X
+    // Build all 10 super-gauge Snowpiercer carriages articulated via pivotGroup around center
     carriages.forEach((c, idx) => {
       const rig = this.buildCarriage(c, idx, carriages.length);
       this.rigs.push(rig);
-      this.group.add(rig.group);
+      this.group.add(rig.pivotGroup);
     });
 
-    // Iconic Snowpiercer long-range volumetric floodlight cones aligned to cyclops pod & V-slash LEDs
+    // Iconic Snowpiercer long-range volumetric floodlight cones parented to the locomotive rig so they curve & pitch!
     const beamGeo = new THREE.ConeGeometry(3.1, 38, 18, 1, true);
     beamGeo.rotateZ(Math.PI / 2);
     const beamMat = new THREE.MeshBasicMaterial({
@@ -299,15 +322,19 @@ export class Train3D {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const locoBase = CAR_LEN * carriages.length;
+    const locoRig = this.rigs[this.rigs.length - 1];
     this.headlightCenter = new THREE.Mesh(centerBeamGeo, centerBeamMat);
-    this.headlightCenter.position.set(locoBase + 25.0, ROOF_Y + 0.10, 0);
+    this.headlightCenter.position.set(CAR_LEN + 25.0, ROOF_Y + 0.10, 0);
     this.headlightCenter.rotation.z = -0.09;
     this.headlightL = new THREE.Mesh(beamGeo, beamMat);
-    this.headlightL.position.set(locoBase + 22.8, 2.55, -1.75);
+    this.headlightL.position.set(CAR_LEN + 22.8, 2.55, -1.75);
     this.headlightR = new THREE.Mesh(beamGeo, beamMat);
-    this.headlightR.position.set(locoBase + 22.8, 2.55, 1.75);
-    this.group.add(this.headlightCenter, this.headlightL, this.headlightR);
+    this.headlightR.position.set(CAR_LEN + 22.8, 2.55, 1.75);
+    if (locoRig) {
+      locoRig.group.add(this.headlightCenter, this.headlightL, this.headlightR);
+    } else {
+      this.group.add(this.headlightCenter, this.headlightL, this.headlightR);
+    }
 
     // Twin locomotive exhaust stack steam plumes
     const puffGeo = new THREE.SphereGeometry(0.75, 8, 6);
@@ -333,8 +360,11 @@ export class Train3D {
   private buildCarriage(c: CarriageSnapshot, idx: number, total: number): CarriageRig {
     const isLoco = c.id === "loco";
     const isRear = idx === 0;
+    const pivotGroup = new THREE.Group();
+    pivotGroup.position.x = (idx + 0.5) * CAR_LEN;
     const group = new THREE.Group();
-    group.position.x = idx * CAR_LEN;
+    group.position.x = -CAR_LEN * 0.5;
+    pivotGroup.add(group);
 
     // Separate interior-only group hidden completely in fulltrain exterior view
     const interiorGroup = new THREE.Group();
@@ -480,19 +510,19 @@ export class Train3D {
       }
     }
 
-    // Full-height corrugated armored inter-carriage bellows
+    // Full-height corrugated armored inter-carriage bellows (widened to seal sharp hairpin bends & grades)
     if (idx < total - 1) {
       const bellowH = ROOF_Y - LOWER_Y - 0.12;
       const bellowMidY = LOWER_Y + bellowH * 0.5;
       const bellowHalfZ = CAR_HALF_W * 0.86;
-      for (const rx of [-0.20, 0.0, 0.20]) {
+      for (const rx of [-0.36, -0.18, 0.0, 0.18, 0.36]) {
         const bTop = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, 0.42, bellowHalfZ * 2 + 0.16),
+          new THREE.BoxGeometry(0.16, 0.44, bellowHalfZ * 2 + 0.18),
           this.bellowsMat
         );
         bTop.position.set(CAR_LEN + rx, ROOF_Y - 0.22, 0);
         const bL = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, bellowH, 0.44),
+          new THREE.BoxGeometry(0.16, bellowH, 0.48),
           this.bellowsMat
         );
         bL.position.set(CAR_LEN + rx, bellowMidY, -bellowHalfZ);
@@ -502,7 +532,7 @@ export class Train3D {
       }
       // Solid opaque seal plate visible ONLY in fulltrain mode to keep interior hidden
       const sealPlate = new THREE.Mesh(
-        new THREE.BoxGeometry(0.46, bellowH + 0.1, bellowHalfZ * 2),
+        new THREE.BoxGeometry(0.88, bellowH + 0.12, bellowHalfZ * 2),
         this.bellowsMat
       );
       sealPlate.position.set(CAR_LEN, bellowMidY, 0);
@@ -1103,6 +1133,7 @@ export class Train3D {
     const rig: CarriageRig = {
       index: idx,
       id: c.id,
+      pivotGroup,
       group,
       interiorGroup,
       extSealGroup,
@@ -1740,7 +1771,8 @@ export class Train3D {
     t: number,
     camPos: THREE.Vector3,
     heroLanternPos: THREE.Vector3,
-    cameraMode: CameraMode = "follow"
+    cameraMode: CameraMode = "follow",
+    track?: TrackSpline
   ): void {
     const px = simToWorldX(s.playerX);
     const brownout = s.totalPower > 16;
@@ -1749,6 +1781,16 @@ export class Train3D {
     const solidExterior = cameraMode === "fulltrain" || !s.started;
     const allowCutaway = cameraMode === "exterior" || cameraMode === "cutaway";
     const isFollowMode = cameraMode === "follow";
+
+    // Articulate every carriage pivot along the 3D curved, pitched, banked rail spline
+    if (track) {
+      for (let i = 0; i < this.rigs.length; i++) {
+        const rig = this.rigs[i];
+        const ts = track.sample(i * CAR_LEN + CAR_LEN * 0.5, this.tmpSample);
+        rig.pivotGroup.position.copy(ts.pos);
+        rig.pivotGroup.quaternion.copy(ts.quat);
+      }
+    }
 
     // Move Commander's lantern light (turned off in solid exterior mode to eliminate light bleed)
     this.lanternLight.position.copy(heroLanternPos);
@@ -1770,7 +1812,12 @@ export class Train3D {
       const cIdx = Math.min(s.carriages.length - 1, Math.max(0, Math.floor(lx / CAR_LEN)));
       const car = s.carriages[cIdx];
       const pl = this.interiorLights[i];
-      pl.position.set(lx, oy, oz);
+      if (track) {
+        track.localToWorld(lx, oy, oz, this.tmpVec);
+        pl.position.copy(this.tmpVec);
+      } else {
+        pl.position.set(lx, oy, oz);
+      }
       if (solidExterior) {
         pl.intensity = 0;
         continue;
@@ -1781,10 +1828,13 @@ export class Train3D {
       pl.intensity = lit ? (1.9 + car.power * 0.65) * flick : 0.25;
     }
 
-    // Smart Cutaway: hide outer wall/roof facing exterior/cutaway cameras, keep sealed solid in fulltrain
-    const camOutsidePosZ = camPos.z > CAR_HALF_W + 0.12;
-    const camOutsideNegZ = camPos.z < -(CAR_HALF_W + 0.12);
-    const camAboveRoof = camPos.y > ROOF_Y + 0.9;
+    // Smart Cutaway: transform camera into active carriage local coordinates so curves never invert cutaway walls
+    const camLocal = track
+      ? track.worldToLocalAt(camPos, activeCar, this.tmpCamLocal)
+      : camPos;
+    const camOutsidePosZ = camLocal.z > CAR_HALF_W + 0.12;
+    const camOutsideNegZ = camLocal.z < -(CAR_HALF_W + 0.12);
+    const camAboveRoof = camLocal.y > ROOF_Y + 0.9;
 
     for (let i = 0; i < this.rigs.length; i++) {
       const rig = this.rigs[i];
@@ -1792,7 +1842,7 @@ export class Train3D {
       if (!c) continue;
 
       const visible = !s.started || !isFollowMode || Math.abs(i - activeCar) <= 2;
-      rig.group.visible = visible;
+      rig.pivotGroup.visible = visible;
       if (!visible) continue;
 
       const lit = c.power > 0;
@@ -1887,17 +1937,26 @@ export class Train3D {
       }
     }
 
-    // Twin exhaust steam plumes trailing back from sleek dorsal exhaust vents (boosted when foghorn blasts!)
+    // Twin exhaust steam plumes trailing back along the curved rail spline from dorsal exhaust vents
     const hornBoost = s.locoHornPullT > 0 ? 1.55 : 1.0;
     const steamDriver = s.started ? s.steamT : t;
-    const baseX = CAR_LEN * this.carCount - 4.4;
+    const baseU = CAR_LEN * this.carCount - 4.4;
     for (const p of this.steamPuffs) {
       const ph = (steamDriver * 0.38 + p.phase) % 1;
-      p.mesh.position.set(
-        baseX - ph * 26.0,
-        ROOF_Y + 0.85 + ph * 6.2 * hornBoost,
-        p.stackOffset + Math.sin(t * 1.4 + p.phase * 12) * 0.85
-      );
+      if (track) {
+        const ts = track.sample(baseU - ph * 26.0, this.tmpSample);
+        this.tmpVec
+          .copy(ts.pos)
+          .addScaledVector(ts.up, ROOF_Y + 0.85 + ph * 6.2 * hornBoost)
+          .addScaledVector(ts.right, p.stackOffset + Math.sin(t * 1.4 + p.phase * 12) * 0.85);
+        p.mesh.position.copy(this.tmpVec);
+      } else {
+        p.mesh.position.set(
+          baseU - ph * 26.0,
+          ROOF_Y + 0.85 + ph * 6.2 * hornBoost,
+          p.stackOffset + Math.sin(t * 1.4 + p.phase * 12) * 0.85
+        );
+      }
       p.mesh.scale.setScalar((0.85 + ph * 3.8) * hornBoost);
       (p.mesh.material as THREE.MeshBasicMaterial).opacity =
         Math.min(0.62, 0.34 * hornBoost) * (1 - ph);

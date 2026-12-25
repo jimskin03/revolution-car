@@ -34,6 +34,12 @@
   ],
   "biomes": [
     "alpine_peak",
+    "apoc_bridge_pylon",
+    "apoc_broken_overpass",
+    "apoc_ruined_skyscraper",
+    "apoc_tunnel_arch",
+    "apoc_volcanic_crag",
+    "apoc_wrecked_ship",
     "ice_spire",
     "landmark_africa",
     "landmark_antarctica",
@@ -45,5 +51,5 @@
     "pine_cluster",
     "ruined_tower"
   ],
-  "biomeVersion": 2
+  "biomeVersion": 3
 }
