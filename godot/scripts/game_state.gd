@@ -78,6 +78,8 @@ var active_event: Dictionary = {}
 var active_event_kind: String = ""
 var event_left: float = 20.0
 var dialogue_npc_id: String = ""
+var active_log_id: String = ""
+var unlocked_logs: Dictionary = {}
 
 # Locomotive interactive state
 var headlight_mode: int = 0 # 0=STD, 1=HIGH, 2=AMBER FOG
@@ -173,6 +175,8 @@ func reset_state(start_immediately: bool) -> void:
 	active_event = {}
 	active_event_kind = ""
 	dialogue_npc_id = ""
+	active_log_id = ""
+	unlocked_logs = {}
 
 	headlight_mode = 0
 	loco_valve_spin_t = 0.0
@@ -335,7 +339,7 @@ func set_throttle(v: float) -> void:
 			stop_left = GameData.STOP_AUTO_RESUME
 		throttle = 0.0
 		sfx_requested.emit("brake")
-		say("Brakes applied — the Meridian glides to a halt. Auto-resume in 5:00.")
+		say("Brakes applied — bogie actuators offline, cryo-seize in 5:00. Rear freezes first.")
 	else:
 		throttle = v
 		resume_throttle = v
@@ -769,7 +773,7 @@ func tick(dt: float) -> void:
 					break
 			apply_event_choice(pick_i)
 
-	if dialogue_npc_id != "":
+	if dialogue_npc_id != "" or active_log_id != "":
 		return
 
 	time_elapsed += dt
@@ -980,7 +984,7 @@ func tick(dt: float) -> void:
 		elif float(res["morale"]) <= 1.0:
 			over_reason = "No one reported for their shift. Then no one reported for anything. A train of 8,000 people, silent."
 		elif health <= 0.0:
-			over_reason = "The Meridian stood still too long. The cold came through the hull, and one by one the people aboard stopped waking."
+			over_reason = "The Meridian stood still too long. Bearings cryo-seized to the rails, ram-condensers choked, and the tail froze first."
 
 	# Story progression
 	if over_reason == "" and active_event.is_empty() and phase == "objectives" and chapter_idx < GameData.CHAPTERS.size():
@@ -1113,6 +1117,52 @@ func _compute_biome_blend(km: float) -> Dictionary:
 		"haze": (cf["haze"] as Color).lerp(ct["haze"] as Color, k),
 		"ground0": (cf["ground"][0] as Color).lerp(ct["ground"][0] as Color, k),
 	}
+
+
+func unlock_engineering_log(log_id: String) -> bool:
+	var entry: Dictionary = GameData.get_engineering_log(log_id)
+	if entry.is_empty():
+		return false
+	var was_new: bool = not bool(unlocked_logs.get(log_id, false))
+	unlocked_logs[log_id] = true
+	if was_new:
+		say("Engineering Log recorded: %s — %s." % [entry["code"], entry["title"]])
+	state_changed.emit()
+	return was_new
+
+
+func get_log_live_telemetry(log_id: String) -> String:
+	var kmh: int = int(round(pace * 3600.0))
+	var temp_c: int = int(weather_state.get("temp_c", -30))
+	var moving: bool = throttle_cur > 0.08
+	match log_id:
+		"bogie_actuators":
+			return "LIVE TELEMETRY · Speed %d km/h · Bogie actuators: %s · Heat %d%% · Rear cond %d%%" % [
+				kmh, "GENERATING" if moving else "OFFLINE (TAIL FREEZING)", int(round(res["heat"])), int(round(get_car("rear")["condition"]))
+			]
+		"cryo_seize":
+			if throttle == 0.0:
+				return "LIVE TELEMETRY · Rail %d°C · CRYO-SEIZE TIMER %s · Hull HP %d%%" % [
+					temp_c, "%d:%02d" % [maxi(0, int(ceil(stop_left))) / 60, maxi(0, int(ceil(stop_left))) % 60], int(round(health))
+				]
+			return "LIVE TELEMETRY · Rail %d°C · Eddy warmers: ACTIVE (%d km/h) · Hull HP %d%%" % [
+				temp_c, kmh, int(round(health))
+			]
+		"ram_condensers":
+			var sink_state: String = "BROWNOUT" if is_brownout() else ("NOMINAL" if moving else "OVERHEAT / THROTTLE DOWN")
+			return "LIVE TELEMETRY · Intake air %d°C · Airflow %d km/h · Condenser: %s · Grid %d/16" % [
+				temp_c, kmh, sink_state, total_power()
+			]
+		"snow_ram_water":
+			return "LIVE TELEMETRY · Ram-intake plows: %s · Water %d%% · Food %d%%" % [
+				"HARVESTING" if moving else "DRY TRENCH", int(round(res["water"])), int(round(res["food"]))
+			]
+		"meridian_chase":
+			var bh: Dictionary = get_biome_hud()
+			return "LIVE TELEMETRY · %s · %s · Wind %d km/h · %.1f km logged" % [
+				bh["label"], current_sector_label, int(weather_state.get("wind_kmh", 40)), distance
+			]
+	return ""
 
 
 func get_biome_blend() -> Dictionary:

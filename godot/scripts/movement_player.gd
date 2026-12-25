@@ -157,8 +157,8 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 		camera.look_at(target_w, Vector3.UP)
 		return
 
-	# Train-local locomotion when not paused/dialogue
-	if not gs.paused and gs.over_reason == "" and gs.dialogue_npc_id == "":
+	# Train-local locomotion when not paused/dialogue/log modal
+	if not gs.paused and gs.over_reason == "" and gs.dialogue_npc_id == "" and gs.active_log_id == "":
 		var fwd_in: float = (1.0 if (Input.is_action_pressed("move_forward") or bool(_touch_keys.get("fwd", false))) else 0.0) - (1.0 if (Input.is_action_pressed("move_back") or bool(_touch_keys.get("back", false))) else 0.0)
 		var right_in: float = (1.0 if (Input.is_action_pressed("move_right") or bool(_touch_keys.get("right", false))) else 0.0) - (1.0 if (Input.is_action_pressed("move_left") or bool(_touch_keys.get("left", false))) else 0.0)
 		var sprinting: bool = Input.is_action_pressed("sprint")

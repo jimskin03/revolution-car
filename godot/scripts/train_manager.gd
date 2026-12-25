@@ -31,6 +31,7 @@ var _interior_glass_mat: StandardMaterial3D
 var _bellows_mat: StandardMaterial3D
 var _brass_mat: StandardMaterial3D
 var _steel_dark_mat: StandardMaterial3D
+var _log_screens: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -261,6 +262,41 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	# Locomotive-specific hero details: spinning Reactor Core + straight Bridge HUD + glass windshield
 	if is_loco:
 		_build_loco_extras(interior_grp, ext_seal)
+
+	# Wall-mounted Engineering Log Terminals for this carriage
+	for entry in GameData.get_car_engineering_logs(cid):
+		var term_y: float = GameData.deck_base_y(int(entry["floor"])) + 1.38
+		var term_pos := Vector3(float(entry["local_x"]), term_y, float(entry["local_z"]))
+		var casing := MeshInstance3D.new()
+		var cb := BoxMesh.new()
+		cb.size = Vector3(0.92, 0.72, 0.16)
+		casing.mesh = cb
+		casing.material_override = _steel_dark_mat
+		casing.position = term_pos
+		interior_grp.add_child(casing)
+
+		var bezel := MeshInstance3D.new()
+		var bzb := BoxMesh.new()
+		bzb.size = Vector3(0.98, 0.08, 0.22)
+		bezel.mesh = bzb
+		bezel.material_override = _brass_mat
+		bezel.position = term_pos + Vector3(0.0, -0.37, 0.04)
+		interior_grp.add_child(bezel)
+
+		var screen := MeshInstance3D.new()
+		var sb := BoxMesh.new()
+		sb.size = Vector3(0.76, 0.50, 0.04)
+		screen.mesh = sb
+		var smat := StandardMaterial3D.new()
+		smat.albedo_color = Color("#1e2a2c")
+		smat.emission_enabled = true
+		smat.emission = Color("#e8a234")
+		smat.emission_energy_multiplier = 1.35
+		smat.roughness = 0.2
+		screen.material_override = smat
+		screen.position = term_pos + Vector3(0.0, 0.02, 0.08)
+		interior_grp.add_child(screen)
+		_log_screens.append({"id": String(entry["id"]), "mat": smat, "phase": float(idx) * 1.1 + float(entry["floor"]) * 2.0})
 
 	# Carriage ceiling lamp strip (emissive glow bar inside each deck)
 	var lamp_mat := StandardMaterial3D.new()
@@ -586,6 +622,14 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		_reactor_ring_b.rotation = Vector3(0.0, -t * 1.4, t * 0.8)
 	if _reactor_core_mat != null:
 		_reactor_core_mat.emission_energy_multiplier = 2.0 + sin(t * 3.5) * 0.7
+
+	# Pulse diegetic Engineering Log terminals (amber unread -> emerald-teal recorded)
+	for ls in _log_screens:
+		var lmat_s: StandardMaterial3D = ls["mat"]
+		var unlocked: bool = bool(gs.unlocked_logs.get(String(ls["id"]), false))
+		var pulse: float = 0.5 + 0.5 * sin(t * (1.8 if unlocked else 3.2) + float(ls["phase"]))
+		lmat_s.emission = Color("#54d8a6") if unlocked else Color("#f0a438")
+		lmat_s.emission_energy_multiplier = (0.85 + pulse * 0.45) if unlocked else (1.15 + pulse * 0.95)
 
 	# Sliding gangway doors
 	for d in _doors:
