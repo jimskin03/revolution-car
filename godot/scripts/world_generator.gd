@@ -6,21 +6,85 @@ extends Node3D
 # viaducts, avalanche tunnels, buried frozen ruins, 7 continent landmarks,
 # fog-swallowed panorama cylinders, and window-visible turbulence VFX.
 
-const RIBBON_SEGS: int = 110
-const RIBBON_U_MIN: float = -180.0
-const RIBBON_U_MAX: float = 300.0
-const TERRAIN_SEGS_U: int = 64
-const TERRAIN_SEGS_Z: int = 8
+const RIBBON_SEGS: int = 156
+const RIBBON_U_MIN: float = -300.0
+const RIBBON_U_MAX: float = 480.0
+const TERRAIN_SEGS_U: int = 96
+const TERRAIN_SEGS_Z: int = 12
+const TERRAIN_HALF_W: float = 420.0
 
-const SLEEPER_COUNT: int = 210
-const PIER_COUNT: int = 30
-const CATENARY_COUNT: int = 26
-const RETAINING_COUNT: int = 26
-const PYLON_COUNT: int = 5
-const TUNNEL_ARCH_COUNT: int = 12
-const GANTRY_COUNT: int = 6
-const MID_RUIN_COUNT: int = 20
-const MID_SPAN_X: float = 500.0
+const SLEEPER_COUNT: int = 340
+const PIER_COUNT: int = 36
+const CATENARY_COUNT: int = 44
+const RETAINING_COUNT: int = 48
+const PYLON_COUNT: int = 8
+const TUNNEL_ARCH_COUNT: int = 18
+const GANTRY_COUNT: int = 10
+const PROP_SPAN_X: float = 780.0
+const PROPS_PER_CONTINENT: int = 120
+
+const CONTINENT_PROP_POOLS: Dictionary = {
+	"europe": [
+		"cc0_building_a", "cc0_building_b", "cc0_building_c", "cc0_gothic_tower",
+		"cc0_castle_base", "cc0_stone_arch_bridge", "cc0_bridge_stone", "cc0_snow_pine_a",
+		"cc0_snow_pine_b", "cc0_ruined_column", "cc0_pylon_light", "cc0_snow_bunker",
+		"cc0_abandoned_carriage", "cc0_broken_track",
+	],
+	"asia": [
+		"cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_skyscraper_c", "cc0_crane",
+		"cc0_gothic_tower", "cc0_mesa_tall", "cc0_cliff_large", "cc0_cargo_ship_a",
+		"cc0_container_a", "cc0_container_b", "cc0_pine_tall", "cc0_snow_pine_a",
+		"cc0_pylon_light",
+	],
+	"africa": [
+		"cc0_obelisk", "cc0_ruined_column", "cc0_silo_large", "cc0_silo_small",
+		"cc0_water_tower", "cc0_acacia_dead", "cc0_mesa_tall", "cc0_red_rock",
+		"cc0_cliff_large", "cc0_factory_a", "cc0_crane",
+	],
+	"north_america": [
+		"cc0_house_a", "cc0_house_b", "cc0_house_c", "cc0_road_bridge",
+		"cc0_bridge_pillar", "cc0_highway_sign", "cc0_pylon_light", "cc0_pine_tall",
+		"cc0_snow_pine_b", "cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_silo_large",
+		"cc0_water_tower", "cc0_factory_a", "cc0_abandoned_carriage",
+	],
+	"south_america": [
+		"cc0_mesa_tall", "cc0_cliff_large", "cc0_terrace_steps", "cc0_tree_skeleton",
+		"cc0_palm_tall", "cc0_bridge_stone", "cc0_stone_arch_bridge", "cc0_road_bridge",
+		"cc0_ruined_column", "cc0_snow_pine_a",
+	],
+	"oceania": [
+		"cc0_cargo_ship_a", "cc0_cargo_ship_b", "cc0_shipwreck", "cc0_harbour_dock",
+		"cc0_container_a", "cc0_container_b", "cc0_mesa_tall", "cc0_red_rock",
+		"cc0_palm_tall", "cc0_crane", "cc0_ice_crystal", "cc0_silo_small",
+		"cc0_water_tower", "cc0_cliff_large",
+	],
+	"antarctica": [
+		"cc0_ice_crystal", "cc0_snow_pile", "cc0_research_dome", "cc0_satellite_dish",
+		"cc0_snow_bunker", "cc0_shipwreck", "cc0_cliff_large", "cc0_crane",
+	],
+}
+
+const PROP_HEIGHT_RANGE: Dictionary = {
+	"cc0_building_a": [22.0, 36.0], "cc0_building_b": [22.0, 36.0], "cc0_building_c": [18.0, 30.0],
+	"cc0_skyscraper_a": [42.0, 68.0], "cc0_skyscraper_b": [50.0, 82.0], "cc0_skyscraper_c": [46.0, 74.0],
+	"cc0_factory_a": [16.0, 26.0], "cc0_silo_large": [16.0, 24.0], "cc0_silo_small": [10.0, 16.0],
+	"cc0_water_tower": [18.0, 26.0], "cc0_container_a": [5.0, 7.5], "cc0_container_b": [5.0, 7.5],
+	"cc0_crane": [24.0, 36.0],
+	"cc0_house_a": [9.0, 13.0], "cc0_house_b": [10.0, 15.0], "cc0_house_c": [9.5, 14.0],
+	"cc0_road_bridge": [11.0, 16.0], "cc0_bridge_pillar": [16.0, 24.0], "cc0_highway_sign": [9.0, 12.0],
+	"cc0_pylon_light": [11.0, 15.0],
+	"cc0_gothic_tower": [28.0, 46.0], "cc0_castle_base": [18.0, 28.0], "cc0_stone_arch_bridge": [14.0, 22.0],
+	"cc0_ruin_column_tall": [16.0, 26.0], "cc0_abandoned_carriage": [4.8, 6.2], "cc0_broken_track": [1.8, 2.6],
+	"cc0_snow_pine_a": [11.0, 20.0], "cc0_snow_pine_b": [12.0, 21.0], "cc0_snow_bunker": [7.0, 11.0],
+	"cc0_snow_pile": [4.0, 8.5],
+	"cc0_pine_tall": [13.0, 23.0], "cc0_acacia_dead": [11.0, 18.0], "cc0_palm_tall": [12.0, 20.0],
+	"cc0_tree_skeleton": [9.0, 15.0], "cc0_obelisk": [22.0, 34.0], "cc0_ruined_column": [10.0, 18.0],
+	"cc0_bridge_stone": [10.0, 16.0], "cc0_cliff_large": [24.0, 48.0], "cc0_terrace_steps": [16.0, 30.0],
+	"cc0_mesa_tall": [28.0, 56.0], "cc0_red_rock": [18.0, 34.0],
+	"cc0_cargo_ship_a": [16.0, 24.0], "cc0_cargo_ship_b": [16.0, 24.0], "cc0_shipwreck": [22.0, 32.0],
+	"cc0_harbour_dock": [9.0, 14.0],
+	"cc0_ice_crystal": [16.0, 34.0], "cc0_research_dome": [16.0, 24.0], "cc0_satellite_dish": [14.0, 22.0],
+}
 
 const TURB_BOULDER_COUNT: int = 30
 const TURB_PLUME_COUNT: int = 16
@@ -52,7 +116,10 @@ var _retaining_mm: MultiMeshInstance3D
 var _bridge_pylons: Array[Node3D] = []
 var _tunnel_arches: Array[Node3D] = []
 var _gantries: Array[Node3D] = []
-var _mid_ruins: Array[Dictionary] = []
+var _prop_root: Node3D
+var _continent_prop_groups: Dictionary = {} # continent_id -> Node3D
+var _continent_mm_data: Dictionary = {} # continent_id -> Array[Dictionary] {parts, slots}
+var _last_prop_biome: String = ""
 var _landmarks: Dictionary = {}
 var _ground_base_color: Color = Color8(136, 156, 176)
 
@@ -148,32 +215,34 @@ func _build_sky_cylinders() -> void:
 	add_child(_sky_pivot)
 
 	var far_mesh := CylinderMesh.new()
-	far_mesh.top_radius = 385.0
-	far_mesh.bottom_radius = 385.0
-	far_mesh.height = 190.0
-	far_mesh.radial_segments = 36
+	far_mesh.top_radius = 760.0
+	far_mesh.bottom_radius = 760.0
+	far_mesh.height = 320.0
+	far_mesh.radial_segments = 42
 	far_mesh.cap_top = false
 	far_mesh.cap_bottom = false
 	_far_mat = _make_fog_cyl_shader(0.90, 3.0, false)
 	_far_cyl = MeshInstance3D.new()
 	_far_cyl.mesh = far_mesh
 	_far_cyl.material_override = _far_mat
-	_far_cyl.position.y = 38.0
+	_far_cyl.position.y = 68.0
+	_far_cyl.extra_cull_margin = 1000.0
 	_far_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sky_pivot.add_child(_far_cyl)
 
 	var mid_mesh := CylinderMesh.new()
-	mid_mesh.top_radius = 230.0
-	mid_mesh.bottom_radius = 230.0
-	mid_mesh.height = 108.0
-	mid_mesh.radial_segments = 36
+	mid_mesh.top_radius = 470.0
+	mid_mesh.bottom_radius = 470.0
+	mid_mesh.height = 190.0
+	mid_mesh.radial_segments = 42
 	mid_mesh.cap_top = false
 	mid_mesh.cap_bottom = false
 	_mid_mat = _make_fog_cyl_shader(0.80, 4.0, true)
 	_mid_cyl = MeshInstance3D.new()
 	_mid_cyl.mesh = mid_mesh
 	_mid_cyl.material_override = _mid_mat
-	_mid_cyl.position.y = 14.0
+	_mid_cyl.position.y = 26.0
+	_mid_cyl.extra_cull_margin = 1000.0
 	_mid_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sky_pivot.add_child(_mid_cyl)
 
@@ -195,7 +264,7 @@ func _build_abyss_floor() -> void:
 	var abyss := MeshInstance3D.new()
 	abyss.name = "PolarAbyss"
 	var p := PlaneMesh.new()
-	p.size = Vector2(1100.0, 900.0)
+	p.size = Vector2(1900.0, 1500.0)
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color8(22, 36, 51)
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -217,11 +286,11 @@ func _build_ribbons_and_terrain() -> void:
 	_terrain_left_mi = MeshInstance3D.new()
 	_terrain_left_mi.mesh = _terrain_left_mesh
 	_terrain_left_mi.material_override = _terrain_mat
-	_terrain_left_mi.extra_cull_margin = 600.0
+	_terrain_left_mi.extra_cull_margin = 1000.0
 	_terrain_right_mi = MeshInstance3D.new()
 	_terrain_right_mi.mesh = _terrain_right_mesh
 	_terrain_right_mi.material_override = _terrain_mat
-	_terrain_right_mi.extra_cull_margin = 600.0
+	_terrain_right_mi.extra_cull_margin = 1000.0
 	add_child(_terrain_left_mi)
 	add_child(_terrain_right_mi)
 
@@ -233,7 +302,7 @@ func _build_ribbons_and_terrain() -> void:
 	_ballast_mi = MeshInstance3D.new()
 	_ballast_mi.mesh = _ballast_mesh
 	_ballast_mi.material_override = ballast_mat
-	_ballast_mi.extra_cull_margin = 600.0
+	_ballast_mi.extra_cull_margin = 1000.0
 	add_child(_ballast_mi)
 
 	var rail_mat := StandardMaterial3D.new()
@@ -245,7 +314,7 @@ func _build_ribbons_and_terrain() -> void:
 	_rails_mi = MeshInstance3D.new()
 	_rails_mi.mesh = _rails_mesh
 	_rails_mi.material_override = rail_mat
-	_rails_mi.extra_cull_margin = 600.0
+	_rails_mi.extra_cull_margin = 1000.0
 	add_child(_rails_mi)
 
 	var girder_mat := StandardMaterial3D.new()
@@ -257,7 +326,7 @@ func _build_ribbons_and_terrain() -> void:
 	_girders_mi = MeshInstance3D.new()
 	_girders_mi.mesh = _girders_mesh
 	_girders_mi.material_override = girder_mat
-	_girders_mi.extra_cull_margin = 600.0
+	_girders_mi.extra_cull_margin = 1000.0
 	add_child(_girders_mi)
 
 
@@ -270,7 +339,7 @@ func _make_mm(mesh: Mesh, count: int, mat: Material, node_name: String) -> Multi
 	mmi.name = node_name
 	mmi.multimesh = mm
 	mmi.material_override = mat
-	mmi.extra_cull_margin = 600.0
+	mmi.extra_cull_margin = 1000.0
 	add_child(mmi)
 	return mmi
 
@@ -394,34 +463,130 @@ func _build_portals_and_gantries() -> void:
 		_gantries.append(g)
 
 
+func _extract_frosted_mesh_parts(prop_id: String) -> Dictionary:
+	var path: String = "res://models/biomes/cc0/%s.glb" % prop_id
+	var parts: Array[Dictionary] = []
+	var temp := _load_glb(path)
+	var aabb: AABB = _compute_local_aabb(temp)
+	var min_y: float = aabb.position.y
+	var height: float = maxf(aabb.size.y, 0.05)
+
+	var stack: Array = [[temp, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var n: Node = item[0]
+		var xf: Transform3D = item[1]
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if mi.mesh != null:
+				var src_mesh: Mesh = mi.mesh
+				var dup_mesh: Mesh = src_mesh.duplicate() as Mesh
+				for si in range(dup_mesh.get_surface_count()):
+					var orig_mat: Material = mi.get_active_material(si)
+					var new_mat := StandardMaterial3D.new()
+					new_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+					new_mat.roughness = 0.80
+					new_mat.metallic = 0.12
+					if orig_mat is BaseMaterial3D:
+						var bm := orig_mat as BaseMaterial3D
+						if bm.albedo_texture != null:
+							new_mat.albedo_texture = bm.albedo_texture
+						new_mat.albedo_color = bm.albedo_color.lerp(Color8(168, 188, 208), 0.42)
+						new_mat.roughness = maxf(bm.roughness, 0.72)
+						new_mat.metallic = minf(bm.metallic, 0.35)
+					else:
+						new_mat.albedo_color = Color8(138, 158, 178)
+					if dup_mesh is ArrayMesh:
+						(dup_mesh as ArrayMesh).surface_set_material(si, new_mat)
+				parts.append({"mesh": dup_mesh, "local_xf": xf})
+		for ch in n.get_children():
+			if ch is Node3D:
+				stack.append([ch, xf * (ch as Node3D).transform])
+	temp.free()
+	return {"parts": parts, "min_y": min_y, "height": height}
+
+
 func _build_mid_ruins() -> void:
-	var assets: Array[String] = [
-		"apoc_ruined_skyscraper", "apoc_broken_overpass", "apoc_volcanic_crag",
-		"apoc_wrecked_ship", "alpine_peak", "ice_spire", "pine_cluster", "ruined_tower",
-	]
-	for i in range(MID_RUIN_COUNT):
-		var asset_id: String = assets[i % assets.size()]
-		var side: float = -1.0 if (i % 2 == 0) else 1.0
-		var dist_z: float = 30.0 + _seeded(i * 19.0 + 3.0) * 68.0
-		var scale_f: float = 0.9 + _seeded(i * 11.0 + 5.0) * 0.75
-		if asset_id == "pine_cluster":
-			scale_f = 2.0 + _seeded(i * 7.0) * 1.4
-		elif asset_id == "alpine_peak":
-			scale_f = 1.6 + _seeded(i * 13.0) * 1.0
-		elif asset_id == "ice_spire":
-			scale_f = 1.5 + _seeded(i * 17.0) * 1.2
-		var holder := Node3D.new()
-		var prop := _load_glb("res://models/biomes/%s.glb" % asset_id)
-		prop.scale = Vector3.ONE * scale_f
-		prop.rotation.y = _seeded(i * 23.0) * TAU
-		holder.add_child(prop)
-		add_child(holder)
-		_mid_ruins.append({
-			"node": holder,
-			"base_x": (float(i) / float(MID_RUIN_COUNT)) * MID_SPAN_X - 100.0,
-			"side": side,
-			"dist_z": dist_z,
-		})
+	_prop_root = Node3D.new()
+	_prop_root.name = "ContinentProps"
+	add_child(_prop_root)
+
+	# Cache extracted & frosted mesh parts per CC0 prop ID
+	var mesh_cache: Dictionary = {}
+	for cid in GameData.CONTINENT_ORDER:
+		var pool: Array = CONTINENT_PROP_POOLS.get(cid, [])
+		for pid_v in pool:
+			var pid: String = String(pid_v)
+			if not mesh_cache.has(pid):
+				mesh_cache[pid] = _extract_frosted_mesh_parts(pid)
+
+	# Build per-continent MultiMeshInstance3D groups with 3-band deterministic slots
+	for c_idx in range(GameData.CONTINENT_ORDER.size()):
+		var cid: String = GameData.CONTINENT_ORDER[c_idx]
+		var pool: Array = CONTINENT_PROP_POOLS.get(cid, [])
+		if pool.is_empty():
+			continue
+		var grp := Node3D.new()
+		grp.name = "Props_%s" % cid
+		grp.visible = (cid == "europe")
+		_prop_root.add_child(grp)
+		_continent_prop_groups[cid] = grp
+
+		var buckets: Dictionary = {}
+		for i in range(PROPS_PER_CONTINENT):
+			var seed_base: float = float(c_idx) * 211.0 + float(i) * 31.7
+			var pid: String = String(pool[i % pool.size()])
+			var band_roll: float = _seeded(seed_base + 1.0)
+			var dist_z: float
+			var band_scale: float = 1.0
+			if band_roll < 0.34:
+				# Near band: 25-85m
+				dist_z = 25.0 + _seeded(seed_base + 2.0) * 60.0
+				band_scale = 0.85
+			elif band_roll < 0.72:
+				# Mid band: 85-210m
+				dist_z = 85.0 + _seeded(seed_base + 2.0) * 125.0
+				band_scale = 1.15
+			else:
+				# Far band: 210-380m
+				dist_z = 210.0 + _seeded(seed_base + 2.0) * 170.0
+				band_scale = 1.48
+
+			var hr: Array = PROP_HEIGHT_RANGE.get(pid, [14.0, 26.0])
+			var target_h: float = lerpf(float(hr[0]), float(hr[1]), _seeded(seed_base + 3.0)) * band_scale
+			var meta: Dictionary = mesh_cache[pid]
+			var norm_s: float = target_h / float(meta["height"])
+			var slot := {
+				"base_x": (float(i) / float(PROPS_PER_CONTINENT)) * PROP_SPAN_X - 280.0 + (_seeded(seed_base + 4.0) - 0.5) * 18.0,
+				"side": -1.0 if (i % 2 == 0) else 1.0,
+				"dist_z": dist_z,
+				"scale": norm_s,
+				"min_y_off": -float(meta["min_y"]) * norm_s - 2.4,
+				"yaw": _seeded(seed_base + 5.0) * TAU,
+			}
+			if not buckets.has(pid):
+				buckets[pid] = []
+			(buckets[pid] as Array).append(slot)
+
+		var entries: Array[Dictionary] = []
+		for pid in buckets.keys():
+			var slots: Array = buckets[pid]
+			var meta: Dictionary = mesh_cache[pid]
+			var mm_parts: Array[Dictionary] = []
+			for part in meta["parts"]:
+				var mm := MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.instance_count = slots.size()
+				mm.mesh = part["mesh"]
+				var mmi := MultiMeshInstance3D.new()
+				mmi.multimesh = mm
+				mmi.extra_cull_margin = 1000.0
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				grp.add_child(mmi)
+				mm_parts.append({"mm": mm, "local_xf": part["local_xf"]})
+			entries.append({"parts": mm_parts, "slots": slots})
+		_continent_mm_data[cid] = entries
+	_last_prop_biome = "europe"
 
 
 func _compute_local_aabb(node: Node3D) -> AABB:
@@ -533,7 +698,7 @@ func _build_turbulence_vfx() -> void:
 
 func terrain_height_at(s: Dictionary, side: float, abs_z: float) -> float:
 	var w_bridge: float = maxf(float(s["bridge_w"]), float(s["trestle_w"]))
-	var tz: float = clampf((abs_z - 5.2) / 168.0, 0.0, 1.0)
+	var tz: float = clampf((abs_z - 5.2) / (TERRAIN_HALF_W - 5.2), 0.0, 1.0)
 	var ws: float = float(s["world_s"])
 	var ridge: float = sin(ws * 0.038 + side * 1.4 + abs_z * 0.045) * 9.0 \
 		+ cos(ws * 0.085 - abs_z * 0.072) * 4.6 \
@@ -635,7 +800,7 @@ func _rebuild_terrain_side(mesh: ArrayMesh, track: TrackSpline, side: float) -> 
 		var ws: float = float(s["world_s"])
 		for j in range(TERRAIN_SEGS_Z):
 			var tz: float = float(j) / float(TERRAIN_SEGS_Z - 1)
-			var abs_z: float = 5.2 + pow(tz, 1.45) * 182.0
+			var abs_z: float = 5.2 + pow(tz, 1.55) * (TERRAIN_HALF_W - 5.2)
 			var h: float = terrain_height_at(s, side, abs_z)
 			verts.append(Vector3(p.x + rx * side * abs_z, p.y + h, p.z + rz * side * abs_z))
 			norms.append(Vector3.UP)
@@ -687,21 +852,23 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	_rebuild_terrain_side(_terrain_right_mesh, track, 1.0)
 
 	# MultiMesh sleepers
-	var sl_step: float = 2.15
+	var sl_step: float = 2.25
 	var sl_off: float = fposmod(track.scroll_s, sl_step)
 	for i in range(SLEEPER_COUNT):
-		var u: float = -175.0 + float(i) * sl_step - sl_off
+		var u: float = -295.0 + float(i) * sl_step - sl_off
+		if u > 475.0:
+			continue
 		var s: Dictionary = track.sample(u)
 		var xf := Transform3D(s["basis"], (s["pos"] as Vector3) - (s["up"] as Vector3) * 0.80)
 		_sleepers_mm.multimesh.set_instance_transform(i, xf)
 
 	# MultiMesh viaduct piers
-	var pier_step: float = 26.0
+	var pier_step: float = 22.0
 	var pier_off: float = fposmod(track.scroll_s, pier_step)
 	var zero_xf := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -200, 0))
 	for i in range(PIER_COUNT):
-		var u: float = -180.0 + float(i) * pier_step - pier_off
-		if u > 295.0:
+		var u: float = -295.0 + float(i) * pier_step - pier_off
+		if u > 475.0:
 			_piers_mm.multimesh.set_instance_transform(i, zero_xf)
 			continue
 		var s: Dictionary = track.sample(u)
@@ -715,9 +882,9 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	var cat_step: float = 18.0
 	var cat_off: float = fposmod(track.scroll_s, cat_step)
 	for i in range(CATENARY_COUNT):
-		var u: float = -180.0 + float(i) * cat_step - cat_off
+		var u: float = -295.0 + float(i) * cat_step - cat_off
 		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.3 or u > 295.0:
+		if float(s["tunnel_w"]) > 0.3 or u > 475.0:
 			_catenary_mm.multimesh.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = 1.0 if i % 2 == 0 else -1.0
@@ -728,9 +895,9 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	var w_step: float = 16.0
 	var w_off: float = fposmod(track.scroll_s, w_step)
 	for i in range(RETAINING_COUNT):
-		var u: float = -170.0 + float(i) * w_step - w_off
+		var u: float = -290.0 + float(i) * w_step - w_off
 		var s: Dictionary = track.sample(u)
-		if maxf(float(s["bridge_w"]), float(s["trestle_w"])) > 0.32 or u > 290.0:
+		if maxf(float(s["bridge_w"]), float(s["trestle_w"])) > 0.32 or u > 470.0:
 			_retaining_mm.multimesh.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = -1.0 if (float(s["cliff_side"]) < -0.15 or i % 2 == 0) else 1.0
@@ -738,13 +905,13 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			_retaining_mm.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -float(s["yaw"])), pos))
 
 	# Suspension bridge pylons (Colab-baked GLB)
-	var pylon_step: float = 78.0
+	var pylon_step: float = 96.0
 	var pylon_off: float = fposmod(track.scroll_s, pylon_step)
 	for i in range(_bridge_pylons.size()):
 		var slot: Node3D = _bridge_pylons[i]
-		var u: float = -120.0 + float(i) * pylon_step - pylon_off
+		var u: float = -240.0 + float(i) * pylon_step - pylon_off
 		var s: Dictionary = track.sample(u)
-		if float(s["bridge_w"]) > 0.30 and u > -170.0 and u < 290.0:
+		if float(s["bridge_w"]) > 0.30 and u > -290.0 and u < 470.0:
 			slot.visible = true
 			var p: Vector3 = s["pos"]
 			slot.position = Vector3(p.x, p.y - 1.0, p.z)
@@ -753,48 +920,60 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			slot.visible = false
 
 	# Continuous snow-crusted avalanche sheds / rock tunnel arches (Colab-baked GLB)
-	var arch_step: float = 15.0
+	var arch_step: float = 16.0
 	var arch_off: float = fposmod(track.scroll_s, arch_step)
 	for i in range(_tunnel_arches.size()):
 		var slot: Node3D = _tunnel_arches[i]
-		var u: float = -100.0 + float(i) * arch_step - arch_off
+		var u: float = -140.0 + float(i) * arch_step - arch_off
 		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.22 and u > -165.0 and u < 285.0:
+		if float(s["tunnel_w"]) > 0.22 and u > -280.0 and u < 465.0:
 			slot.visible = true
 			slot.transform = Transform3D(s["basis"], (s["pos"] as Vector3) - (s["up"] as Vector3) * 0.8)
 		else:
 			slot.visible = false
 
 	# Overhead signal gantries
-	var gan_step: float = 84.0
+	var gan_step: float = 78.0
 	var gan_off: float = fposmod(track.scroll_s, gan_step)
 	for i in range(_gantries.size()):
 		var g: Node3D = _gantries[i]
-		var u: float = -150.0 + float(i) * gan_step - gan_off
+		var u: float = -270.0 + float(i) * gan_step - gan_off
 		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.25 or float(s["bridge_w"]) > 0.40 or u > 285.0:
+		if float(s["tunnel_w"]) > 0.25 or float(s["bridge_w"]) > 0.40 or u > 465.0:
 			g.visible = false
 		else:
 			g.visible = true
 			g.transform = Transform3D(s["basis"], s["pos"])
 
-	# Mid-ground buried frozen ruins & alpine silhouettes
-	for slot in _mid_ruins:
-		var wx: float = fposmod(float(slot["base_x"]) - scroll_m + 140.0, MID_SPAN_X) - 140.0
-		var u: float = clampf(wx, RIBBON_U_MIN + 8.0, RIBBON_U_MAX - 8.0)
-		var s: Dictionary = track.sample(u)
-		var tang: Vector3 = s["tangent"]
-		var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
-		var rx: float = -tang.z / hlen
-		var rz: float = tang.x / hlen
-		var side: float = float(slot["side"])
-		var dz: float = float(slot["dist_z"])
-		var gy: float = (s["pos"] as Vector3).y + terrain_height_at(s, side, dz)
-		var node: Node3D = slot["node"]
-		node.position = Vector3((s["pos"] as Vector3).x + rx * side * dz, gy - 4.0, (s["pos"] as Vector3).z + rz * side * dz)
+	# Per-continent 3-band instanced CC0 scenery (~120 active instances)
+	if bid != _last_prop_biome:
+		for cid_k in _continent_prop_groups.keys():
+			(_continent_prop_groups[cid_k] as Node3D).visible = (cid_k == bid)
+		_last_prop_biome = bid
+	if _continent_mm_data.has(bid):
+		var entries: Array = _continent_mm_data[bid]
+		for entry in entries:
+			var slots: Array = entry["slots"]
+			var parts: Array = entry["parts"]
+			for si in range(slots.size()):
+				var sl: Dictionary = slots[si]
+				var wx: float = fposmod(float(sl["base_x"]) - scroll_m + 300.0, PROP_SPAN_X) - 300.0
+				var u: float = clampf(wx, RIBBON_U_MIN + 10.0, RIBBON_U_MAX - 10.0)
+				var s: Dictionary = track.sample(u)
+				var tang: Vector3 = s["tangent"]
+				var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
+				var rx: float = -tang.z / hlen
+				var rz: float = tang.x / hlen
+				var side: float = float(sl["side"])
+				var dz: float = float(sl["dist_z"])
+				var gy: float = (s["pos"] as Vector3).y + terrain_height_at(s, side, dz)
+				var pos := Vector3((s["pos"] as Vector3).x + rx * side * dz, gy + float(sl["min_y_off"]), (s["pos"] as Vector3).z + rz * side * dz)
+				var parent_xf := Transform3D(Basis(Vector3.UP, float(sl["yaw"])).scaled(Vector3.ONE * float(sl["scale"])), pos)
+				for part in parts:
+					(part["mm"] as MultiMesh).set_instance_transform(si, parent_xf * (part["local_xf"] as Transform3D))
 
 	# Monumental frozen continent landmarks
-	var lm_u: float = clampf(235.0 - float(blend["local_progress"]) * 280.0, -60.0, 275.0)
+	var lm_u: float = clampf(410.0 - float(blend["local_progress"]) * 520.0, -140.0, 430.0)
 	for cid in GameData.CONTINENT_ORDER:
 		var lm: Node3D = _landmarks[cid]
 		var is_cur: bool = (cid == bid)
