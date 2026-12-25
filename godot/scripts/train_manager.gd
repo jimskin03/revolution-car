@@ -115,11 +115,13 @@ func _collect_window_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
 		var nm: String = mi.name.to_lower()
-		var is_win: bool = ("win_" in nm) or ("glass" in nm) or ("window" in nm)
+		# Keep bespoke tinted glazing (Agri emerald greenhouse dome, water gauges/ports) on its own material
+		var keep_own: bool = ("greenhouse_glass" in nm) or ("gaugeglass" in nm) or ("portglass" in nm)
+		var is_win: bool = (not keep_own) and (("win_" in nm) or ("glass" in nm) or ("window" in nm))
 		if not is_win and mi.mesh != null and mi.mesh.get_surface_count() > 0:
 			var smat: Material = mi.get_active_material(0)
 			if smat != null and ("glass" in smat.resource_name.to_lower()):
-				is_win = true
+				is_win = not keep_own
 		if is_win:
 			out.append(mi)
 	for ch in root.get_children():
