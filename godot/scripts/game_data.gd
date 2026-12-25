@@ -5,14 +5,14 @@ extends RefCounted
 const CAR_COUNT: int = 10
 const CAR_LEN: float = 18.0
 const TRAIN_TOTAL_LEN: float = CAR_LEN * CAR_COUNT # 180.0m
-const CAR_HALF_W: float = 2.60
-const LOWER_Y: float = 0.24
-const UPPER_Y: float = 3.04
-const ROOF_Y: float = 5.92
+const CAR_HALF_W: float = 3.55
+const LOWER_Y: float = 0.45
+const UPPER_Y: float = 4.05
+const ROOF_Y: float = 7.65
 const DECK_HEIGHT: float = UPPER_Y - LOWER_Y
-const WALK_HALF_Z: float = 1.85
-const DOOR_HALF_Z: float = 1.05
-const LADDER_Z: float = -1.78
+const WALK_HALF_Z: float = 2.60
+const DOOR_HALF_Z: float = 1.15
+const LADDER_Z: float = -2.68
 
 const GOAL_KM: float = 176.0
 const STOP_AUTO_RESUME: float = 300.0
@@ -827,7 +827,7 @@ const ENGINEERING_LOGS: Array = [
 		"car": "engineering",
 		"floor": 0,
 		"local_x": 9.0,
-		"local_z": -2.28,
+		"local_z": -3.22,
 		"author": "Mara Kade",
 		"role": "Chief Engineer, Guild",
 		"summary": "Why each carriage generates its own floor heat from rolling kinetic energy instead of power cables.",
@@ -842,7 +842,7 @@ const ENGINEERING_LOGS: Array = [
 		"car": "industrial",
 		"floor": 0,
 		"local_x": 9.0,
-		"local_z": -2.28,
+		"local_z": -3.22,
 		"author": "Boris Petrov",
 		"role": "Industrial Foreman",
 		"summary": "Why standing on sub-zero rails past five minutes flash-welds the wheels and risks shearing every axle.",
@@ -857,7 +857,7 @@ const ENGINEERING_LOGS: Array = [
 		"car": "loco",
 		"floor": 0,
 		"local_x": 5.4,
-		"local_z": -2.28,
+		"local_z": -3.22,
 		"author": "Priya Nair",
 		"role": "Reactor Technician",
 		"summary": "Why the nuclear core itself requires high-speed airflow across its hull radiators to avoid SCRAM.",
@@ -872,7 +872,7 @@ const ENGINEERING_LOGS: Array = [
 		"car": "water",
 		"floor": 0,
 		"local_x": 9.0,
-		"local_z": -2.28,
+		"local_z": -3.22,
 		"author": "Kenji Sato",
 		"role": "Filtration Engineer",
 		"summary": "Why fresh water replenishment for Water and Agriculture depends on shaving trackbed snow at speed.",
@@ -887,7 +887,7 @@ const ENGINEERING_LOGS: Array = [
 		"car": "loco",
 		"floor": 1,
 		"local_x": 6.2,
-		"local_z": -2.28,
+		"local_z": -3.22,
 		"author": "Ilya Sorin",
 		"role": "Navigator",
 		"summary": "Why looping continuously across all seven continents outruns katabatic burial and follows peak warmth.",

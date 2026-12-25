@@ -24,6 +24,11 @@ var _dragging: bool = false
 var _last_drag_pos: Vector2 = Vector2.ZERO
 var _touch_keys: Dictionary = {}
 
+# Auto-walk target when clicking a carriage in the bottom bar (replaces instant teleport)
+var _auto_walk_active: bool = false
+var _auto_walk_target_x: float = 0.0
+var _auto_walk_car_idx: int = -1
+
 
 func _ready() -> void:
 	camera = Camera3D.new()
@@ -91,13 +96,18 @@ func zoom_by(dir: float) -> void:
 
 func jump_to_carriage(gs: GameState, car_idx: int) -> void:
 	var ci: int = clampi(car_idx, 0, gs.carriages.size() - 1)
-	gs.player_x = (float(ci) + 0.5) * GameData.CAR_LEN
-	gs.player_z = 0.0
-	gs.climb_active = false
-	_cam_init = false
+	var target_x: float = (float(ci) + 0.5) * GameData.CAR_LEN
+	if absf(gs.player_x - target_x) < 1.2:
+		_auto_walk_active = false
+		gs.say("Already in %s." % gs.carriages[ci]["name"])
+		gs.state_changed.emit()
+		return
+	_auto_walk_active = true
+	_auto_walk_target_x = target_x
+	_auto_walk_car_idx = ci
 	_manual_orbit_cd = 0.0
-	gs.sfx_requested.emit("couple")
-	gs.say("Moved to %s." % gs.carriages[ci]["name"])
+	gs.sfx_requested.emit("confirm")
+	gs.say("Walking to %s..." % gs.carriages[ci]["name"])
 	gs.state_changed.emit()
 
 
@@ -148,6 +158,7 @@ func handle_unhandled_input(event: InputEvent) -> void:
 
 func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t: float) -> void:
 	if not gs.started:
+		_auto_walk_active = false
 		# Title screen sweeping cinematic orbit
 		var focus_x: float = 110.0 + sin(t * 0.14) * 32.0
 		var target_w: Vector3 = track.local_to_world(focus_x, 3.6, 0.0)
@@ -158,10 +169,15 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 		return
 
 	# Train-local locomotion when not paused/dialogue/log modal
+	if gs.over_reason != "":
+		_auto_walk_active = false
 	if not gs.paused and gs.over_reason == "" and gs.dialogue_npc_id == "" and gs.active_log_id == "":
 		var fwd_in: float = (1.0 if (Input.is_action_pressed("move_forward") or bool(_touch_keys.get("fwd", false))) else 0.0) - (1.0 if (Input.is_action_pressed("move_back") or bool(_touch_keys.get("back", false))) else 0.0)
 		var right_in: float = (1.0 if (Input.is_action_pressed("move_right") or bool(_touch_keys.get("right", false))) else 0.0) - (1.0 if (Input.is_action_pressed("move_left") or bool(_touch_keys.get("left", false))) else 0.0)
 		var sprinting: bool = Input.is_action_pressed("sprint")
+
+		if absf(fwd_in) > 0.01 or absf(right_in) > 0.01 or gs.climb_active:
+			_auto_walk_active = false
 
 		if gs.climb_active:
 			gs.climb_t += dt / 0.52
@@ -171,6 +187,25 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 				gs.climb_active = false
 				gs.floor_idx = gs.climb_to
 				gs.player_z = clampf(gs.player_z + 0.38, -GameData.WALK_HALF_Z, GameData.WALK_HALF_Z)
+		elif _auto_walk_active:
+			var dx: float = _auto_walk_target_x - gs.player_x
+			if absf(dx) <= 0.45:
+				_auto_walk_active = false
+				gs.walking = false
+				gs.sprinting = false
+				gs.turning = false
+				if _auto_walk_car_idx >= 0 and _auto_walk_car_idx < gs.carriages.size():
+					gs.say("Arrived at %s." % gs.carriages[_auto_walk_car_idx]["name"])
+					gs.state_changed.emit()
+			else:
+				var tyaw_aw: float = 0.0 if dx > 0.0 else PI
+				gs.player_yaw = wrapf(gs.player_yaw + wrapf(tyaw_aw - gs.player_yaw, -PI, PI) * minf(1.0, dt * 10.0), -PI, PI)
+				gs.player_z = lerpf(gs.player_z, 0.0, minf(1.0, dt * 6.0))
+				var step_x: float = signf(dx) * minf(absf(dx), 8.4 * dt)
+				gs.player_x = clampf(gs.player_x + step_x, 0.85, GameData.TRAIN_TOTAL_LEN - 3.6)
+				gs.walking = true
+				gs.sprinting = true
+				gs.turning = false
 		else:
 			var vx: float = 0.0
 			var vz: float = 0.0

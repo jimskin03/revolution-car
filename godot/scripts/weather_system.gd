@@ -17,7 +17,7 @@ var _tunnel_dim: float = 0.0
 var _current_fog_color: Color = Color8(72, 92, 112)
 
 var _aurora_group: Node3D
-var _aurora_mats: Array[StandardMaterial3D] = []
+var _aurora_mats: Array[ShaderMaterial] = []
 var _aurora_meshes: Array[MeshInstance3D] = []
 
 var _far_snow_mm: MultiMeshInstance3D
@@ -60,22 +60,55 @@ func _build_aurora() -> void:
 	_aurora_group.position = Vector3(GameData.TRAIN_TOTAL_LEN * 0.5, 0.0, 0.0)
 	add_child(_aurora_group)
 
-	var colors: Array[Color] = [Color8(36, 214, 158, 70), Color8(30, 168, 150, 60), Color8(76, 166, 200, 56)]
+	var aurora_shader := Shader.new()
+	aurora_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
+
+uniform vec3 u_color_a : source_color = vec3(0.14, 0.88, 0.62);
+uniform vec3 u_color_b : source_color = vec3(0.20, 0.56, 0.86);
+uniform float u_time = 0.0;
+uniform float u_strength = 0.35;
+uniform float u_phase = 0.0;
+
+void vertex() {
+	float sway = sin(UV.x * 7.5 + u_time * 0.45 + u_phase) * 14.0 + cos(UV.x * 13.0 - u_time * 0.30 + u_phase) * 6.0;
+	VERTEX.z += sway * (0.25 + UV.y * 0.75);
+}
+
+void fragment() {
+	float edge_x = smoothstep(0.0, 0.16, UV.x) * (1.0 - smoothstep(0.84, 1.0, UV.x));
+	float edge_y = smoothstep(0.0, 0.24, UV.y) * (1.0 - smoothstep(0.42, 1.0, UV.y));
+	float curtain = 0.5 + 0.5 * sin(UV.x * 22.0 + u_time * 0.75 + u_phase + sin(UV.x * 6.0 - u_time * 0.35) * 2.1);
+	float ray = pow(0.5 + 0.5 * sin(UV.x * 64.0 - u_time * 1.1 + u_phase * 2.3), 2.2);
+	float alpha = edge_x * edge_y * (0.45 + 0.55 * curtain) * (0.55 + 0.45 * ray) * u_strength;
+	ALBEDO = mix(u_color_a, u_color_b, clamp(UV.y * 1.25, 0.0, 1.0));
+	ALPHA = clamp(alpha, 0.0, 0.72);
+}
+"""
+	var palettes: Array = [
+		[Color8(36, 224, 162), Color8(48, 152, 214)],
+		[Color8(28, 186, 154), Color8(72, 134, 218)],
+		[Color8(68, 214, 188), Color8(40, 128, 198)],
+	]
 	for i in range(3):
-		var qm := QuadMesh.new()
-		qm.size = Vector2(560.0, 110.0)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = colors[i]
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mat.disable_fog = true
+		var qm := PlaneMesh.new()
+		qm.size = Vector2(620.0, 135.0)
+		qm.orientation = PlaneMesh.FACE_Z
+		qm.subdivide_width = 28
+		qm.subdivide_depth = 2
+		var mat := ShaderMaterial.new()
+		mat.shader = aurora_shader
+		mat.set_shader_parameter("u_color_a", palettes[i][0])
+		mat.set_shader_parameter("u_color_b", palettes[i][1])
+		mat.set_shader_parameter("u_phase", float(i) * 2.1)
+		mat.set_shader_parameter("u_strength", 0.35)
 		var mi := MeshInstance3D.new()
 		mi.mesh = qm
 		mi.material_override = mat
-		mi.position = Vector3((i - 1) * 120.0, 140.0 + i * 20.0, -310.0 - i * 48.0)
+		mi.position = Vector3((i - 1) * 120.0, 148.0 + i * 22.0, -310.0 - i * 48.0)
 		mi.rotation.y = (i - 1) * 0.22
+		mi.extra_cull_margin = 400.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_aurora_group.add_child(mi)
 		_aurora_meshes.append(mi)
@@ -210,9 +243,10 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	_aurora_group.rotation.y = -track.world_heading_rad
 	if _aurora_group.visible:
 		for i in range(_aurora_meshes.size()):
-			var wave: float = (0.26 + 0.16 * sin(t * 1.3 + i * 1.9)) if gs.weather_id == "aurora_storm" else (0.14 + 0.08 * sin(t * 0.7 + i * 2.1))
-			_aurora_mats[i].albedo_color.a = clampf(aur_str * wave, 0.0, 0.55)
-			_aurora_meshes[i].position.y = 140.0 + i * 20.0 + sin(t * 0.35 + i) * 6.5
+			var wave: float = (0.48 + 0.18 * sin(t * 1.1 + i * 1.9)) if gs.weather_id == "aurora_storm" else (0.28 + 0.10 * sin(t * 0.65 + i * 2.1))
+			_aurora_mats[i].set_shader_parameter("u_time", t)
+			_aurora_mats[i].set_shader_parameter("u_strength", clampf(aur_str * wave, 0.0, 0.72))
+			_aurora_meshes[i].position.y = 148.0 + i * 22.0 + sin(t * 0.32 + i) * 5.5
 
 	# Curve-safe Multi-Layer Blizzard
 	var is_gust: bool = gs.turb_cause_id in ["storm_gust", "bridge_resonance"]

@@ -277,8 +277,8 @@ func _build_abyss_floor() -> void:
 func _build_ribbons_and_terrain() -> void:
 	_terrain_mat = StandardMaterial3D.new()
 	_terrain_mat.vertex_color_use_as_albedo = true
-	_terrain_mat.roughness = 0.90
-	_terrain_mat.metallic = 0.08
+	_terrain_mat.roughness = 0.78
+	_terrain_mat.metallic = 0.05
 	_terrain_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	_terrain_left_mesh = ArrayMesh.new()
@@ -409,6 +409,7 @@ func _build_portals_and_gantries() -> void:
 
 	for i in range(TUNNEL_ARCH_COUNT):
 		var arch := _load_glb("res://models/biomes/apoc_tunnel_arch.glb")
+		arch.scale = Vector3(1.0, 1.32, 1.38)
 		arch.visible = false
 		var pier := MeshInstance3D.new()
 		var pb := BoxMesh.new()
@@ -435,28 +436,28 @@ func _build_portals_and_gantries() -> void:
 
 	for _i in range(GANTRY_COUNT):
 		var g := Node3D.new()
-		for sz in [-5.6, 5.6]:
+		for sz in [-6.8, 6.8]:
 			var post := MeshInstance3D.new()
 			var pm := BoxMesh.new()
-			pm.size = Vector3(0.42, 11.4, 0.42)
+			pm.size = Vector3(0.42, 13.4, 0.42)
 			post.mesh = pm
 			post.material_override = steel_mat
-			post.position = Vector3(0.0, 5.0, sz)
+			post.position = Vector3(0.0, 6.0, sz)
 			g.add_child(post)
 		var beam := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(0.66, 0.76, 12.0)
+		bm.size = Vector3(0.66, 0.76, 14.4)
 		beam.mesh = bm
 		beam.material_override = steel_mat
-		beam.position = Vector3(0.0, 10.6, 0.0)
+		beam.position = Vector3(0.0, 12.6, 0.0)
 		g.add_child(beam)
-		for pair in [[-1.5, lamp_warm], [1.5, lamp_cool]]:
+		for pair in [[-1.8, lamp_warm], [1.8, lamp_cool]]:
 			var b := MeshInstance3D.new()
 			var sm := SphereMesh.new()
 			sm.radius = 0.19
 			b.mesh = sm
 			b.material_override = pair[1]
-			b.position = Vector3(-0.42, 10.0, float(pair[0]))
+			b.position = Vector3(-0.42, 12.0, float(pair[0]))
 			g.add_child(b)
 		g.visible = false
 		add_child(g)
@@ -785,28 +786,37 @@ func _rebuild_terrain_side(mesh: ArrayMesh, track: TrackSpline, side: float) -> 
 	var norms := PackedVector3Array()
 	var idxs := PackedInt32Array()
 
-	var c_rock := Color8(34, 44, 56)
-	var c_ice := Color8(107, 146, 178)
-	var c_snow := Color8(184, 200, 216)
+	var c_rock := Color8(30, 40, 52)
+	var c_ice := Color8(84, 134, 172)
+	var c_snow := Color8(204, 218, 232)
 
 	for i in range(TERRAIN_SEGS_U + 1):
 		var u: float = lerpf(RIBBON_U_MIN, RIBBON_U_MAX, float(i) / float(TERRAIN_SEGS_U))
 		var s: Dictionary = track.sample(u)
+		var s_fwd: Dictionary = track.sample(minf(u + 4.0, RIBBON_U_MAX))
 		var tang: Vector3 = s["tangent"]
 		var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 		var rx: float = -tang.z / hlen
 		var rz: float = tang.x / hlen
 		var p: Vector3 = s["pos"]
-		var ws: float = float(s["world_s"])
 		for j in range(TERRAIN_SEGS_Z):
 			var tz: float = float(j) / float(TERRAIN_SEGS_Z - 1)
 			var abs_z: float = 5.2 + pow(tz, 1.55) * (TERRAIN_HALF_W - 5.2)
 			var h: float = terrain_height_at(s, side, abs_z)
+			var h_u: float = terrain_height_at(s_fwd, side, abs_z)
+			var h_z: float = terrain_height_at(s, side, abs_z + 4.0)
+			var du_vec: Vector3 = (s_fwd["pos"] as Vector3) - p
+			du_vec.y += (h_u - h)
+			var dz_vec := Vector3(rx * side * 4.0, h_z - h, rz * side * 4.0)
+			var nrm: Vector3 = (dz_vec.cross(du_vec) if side > 0.0 else du_vec.cross(dz_vec)).normalized()
+			if nrm.y < 0.0:
+				nrm = -nrm
 			verts.append(Vector3(p.x + rx * side * abs_z, p.y + h, p.z + rz * side * abs_z))
-			norms.append(Vector3.UP)
-			var col: Color = _ground_base_color.lerp(c_snow, clampf((h + 2.0) / 32.0, 0.0, 1.0) * 0.55)
-			if h > 6.0 and sin(ws * 0.11 + abs_z * 0.08) > 0.25:
-				col = col.lerp(c_rock, 0.62)
+			norms.append(nrm)
+			var slope: float = clampf(1.0 - nrm.y, 0.0, 1.0)
+			var col: Color = _ground_base_color.lerp(c_snow, clampf((h + 4.0) / 36.0, 0.0, 1.0) * 0.65)
+			if slope > 0.14:
+				col = col.lerp(c_rock, clampf((slope - 0.14) / 0.36, 0.0, 1.0) * 0.85)
 			if h < -16.0:
 				col = col.lerp(c_ice, clampf((-h - 16.0) / 36.0, 0.0, 1.0) * 0.78)
 			cols.append(col)
@@ -966,7 +976,10 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 				var rz: float = tang.x / hlen
 				var side: float = float(sl["side"])
 				var dz: float = float(sl["dist_z"])
-				var gy: float = (s["pos"] as Vector3).y + terrain_height_at(s, side, dz)
+				var gy_mid: float = terrain_height_at(s, side, dz)
+				var gy_in: float = terrain_height_at(s, side, maxf(18.0, dz - 8.0))
+				var gy_out: float = terrain_height_at(s, side, dz + 8.0)
+				var gy: float = (s["pos"] as Vector3).y + minf(gy_mid, minf(gy_in, gy_out))
 				var pos := Vector3((s["pos"] as Vector3).x + rx * side * dz, gy + float(sl["min_y_off"]), (s["pos"] as Vector3).z + rz * side * dz)
 				var parent_xf := Transform3D(Basis(Vector3.UP, float(sl["yaw"])).scaled(Vector3.ONE * float(sl["scale"])), pos)
 				for part in parts:
