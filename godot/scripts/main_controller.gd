@@ -32,6 +32,7 @@ func _ready() -> void:
 	_ui.start_requested.connect(func(): _sound.unlock(); _gs.start_game(); _player.set_camera_mode("follow"))
 	_ui.restart_requested.connect(func(): _sound.unlock(); _gs.restart_game(); _player.set_camera_mode("follow"))
 	_ui.sandbox_toggled.connect(func(): _sound.unlock(); _gs.toggle_sandbox())
+	_ui.catastrophe_toggled.connect(func(): _sound.unlock(); _gs.toggle_catastrophes())
 	_ui.throttle_selected.connect(func(v: float): _sound.unlock(); _gs.set_throttle(v))
 	_ui.camera_cycle_requested.connect(func(): _sound.unlock(); _sound.play("camera"); _player.cycle_camera_mode(); _ui.refresh_hud())
 	_ui.zoom_requested.connect(func(dir: float): _sound.unlock(); _sound.play("camera"); _player.zoom_by(dir))

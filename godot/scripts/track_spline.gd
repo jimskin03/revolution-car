@@ -1,21 +1,27 @@
 class_name TrackSpline
 extends RefCounted
 
-const SECTOR_LEN: float = 240.0
-const TRACK_CYCLE_LEN: float = SECTOR_LEN * 6.0 # 1440m repeating loop
-const U_MIN: float = -320.0
-const U_MAX: float = 520.0
-const SAMPLE_COUNT: int = 421
-const DU: float = (U_MAX - U_MIN) / float(SAMPLE_COUNT - 1)
+const SECTOR_LEN: float = 420.0
+const TRACK_CYCLE_LEN: float = SECTOR_LEN * 12.0 # 5040m repeating 12-route loop
+const U_MIN: float = -900.0
+const U_MAX: float = 1600.0
+const SAMPLE_COUNT: int = 626
+const DU: float = (U_MAX - U_MIN) / float(SAMPLE_COUNT - 1) # 4.0m
 const U_REF: float = GameData.TRAIN_TOTAL_LEN * 0.5 # 90m
 
 const TRACK_SECTORS: Array = [
-	{"id": "mountain_ascent", "icon": "^", "label": "Mountain Ledge", "tagline": "Ascending sheer rock-and-ice canyon walls through the storm", "start_s": 0.0, "end_s": 240.0, "jump_s": 120.0},
-	{"id": "abyssal_bridge", "icon": "=", "label": "Abyssal Viaduct", "tagline": "Towering frosted steel span over a deep glacial chasm", "start_s": 240.0, "end_s": 480.0, "jump_s": 360.0},
-	{"id": "hairpin_turn", "icon": ">", "label": "Hairpin Gorge", "tagline": "Sharp banked curve skirting frozen megacity ruins", "start_s": 480.0, "end_s": 720.0, "jump_s": 600.0},
-	{"id": "mountain_descent", "icon": "v", "label": "Ridge Descent", "tagline": "Plunging steep grade down a windswept glacier pass", "start_s": 720.0, "end_s": 960.0, "jump_s": 840.0},
-	{"id": "trestle_gorge", "icon": "n", "label": "Avalanche Tunnel", "tagline": "Snow-crusted avalanche sheds plunging through darkness over the gorge", "start_s": 960.0, "end_s": 1200.0, "jump_s": 1080.0},
-	{"id": "crater_sbend", "icon": "~", "label": "Glacier S-Bend", "tagline": "Banking alternating S-curves through frozen river gorges", "start_s": 1200.0, "end_s": 1440.0, "jump_s": 1320.0},
+	{"id": "mountain_ascent", "icon": "^", "label": "Mountain Ledge", "tagline": "Ascending sheer rock-and-ice canyon walls through the storm", "start_s": 0.0, "end_s": 420.0, "jump_s": 210.0},
+	{"id": "abyssal_bridge", "icon": "=", "label": "Abyssal Viaduct", "tagline": "Towering frosted steel span over a deep glacial chasm", "start_s": 420.0, "end_s": 840.0, "jump_s": 630.0},
+	{"id": "hairpin_turn", "icon": ">", "label": "Hairpin Gorge", "tagline": "Sharp banked curve skirting frozen megacity ruins", "start_s": 840.0, "end_s": 1260.0, "jump_s": 1050.0},
+	{"id": "mountain_descent", "icon": "v", "label": "Ridge Descent", "tagline": "Plunging steep grade down a windswept glacier pass", "start_s": 1260.0, "end_s": 1680.0, "jump_s": 1470.0},
+	{"id": "trestle_gorge", "icon": "n", "label": "Avalanche Tunnel", "tagline": "Snow-crusted avalanche sheds plunging through darkness over the gorge", "start_s": 1680.0, "end_s": 2100.0, "jump_s": 1890.0},
+	{"id": "crater_sbend", "icon": "~", "label": "Glacier S-Bend", "tagline": "Banking alternating S-curves through frozen river gorges", "start_s": 2100.0, "end_s": 2520.0, "jump_s": 2310.0},
+	{"id": "frozen_strait", "icon": "#", "label": "Frozen Strait Causeway", "tagline": "Long sweeping sea-ice viaduct across a shattered glacier strait", "start_s": 2520.0, "end_s": 2940.0, "jump_s": 2730.0},
+	{"id": "spiral_climb", "icon": "@", "label": "Switchback Spiral", "tagline": "Relentless banked uphill spiral carving around a towering ice spire", "start_s": 2940.0, "end_s": 3360.0, "jump_s": 3150.0},
+	{"id": "ice_canyon", "icon": "|", "label": "Rift Ice Canyon", "tagline": "Sheer twin-walled glacial fissure towering on both sides of the rails", "start_s": 3360.0, "end_s": 3780.0, "jump_s": 3570.0},
+	{"id": "sky_trestle", "icon": "+", "label": "Highland Sky-Bridge", "tagline": "High-altitude elevated steel trestle soaring above a whiteout abyss", "start_s": 3780.0, "end_s": 4200.0, "jump_s": 3990.0},
+	{"id": "bore_tunnel", "icon": "O", "label": "Sub-Glacial Bore", "tagline": "Deep rock-and-ice mountain bore tunnel on a sweeping left bend", "start_s": 4200.0, "end_s": 4620.0, "jump_s": 4410.0},
+	{"id": "mega_chicane", "icon": "S", "label": "Tundra Chicane", "tagline": "Rapid double-apex high-speed chicane weaving through buried highway ruins", "start_s": 4620.0, "end_s": 5040.0, "jump_s": 4830.0},
 ]
 
 var samples: Array[Dictionary] = []
@@ -36,7 +42,7 @@ func _init() -> void:
 			"u": u, "pos": Vector3(u, 0, 0),
 			"tangent": Vector3.RIGHT, "right": Vector3.BACK, "up": Vector3.UP,
 			"basis": Basis.IDENTITY, "yaw": 0.0, "pitch": 0.0, "bank": 0.0,
-			"curvature": 0.0, "bridge_w": 0.0, "trestle_w": 0.0, "tunnel_w": 0.0,
+			"curvature": 0.0, "bridge_w": 0.0, "trestle_w": 0.0, "tunnel_w": 0.0, "canyon_w": 0.0,
 			"cliff_side": 0.0, "cliff_height": 0.0, "valley_depth": 0.0, "world_s": u,
 		})
 	update(0.0)
@@ -67,38 +73,62 @@ func _sector_envelope(m: float, start_s: float, end_s: float, blend: float = 42.
 
 func eval_profile(world_s: float) -> Dictionary:
 	var m: float = _mod_cycle(world_s)
-	var w_asc: float = _sector_envelope(m, 0.0, 240.0, 42.0)
-	var w_brg: float = _sector_envelope(m, 240.0, 480.0, 42.0)
-	var w_hpn: float = _sector_envelope(m, 480.0, 720.0, 42.0)
-	var w_dsc: float = _sector_envelope(m, 720.0, 960.0, 42.0)
-	var w_trs: float = _sector_envelope(m, 960.0, 1200.0, 42.0)
-	var w_sbn: float = _sector_envelope(m, 1200.0, 1440.0, 42.0)
-	var total_w: float = maxf(0.00001, w_asc + w_brg + w_hpn + w_dsc + w_trs + w_sbn)
+	var b: float = 64.0
+	var w_asc: float = _sector_envelope(m, 0.0, 420.0, b)
+	var w_brg: float = _sector_envelope(m, 420.0, 840.0, b)
+	var w_hpn: float = _sector_envelope(m, 840.0, 1260.0, b)
+	var w_dsc: float = _sector_envelope(m, 1260.0, 1680.0, b)
+	var w_trs: float = _sector_envelope(m, 1680.0, 2100.0, b)
+	var w_sbn: float = _sector_envelope(m, 2100.0, 2520.0, b)
+	var w_fst: float = _sector_envelope(m, 2520.0, 2940.0, b)
+	var w_spi: float = _sector_envelope(m, 2940.0, 3360.0, b)
+	var w_cyn: float = _sector_envelope(m, 3360.0, 3780.0, b)
+	var w_sky: float = _sector_envelope(m, 3780.0, 4200.0, b)
+	var w_bor: float = _sector_envelope(m, 4200.0, 4620.0, b)
+	var w_chi: float = _sector_envelope(m, 4620.0, 5040.0, b)
+	var total_w: float = maxf(0.00001, w_asc + w_brg + w_hpn + w_dsc + w_trs + w_sbn + w_fst + w_spi + w_cyn + w_sky + w_bor + w_chi)
 
-	var sbn_phase: float = clampf((m - 1200.0) / 240.0, 0.0, 1.0)
+	var sbn_phase: float = clampf((m - 2100.0) / 420.0, 0.0, 1.0)
 	var sbn_kappa: float = sin(sbn_phase * TAU) * 0.0062
+	var chi_phase: float = clampf((m - 4620.0) / 420.0, 0.0, 1.0)
+	var chi_kappa: float = sin(chi_phase * 2.0 * TAU) * 0.0056
 
 	var curvature: float = (
 		w_asc * 0.0028 + w_brg * -0.0018 + w_hpn * -0.0064 +
-		w_dsc * 0.0034 + w_trs * -0.0032 + w_sbn * sbn_kappa
+		w_dsc * 0.0034 + w_trs * -0.0032 + w_sbn * sbn_kappa +
+		w_fst * 0.0014 + w_spi * 0.0052 + w_cyn * -0.0018 +
+		w_sky * -0.0012 + w_bor * 0.0036 + w_chi * chi_kappa
 	) / total_w
 
 	var grade: float = (
 		w_asc * 0.16 + w_brg * 0.005 + w_hpn * 0.025 +
-		w_dsc * -0.165 + w_trs * -0.02 + w_sbn * sin(sbn_phase * TAU) * 0.045
+		w_dsc * -0.165 + w_trs * -0.02 + w_sbn * sin(sbn_phase * TAU) * 0.045 +
+		w_fst * 0.0 + w_spi * 0.145 + w_cyn * 0.02 +
+		w_sky * 0.045 + w_bor * -0.03 + w_chi * -0.055
 	) / total_w
 
 	var bank: float = clampf(curvature * 16.5, -0.115, 0.115)
-	var bridge_w: float = clampf(w_brg / total_w, 0.0, 1.0)
-	var trestle_w: float = clampf(w_trs / total_w, 0.0, 1.0)
-	var tunnel_w: float = smoothstep(0.18, 0.55, trestle_w)
-	var cliff_side: float = (w_asc * -1.0 + w_hpn * -0.75 + w_dsc * -0.85 + w_sbn * -0.35) / total_w
-	var cliff_height: float = (w_asc * 58.0 + w_hpn * 44.0 + w_dsc * 62.0 + w_trs * 24.0 + w_sbn * 30.0) / total_w
-	var valley_depth: float = (w_asc * 38.0 + w_brg * 60.0 + w_hpn * 28.0 + w_dsc * 44.0 + w_trs * 54.0 + w_sbn * 22.0) / total_w
-	var idx: int = mini(5, int(floor(m / SECTOR_LEN)))
+	var bridge_w: float = clampf((w_brg + w_fst * 0.95 + w_sky * 1.0) / total_w, 0.0, 1.0)
+	var trestle_w: float = clampf((w_trs + w_bor * 0.45) / total_w, 0.0, 1.0)
+	var bore_w: float = clampf(w_bor / total_w, 0.0, 1.0)
+	var tunnel_w: float = smoothstep(0.18, 0.55, maxf(trestle_w, bore_w))
+	var canyon_w: float = clampf(w_cyn / total_w, 0.0, 1.0)
+	var cliff_side: float = (
+		w_asc * -1.0 + w_hpn * -0.75 + w_dsc * -0.85 + w_sbn * -0.35 +
+		w_spi * 1.0 + w_bor * -0.8 + w_chi * -0.25
+	) / total_w
+	var cliff_height: float = (
+		w_asc * 76.0 + w_hpn * 66.0 + w_dsc * 82.0 + w_trs * 58.0 + w_sbn * 60.0 +
+		w_spi * 96.0 + w_cyn * 94.0 + w_bor * 92.0 + w_chi * 36.0
+	) / total_w
+	var valley_depth: float = (
+		w_asc * 56.0 + w_brg * 90.0 + w_hpn * 48.0 + w_dsc * 64.0 + w_trs * 78.0 + w_sbn * 36.0 +
+		w_fst * 76.0 + w_spi * 52.0 + w_cyn * 10.0 + w_sky * 115.0 + w_bor * 42.0 + w_chi * 24.0
+	) / total_w
+	var idx: int = mini(TRACK_SECTORS.size() - 1, int(floor(m / SECTOR_LEN)))
 	return {
 		"curvature": curvature, "grade": grade, "bank": bank,
-		"bridge_w": bridge_w, "trestle_w": trestle_w, "tunnel_w": tunnel_w,
+		"bridge_w": bridge_w, "trestle_w": trestle_w, "tunnel_w": tunnel_w, "canyon_w": canyon_w,
 		"cliff_side": cliff_side, "cliff_height": cliff_height, "valley_depth": valley_depth,
 		"sector_id": TRACK_SECTORS[idx]["id"],
 	}
@@ -131,6 +161,7 @@ func _fill_frame(s: Dictionary, x: float, y: float, z: float, yaw: float, prof: 
 	s["bridge_w"] = float(prof["bridge_w"])
 	s["trestle_w"] = float(prof["trestle_w"])
 	s["tunnel_w"] = float(prof["tunnel_w"])
+	s["canyon_w"] = float(prof["canyon_w"])
 	s["cliff_side"] = float(prof["cliff_side"])
 	s["cliff_height"] = float(prof["cliff_height"])
 	s["valley_depth"] = float(prof["valley_depth"])
@@ -212,6 +243,7 @@ func sample(u: float) -> Dictionary:
 		"bridge_w": lerpf(float(a["bridge_w"]), float(b["bridge_w"]), t),
 		"trestle_w": lerpf(float(a["trestle_w"]), float(b["trestle_w"]), t),
 		"tunnel_w": lerpf(float(a["tunnel_w"]), float(b["tunnel_w"]), t),
+		"canyon_w": lerpf(float(a["canyon_w"]), float(b["canyon_w"]), t),
 		"cliff_side": lerpf(float(a["cliff_side"]), float(b["cliff_side"]), t),
 		"cliff_height": lerpf(float(a["cliff_height"]), float(b["cliff_height"]), t),
 		"valley_depth": lerpf(float(a["valley_depth"]), float(b["valley_depth"]), t),
@@ -237,7 +269,7 @@ func world_to_local_at(world_pos: Vector3, car_idx: int) -> Vector3:
 
 func cycle_sector() -> Dictionary:
 	var cur_mod: float = _mod_cycle(_last_ref_world_s)
-	var cur_idx: int = mini(5, int(floor(cur_mod / SECTOR_LEN)))
+	var cur_idx: int = mini(TRACK_SECTORS.size() - 1, int(floor(cur_mod / SECTOR_LEN)))
 	var next_idx: int = (cur_idx + 1) % TRACK_SECTORS.size()
 	var target: Dictionary = TRACK_SECTORS[next_idx]
 	var delta: float = float(target["jump_s"]) - cur_mod

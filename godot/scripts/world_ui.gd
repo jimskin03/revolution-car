@@ -7,6 +7,7 @@ extends CanvasLayer
 signal start_requested
 signal restart_requested
 signal sandbox_toggled
+signal catastrophe_toggled
 signal throttle_selected(v: float)
 signal camera_cycle_requested
 signal zoom_requested(dir: float)
@@ -38,6 +39,7 @@ var _sound: SoundEngine
 var _root: Control
 var _title_overlay: Control
 var _title_sandbox_btn: Button
+var _title_cat_btn: Button
 var _hud_layer: Control
 var _turb_vignette: ColorRect
 var _frost_vignette: ColorRect
@@ -49,6 +51,7 @@ var _pause_btn: Button
 var _mute_btn: Button
 var _vol_slider: HSlider
 var _sandbox_btn: Button
+var _cat_btn: Button
 var _throttle_btns: Dictionary = {}
 var _continent_btn: Button
 var _track_btn: Button
@@ -317,6 +320,12 @@ func _build_title_overlay() -> void:
 	_title_sandbox_btn.pressed.connect(func(): sandbox_toggled.emit())
 	inner.add_child(_title_sandbox_btn)
 
+	_title_cat_btn = _mk_btn("CATASTROPHE EVENTS: ON", C_AMBER, Color(0.22, 0.14, 0.05, 0.55), 13)
+	_title_cat_btn.name = "TitleCatastropheBtn"
+	_title_cat_btn.custom_minimum_size = Vector2(0, 38)
+	_title_cat_btn.pressed.connect(func(): catastrophe_toggled.emit())
+	inner.add_child(_title_cat_btn)
+
 
 func _build_hud() -> void:
 	_hud_layer = Control.new()
@@ -380,6 +389,12 @@ func _build_hud() -> void:
 	_sandbox_btn = _mk_btn("SBX OFF", Color(1, 1, 1, 0.18), Color(0, 0, 0, 0.4), 10)
 	_sandbox_btn.pressed.connect(func(): sandbox_toggled.emit())
 	lhb.add_child(_sandbox_btn)
+
+	_cat_btn = _mk_btn("CAT ON", C_AMBER, Color(0.26, 0.14, 0.04, 0.72), 10)
+	_cat_btn.name = "HudCatastropheBtn"
+	_cat_btn.tooltip_text = "Toggle optional catastrophe / turbulence events"
+	_cat_btn.pressed.connect(func(): catastrophe_toggled.emit())
+	lhb.add_child(_cat_btn)
 
 	for th in GameData.THROTTLES:
 		var tv: float = float(th["v"])
@@ -1198,6 +1213,8 @@ func refresh_hud() -> void:
 	_hud_layer.visible = _gs.started
 	_title_sandbox_btn.text = "SANDBOX MODE: %s" % ("ON (Stress-Free)" if _gs.sandbox else "OFF")
 	_title_sandbox_btn.add_theme_stylebox_override("normal", _style(Color(0.08, 0.25, 0.18, 0.55) if _gs.sandbox else Color(0, 0, 0, 0.35), C_EMERALD if _gs.sandbox else C_LINE, 1, 6, 10, 6))
+	_title_cat_btn.text = "CATASTROPHE EVENTS: %s" % ("ON" if _gs.catastrophe_events else "OFF (Smooth Ride)")
+	_title_cat_btn.add_theme_stylebox_override("normal", _style(Color(0.22, 0.14, 0.05, 0.55) if _gs.catastrophe_events else Color(0, 0, 0, 0.35), C_AMBER if _gs.catastrophe_events else C_LINE, 1, 6, 10, 6))
 
 	if not _gs.started:
 		return
@@ -1210,6 +1227,8 @@ func refresh_hud() -> void:
 	_mute_btn.text = "MUTE" if _sound.muted else "SND"
 	_sandbox_btn.text = "SBX ON" if _gs.sandbox else "SBX OFF"
 	_sandbox_btn.add_theme_stylebox_override("normal", _style(Color(0.08, 0.30, 0.20, 0.72) if _gs.sandbox else Color(0, 0, 0, 0.4), C_EMERALD if _gs.sandbox else Color(1, 1, 1, 0.18), 1, 6, 8, 4))
+	_cat_btn.text = "CAT ON" if _gs.catastrophe_events else "CAT OFF"
+	_cat_btn.add_theme_stylebox_override("normal", _style(Color(0.26, 0.14, 0.04, 0.72) if _gs.catastrophe_events else Color(0, 0, 0, 0.4), C_AMBER if _gs.catastrophe_events else Color(1, 1, 1, 0.18), 1, 6, 8, 4))
 
 	for th in GameData.THROTTLES:
 		var lbl: String = String(th["label"])

@@ -35,7 +35,7 @@ func _ready() -> void:
 	camera.name = "MainCamera"
 	camera.fov = 58.0
 	camera.near = 0.14
-	camera.far = 1600.0
+	camera.far = 4800.0
 	camera.current = true
 	add_child(camera)
 
@@ -64,7 +64,7 @@ func set_camera_mode(mode: String) -> void:
 		_cam_yaw = -PI * 0.5
 		_cam_dist = 132.0
 		_target_dist = 132.0
-		_cam_pitch = 0.23
+		_cam_pitch = 0.30
 		_cam_init = false
 	camera_mode_changed.emit(mode)
 
@@ -79,7 +79,7 @@ func cycle_camera_mode() -> String:
 
 func zoom_by(dir: float) -> void:
 	if camera_mode == "fulltrain":
-		_target_dist = clampf(_target_dist + dir * maxf(10.0, _target_dist * 0.22), 24.0, 175.0)
+		_target_dist = clampf(_target_dist + dir * maxf(10.0, _target_dist * 0.22), 24.0, 380.0)
 	elif camera_mode == "cutaway":
 		_target_dist = clampf(_target_dist + dir * 2.6, 7.0, 32.0)
 	else:
@@ -134,7 +134,7 @@ func apply_look_drag(rel: Vector2) -> void:
 	_cam_yaw = wrapf(_cam_yaw + rel.x * 0.0052, -PI, PI)
 	if camera_mode == "follow":
 		_manual_orbit_cd = 1.8
-	var p_min: float = 0.04 if camera_mode == "fulltrain" else -0.18
+	var p_min: float = 0.14 if camera_mode == "fulltrain" else -0.18
 	var p_max: float = 0.92 if camera_mode == "fulltrain" else 0.70
 	_cam_pitch = clampf(_cam_pitch + rel.y * 0.0040, p_min, p_max)
 
@@ -249,7 +249,11 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 	# Update Camera
 	_cam_dist += (_target_dist - _cam_dist) * (1.0 - exp(-dt * 12.0))
 	if camera_mode == "fulltrain":
-		var t_w: Vector3 = track.local_to_world(GameData.TRAIN_TOTAL_LEN * 0.5, GameData.ROOF_Y * 0.48, 0.0)
+		var follow_w: float = clampf(1.0 - (_cam_dist - 40.0) / 260.0, 0.30, 1.0)
+		var focus_x: float = lerpf(GameData.TRAIN_TOTAL_LEN * 0.5, gs.player_x, follow_w)
+		var focus_y: float = lerpf(GameData.ROOF_Y * 0.48, GameData.deck_base_y(gs.floor_idx) + 1.6, follow_w * 0.5)
+		var focus_z: float = gs.player_z * follow_w * 0.35
+		var t_w: Vector3 = track.local_to_world(focus_x, focus_y, focus_z)
 		var fx: float = cos(_cam_yaw)
 		var fz: float = sin(_cam_yaw)
 		var hd: float = cos(_cam_pitch) * _cam_dist
