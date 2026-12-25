@@ -1,8 +1,8 @@
 class_name TrackSpline
 extends RefCounted
 
-const SECTOR_LEN: float = 420.0
-const TRACK_CYCLE_LEN: float = SECTOR_LEN * 12.0 # 5040m repeating 12-route loop
+const SECTOR_LEN: float = 900.0
+const TRACK_CYCLE_LEN: float = SECTOR_LEN * 12.0 # 10800m repeating transcontinental 12-route loop
 const U_MIN: float = -900.0
 const U_MAX: float = 1600.0
 const SAMPLE_COUNT: int = 626
@@ -10,25 +10,25 @@ const DU: float = (U_MAX - U_MIN) / float(SAMPLE_COUNT - 1) # 4.0m
 const U_REF: float = GameData.TRAIN_TOTAL_LEN * 0.5 # 90m
 
 const TRACK_SECTORS: Array = [
-	{"id": "mountain_ascent", "icon": "^", "label": "Mountain Ledge", "tagline": "Ascending sheer rock-and-ice canyon walls through the storm", "start_s": 0.0, "end_s": 420.0, "jump_s": 210.0},
-	{"id": "abyssal_bridge", "icon": "=", "label": "Abyssal Viaduct", "tagline": "Towering frosted steel span over a deep glacial chasm", "start_s": 420.0, "end_s": 840.0, "jump_s": 630.0},
-	{"id": "hairpin_turn", "icon": ">", "label": "Hairpin Gorge", "tagline": "Sharp banked curve skirting frozen megacity ruins", "start_s": 840.0, "end_s": 1260.0, "jump_s": 1050.0},
-	{"id": "mountain_descent", "icon": "v", "label": "Ridge Descent", "tagline": "Plunging steep grade down a windswept glacier pass", "start_s": 1260.0, "end_s": 1680.0, "jump_s": 1470.0},
-	{"id": "trestle_gorge", "icon": "n", "label": "Avalanche Tunnel", "tagline": "Snow-crusted avalanche sheds plunging through darkness over the gorge", "start_s": 1680.0, "end_s": 2100.0, "jump_s": 1890.0},
-	{"id": "crater_sbend", "icon": "~", "label": "Glacier S-Bend", "tagline": "Banking alternating S-curves through frozen river gorges", "start_s": 2100.0, "end_s": 2520.0, "jump_s": 2310.0},
-	{"id": "frozen_strait", "icon": "#", "label": "Frozen Strait Causeway", "tagline": "Long sweeping sea-ice viaduct across a shattered glacier strait", "start_s": 2520.0, "end_s": 2940.0, "jump_s": 2730.0},
-	{"id": "spiral_climb", "icon": "@", "label": "Switchback Spiral", "tagline": "Relentless banked uphill spiral carving around a towering ice spire", "start_s": 2940.0, "end_s": 3360.0, "jump_s": 3150.0},
-	{"id": "ice_canyon", "icon": "|", "label": "Rift Ice Canyon", "tagline": "Sheer twin-walled glacial fissure towering on both sides of the rails", "start_s": 3360.0, "end_s": 3780.0, "jump_s": 3570.0},
-	{"id": "sky_trestle", "icon": "+", "label": "Highland Sky-Bridge", "tagline": "High-altitude elevated steel trestle soaring above a whiteout abyss", "start_s": 3780.0, "end_s": 4200.0, "jump_s": 3990.0},
-	{"id": "bore_tunnel", "icon": "O", "label": "Sub-Glacial Bore", "tagline": "Deep rock-and-ice mountain bore tunnel on a sweeping left bend", "start_s": 4200.0, "end_s": 4620.0, "jump_s": 4410.0},
-	{"id": "mega_chicane", "icon": "S", "label": "Tundra Chicane", "tagline": "Rapid double-apex high-speed chicane weaving through buried highway ruins", "start_s": 4620.0, "end_s": 5040.0, "jump_s": 4830.0},
+	{"id": "meridian_straight", "icon": "-", "label": "Meridian Straight", "tagline": "Arrow-straight transcontinental main line across vast frozen plains", "start_s": 0.0, "end_s": 900.0, "jump_s": 450.0},
+	{"id": "mountain_ascent", "icon": "^", "label": "Mountain Ledge", "tagline": "Long steady climb ascending sheer rock-and-ice canyon walls", "start_s": 900.0, "end_s": 1800.0, "jump_s": 1350.0},
+	{"id": "abyssal_bridge", "icon": "=", "label": "Abyssal Viaduct", "tagline": "Arrow-straight monumental steel span over a deep glacial chasm", "start_s": 1800.0, "end_s": 2700.0, "jump_s": 2250.0},
+	{"id": "eastbound_sweep", "icon": ">", "label": "Eastbound Sweep", "tagline": "Gentle sweeping left curve skirting frozen megacity ruins", "start_s": 2700.0, "end_s": 3600.0, "jump_s": 3150.0},
+	{"id": "mountain_descent", "icon": "v", "label": "Ridge Descent", "tagline": "Long steady downhill grade plunging down a windswept glacier pass", "start_s": 3600.0, "end_s": 4500.0, "jump_s": 4050.0},
+	{"id": "trestle_gorge", "icon": "n", "label": "Avalanche Tunnel", "tagline": "Arrow-straight snow-crusted avalanche sheds across the gorge", "start_s": 4500.0, "end_s": 5400.0, "jump_s": 4950.0},
+	{"id": "frozen_strait", "icon": "#", "label": "Frozen Strait Causeway", "tagline": "Arrow-straight endless sea-ice viaduct across a shattered glacier strait", "start_s": 5400.0, "end_s": 6300.0, "jump_s": 5850.0},
+	{"id": "crater_sbend", "icon": "~", "label": "Glacier S-Bend", "tagline": "Wide, graceful gentle S-skew through frozen river valleys", "start_s": 6300.0, "end_s": 7200.0, "jump_s": 6750.0},
+	{"id": "ice_canyon", "icon": "|", "label": "Rift Ice Canyon", "tagline": "Arrow-straight sheer twin-walled glacier fissure", "start_s": 7200.0, "end_s": 8100.0, "jump_s": 7650.0},
+	{"id": "highland_climb", "icon": "@", "label": "Highland Climb", "tagline": "Gentle right-skewed mountain climb beneath towering ice spires", "start_s": 8100.0, "end_s": 9000.0, "jump_s": 8550.0},
+	{"id": "sky_trestle", "icon": "+", "label": "Highland Sky-Bridge", "tagline": "Arrow-straight high-altitude steel trestle soaring above a whiteout abyss", "start_s": 9000.0, "end_s": 9900.0, "jump_s": 9450.0},
+	{"id": "bore_tunnel", "icon": "O", "label": "Sub-Glacial Bore", "tagline": "Gentle descending rock-and-ice mountain bore tunnel", "start_s": 9900.0, "end_s": 10800.0, "jump_s": 10350.0},
 ]
 
 var samples: Array[Dictionary] = []
 var world_heading_rad: float = 0.0
 var scroll_s: float = 0.0
-var track_manual_offset: float = 140.0
-var _last_ref_world_s: float = 140.0 + U_REF
+var track_manual_offset: float = 250.0
+var _last_ref_world_s: float = 250.0 + U_REF
 var _ref_idx: int = 0
 var _has_prev: bool = false
 var _prev_scroll_s: float = 0.0
@@ -73,57 +73,53 @@ func _sector_envelope(m: float, start_s: float, end_s: float, blend: float = 42.
 
 func eval_profile(world_s: float) -> Dictionary:
 	var m: float = _mod_cycle(world_s)
-	var b: float = 64.0
-	var w_asc: float = _sector_envelope(m, 0.0, 420.0, b)
-	var w_brg: float = _sector_envelope(m, 420.0, 840.0, b)
-	var w_hpn: float = _sector_envelope(m, 840.0, 1260.0, b)
-	var w_dsc: float = _sector_envelope(m, 1260.0, 1680.0, b)
-	var w_trs: float = _sector_envelope(m, 1680.0, 2100.0, b)
-	var w_sbn: float = _sector_envelope(m, 2100.0, 2520.0, b)
-	var w_fst: float = _sector_envelope(m, 2520.0, 2940.0, b)
-	var w_spi: float = _sector_envelope(m, 2940.0, 3360.0, b)
-	var w_cyn: float = _sector_envelope(m, 3360.0, 3780.0, b)
-	var w_sky: float = _sector_envelope(m, 3780.0, 4200.0, b)
-	var w_bor: float = _sector_envelope(m, 4200.0, 4620.0, b)
-	var w_chi: float = _sector_envelope(m, 4620.0, 5040.0, b)
-	var total_w: float = maxf(0.00001, w_asc + w_brg + w_hpn + w_dsc + w_trs + w_sbn + w_fst + w_spi + w_cyn + w_sky + w_bor + w_chi)
+	var b: float = 160.0
+	var w_str: float = _sector_envelope(m, 0.0, 900.0, b)
+	var w_asc: float = _sector_envelope(m, 900.0, 1800.0, b)
+	var w_brg: float = _sector_envelope(m, 1800.0, 2700.0, b)
+	var w_swp: float = _sector_envelope(m, 2700.0, 3600.0, b)
+	var w_dsc: float = _sector_envelope(m, 3600.0, 4500.0, b)
+	var w_trs: float = _sector_envelope(m, 4500.0, 5400.0, b)
+	var w_fst: float = _sector_envelope(m, 5400.0, 6300.0, b)
+	var w_sbn: float = _sector_envelope(m, 6300.0, 7200.0, b)
+	var w_cyn: float = _sector_envelope(m, 7200.0, 8100.0, b)
+	var w_hgc: float = _sector_envelope(m, 8100.0, 9000.0, b)
+	var w_sky: float = _sector_envelope(m, 9000.0, 9900.0, b)
+	var w_bor: float = _sector_envelope(m, 9900.0, 10800.0, b)
+	var total_w: float = maxf(0.00001, w_str + w_asc + w_brg + w_swp + w_dsc + w_trs + w_fst + w_sbn + w_cyn + w_hgc + w_sky + w_bor)
 
-	var sbn_phase: float = clampf((m - 2100.0) / 420.0, 0.0, 1.0)
-	var sbn_kappa: float = sin(sbn_phase * TAU) * 0.0062
-	var chi_phase: float = clampf((m - 4620.0) / 420.0, 0.0, 1.0)
-	var chi_kappa: float = sin(chi_phase * 2.0 * TAU) * 0.0056
+	var sbn_phase: float = clampf((m - 6300.0) / 900.0, 0.0, 1.0)
+	var sbn_kappa: float = sin(sbn_phase * TAU) * 0.0014
 
 	var curvature: float = (
-		w_asc * 0.0028 + w_brg * -0.0018 + w_hpn * -0.0064 +
-		w_dsc * 0.0034 + w_trs * -0.0032 + w_sbn * sbn_kappa +
-		w_fst * 0.0014 + w_spi * 0.0052 + w_cyn * -0.0018 +
-		w_sky * -0.0012 + w_bor * 0.0036 + w_chi * chi_kappa
+		w_str * 0.0 + w_asc * 0.00035 + w_brg * 0.0 + w_swp * -0.0013 +
+		w_dsc * 0.0004 + w_trs * 0.0 + w_fst * 0.0 + w_sbn * sbn_kappa +
+		w_cyn * 0.0 + w_hgc * 0.0012 + w_sky * 0.0 + w_bor * -0.0007
 	) / total_w
 
 	var grade: float = (
-		w_asc * 0.16 + w_brg * 0.005 + w_hpn * 0.025 +
-		w_dsc * -0.165 + w_trs * -0.02 + w_sbn * sin(sbn_phase * TAU) * 0.045 +
-		w_fst * 0.0 + w_spi * 0.145 + w_cyn * 0.02 +
-		w_sky * 0.045 + w_bor * -0.03 + w_chi * -0.055
+		w_str * 0.0 + w_asc * 0.085 + w_brg * 0.0 + w_swp * -0.035 +
+		w_dsc * -0.095 + w_trs * -0.025 + w_fst * 0.0 + w_sbn * 0.020 +
+		w_cyn * 0.030 + w_hgc * 0.080 + w_sky * 0.0 + w_bor * -0.060
 	) / total_w
 
-	var bank: float = clampf(curvature * 16.5, -0.115, 0.115)
+	var bank: float = clampf(curvature * 14.0, -0.055, 0.055)
 	var bridge_w: float = clampf((w_brg + w_fst * 0.95 + w_sky * 1.0) / total_w, 0.0, 1.0)
 	var trestle_w: float = clampf((w_trs + w_bor * 0.45) / total_w, 0.0, 1.0)
 	var bore_w: float = clampf(w_bor / total_w, 0.0, 1.0)
 	var tunnel_w: float = smoothstep(0.18, 0.55, maxf(trestle_w, bore_w))
 	var canyon_w: float = clampf(w_cyn / total_w, 0.0, 1.0)
 	var cliff_side: float = (
-		w_asc * -1.0 + w_hpn * -0.75 + w_dsc * -0.85 + w_sbn * -0.35 +
-		w_spi * 1.0 + w_bor * -0.8 + w_chi * -0.25
+		w_asc * -1.0 + w_swp * -0.65 + w_dsc * -0.85 + w_sbn * -0.30 +
+		w_hgc * 1.0 + w_bor * -0.75
 	) / total_w
 	var cliff_height: float = (
-		w_asc * 76.0 + w_hpn * 66.0 + w_dsc * 82.0 + w_trs * 58.0 + w_sbn * 60.0 +
-		w_spi * 96.0 + w_cyn * 94.0 + w_bor * 92.0 + w_chi * 36.0
+		w_asc * 78.0 + w_swp * 52.0 + w_dsc * 82.0 + w_trs * 58.0 + w_sbn * 54.0 +
+		w_hgc * 94.0 + w_cyn * 92.0 + w_bor * 90.0
 	) / total_w
 	var valley_depth: float = (
-		w_asc * 56.0 + w_brg * 90.0 + w_hpn * 48.0 + w_dsc * 64.0 + w_trs * 78.0 + w_sbn * 36.0 +
-		w_fst * 76.0 + w_spi * 52.0 + w_cyn * 10.0 + w_sky * 115.0 + w_bor * 42.0 + w_chi * 24.0
+		w_str * 18.0 + w_asc * 54.0 + w_brg * 95.0 + w_swp * 38.0 + w_dsc * 64.0 + w_trs * 74.0 +
+		w_fst * 78.0 + w_sbn * 36.0 + w_cyn * 10.0 + w_hgc * 52.0 + w_sky * 115.0 + w_bor * 42.0
 	) / total_w
 	var idx: int = mini(TRACK_SECTORS.size() - 1, int(floor(m / SECTOR_LEN)))
 	return {
