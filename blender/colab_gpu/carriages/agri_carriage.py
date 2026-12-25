@@ -88,7 +88,7 @@ def add_box(
         bpy.ops.object.modifier_apply(modifier=mod.name)
     ob.data.materials.append(mat)
     if parent is not None:
-        ob.parent = parent
+        parent_keep_world(ob, parent)
     return ob
 
 
@@ -113,7 +113,7 @@ def add_cylinder(
     ob.name = name
     ob.data.materials.append(mat)
     if parent is not None:
-        ob.parent = parent
+        parent_keep_world(ob, parent)
     return ob
 
 
@@ -138,7 +138,7 @@ def add_torus(
     ob.name = name
     ob.data.materials.append(mat)
     if parent is not None:
-        ob.parent = parent
+        parent_keep_world(ob, parent)
     return ob
 
 
@@ -150,8 +150,21 @@ def add_ico(name: str, loc: tuple, radius: float, scale: tuple, mat: bpy.types.M
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     ob.data.materials.append(mat)
     if parent is not None:
-        ob.parent = parent
+        parent_keep_world(ob, parent)
     return ob
+
+
+def parent_keep_world(ob: bpy.types.Object, parent) -> None:
+    """Parent ob while keeping the world-space coordinates it was authored with.
+
+    Plain `ob.parent = parent` leaves matrix_parent_inverse at identity, so a parent
+    placed away from the origin (e.g. the Chassis box at X=9) offsets every child by
+    the parent's location. Setting the inverse cancels that offset.
+    """
+    if parent is None:
+        return
+    ob.parent = parent
+    ob.matrix_parent_inverse = parent.matrix_world.inverted()
 
 
 def add_empty(name: str) -> bpy.types.Object:
@@ -169,7 +182,7 @@ def _finish_mesh(name: str, bm: "bmesh.types.BMesh", mat, parent) -> bpy.types.O
     bpy.context.scene.collection.objects.link(ob)
     ob.data.materials.append(mat)
     if parent is not None:
-        ob.parent = parent
+        parent_keep_world(ob, parent)
     return ob
 
 
@@ -577,12 +590,60 @@ def build_roof_fittings(roof, mats: dict, bake: List) -> None:
             bake.append(add_cylinder(f"Roof_VentCap_{i}_{sgn}", (hx, vy, vz), 0.12, 0.14, steel, roof, verts=10))
 
 
+def add_vault_bulkhead(name: str, x_end: float, mat, thickness: float = 0.22) -> bpy.types.Object:
+    """Upper-deck end bulkhead whose top follows the greenhouse vault arc.
+
+    Fills the end above the upper deck (Z = UPPER_Z) up to the vault arc, leaving the
+    open 2.30 m centered gangway portal (Y in [-1.15, +1.15]) below the door header
+    height (UPPER_Z + 2.75). The outer radius sits just inside the glass inner face.
+    """
+    radius = VAULT_R - 0.04  # glass inner face is at VAULT_R - 0.025
+    z_bottom = UPPER_Z
+    door_top = UPPER_Z + 2.75
+    segments = 40
+
+    # Outline in (Y, Z), counter-clockwise, starting at the bottom of the -Y side.
+    outline: List[Tuple[float, float]] = [(-radius, z_bottom), (-DOOR_HALF_Y, z_bottom), (-DOOR_HALF_Y, door_top)]
+    # Up the -Y jamb, across the door header underside, and down the +Y jamb.
+    outline.append((DOOR_HALF_Y, door_top))
+    outline.append((DOOR_HALF_Y, z_bottom))
+    outline.append((radius, z_bottom))
+    outline.append((radius, SPRING_Z))
+    # Arc from +Y springing (t = pi) over the crown to -Y springing (t = 0).
+    for i in range(1, segments):
+        t = math.pi * (1.0 - i / segments)
+        outline.append(arc_point(t, radius))
+    outline.append((-radius, SPRING_Z))
+
+    bm = bmesh.new()
+    x_a = x_end - thickness * 0.5
+    x_b = x_end + thickness * 0.5
+    ring_a = [bm.verts.new((x_a, y, z)) for y, z in outline]
+    ring_b = [bm.verts.new((x_b, y, z)) for y, z in outline]
+    fa = bm.faces.new(ring_a)
+    fb = bm.faces.new(ring_b)
+    n = len(outline)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((ring_a[i], ring_a[j], ring_b[j], ring_b[i]))
+    # Concave outline (door notch): triangulate the end caps cleanly.
+    bmesh.ops.triangulate(bm, faces=[fa, fb])
+    return _finish_mesh(name, bm, mat, None)
+
+
 def build_bulkheads(mats: dict, bake: List) -> None:
     """End bulkheads with open 2.30 m gangway portals on both decks at X=0 and X=18."""
     inner, trim, brass, hull = mats["inner"], mats["trim"], mats["brass"], mats["hull"]
     side_w = HALF_W - DOOR_HALF_Y
     for x_end in (0.0, CAR_LEN):
         for fz in (LOWER_Z, UPPER_Z):
+            if fz == UPPER_Z:
+                # Upper deck: clip the end bulkhead to the semicircular greenhouse vault
+                # so the square corners never poke outside the curved glass dome.
+                bake.append(add_vault_bulkhead(f"BulkVault_{x_end}", x_end, inner))
+                add_box(f"TrimL_{x_end}_{fz}", (x_end, -DOOR_HALF_Y, fz + 1.375), (0.28, 0.12, 2.75), brass)
+                add_box(f"TrimR_{x_end}_{fz}", (x_end, DOOR_HALF_Y, fz + 1.375), (0.28, 0.12, 2.75), brass)
+                continue
             h = DECK_H - 0.05
             bake.append(add_box(f"BulkL_{x_end}_{fz}", (x_end, -(DOOR_HALF_Y + side_w * 0.5), fz + h * 0.5), (0.22, side_w, h), inner))
             bake.append(add_box(f"BulkR_{x_end}_{fz}", (x_end, (DOOR_HALF_Y + side_w * 0.5), fz + h * 0.5), (0.22, side_w, h), inner))
