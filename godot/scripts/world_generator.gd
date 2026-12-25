@@ -541,8 +541,8 @@ func _build_mid_ruins() -> void:
 			var dist_z: float
 			var band_scale: float = 1.0
 			if band_roll < 0.25:
-				# Band 1: Near trackside ruins (28-110m)
-				dist_z = 28.0 + _seeded(seed_base + 2.0) * 82.0
+				# Band 1: Near trackside ruins (48-138m) — clear of wide buildings
+				dist_z = 48.0 + _seeded(seed_base + 2.0) * 90.0
 				band_scale = 0.90
 			elif band_roll < 0.55:
 				# Band 2: Mid valley ruins (110-320m)
