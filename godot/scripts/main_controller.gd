@@ -70,12 +70,33 @@ func _find_near_npc() -> Dictionary:
 	return best
 
 
+func _find_near_log() -> Dictionary:
+	var best: Dictionary = {}
+	var best_d: float = 2.6
+	var cur_ci: int = _gs.get_player_car_idx()
+	var cur_car_id: String = String(_gs.carriages[cur_ci]["id"])
+	for entry in GameData.ENGINEERING_LOGS:
+		if String(entry["car"]) != cur_car_id or int(entry["floor"]) != _gs.floor_idx:
+			continue
+		var tx: float = float(cur_ci) * GameData.CAR_LEN + float(entry["local_x"])
+		var tz: float = float(entry["local_z"]) + 0.65
+		var d: float = Vector2(tx - _gs.player_x, tz - _gs.player_z).length()
+		if d < best_d:
+			best_d = d
+			best = entry
+	return best
+
+
 func _do_interact() -> void:
-	if not _gs.started or _gs.over_reason != "" or _gs.dialogue_npc_id != "":
+	if not _gs.started or _gs.over_reason != "" or _gs.dialogue_npc_id != "" or _gs.active_log_id != "":
 		return
 	var nn: Dictionary = _find_near_npc()
 	if not nn.is_empty():
 		_ui.open_dialogue(String(nn["id"]))
+		return
+	var nl: Dictionary = _find_near_log()
+	if not nl.is_empty():
+		_ui.open_engineering_log(String(nl["id"]))
 		return
 	_gs.run_carriage_action(_gs.get_player_car_idx())
 
@@ -97,6 +118,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		_sound.unlock()
 		var kc: int = (event as InputEventKey).keycode
+		if kc == KEY_ESCAPE and (_gs.dialogue_npc_id != "" or _gs.active_log_id != ""):
+			_ui.close_modals()
+			get_viewport().set_input_as_handled()
+			return
 		if kc == KEY_TAB:
 			_ui.toggle_drawer("car")
 			get_viewport().set_input_as_handled()
@@ -136,7 +161,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton and event.pressed:
 		_sound.unlock()
-	if _gs.started and _gs.dialogue_npc_id == "":
+	if _gs.started and _gs.dialogue_npc_id == "" and _gs.active_log_id == "":
 		_player.handle_unhandled_input(event)
 
 
@@ -158,19 +183,24 @@ func _process(delta: float) -> void:
 	_weather.update_weather(_gs, _track, dt, t, cam_pos, _player.camera_mode)
 	_world.update_world(_gs, _track, t, _player.camera_mode, _weather.get_fog_color())
 
-	var running_now: bool = _gs.started and not _gs.paused and _gs.over_reason == "" and _gs.dialogue_npc_id == ""
+	var running_now: bool = _gs.started and not _gs.paused and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == ""
 	_sound.sync_ambient(dt, running_now, _gs.pace, _gs.walking, _gs.sprinting, _gs.climb_active, _gs.weather_id, _player.camera_mode, _gs.turb_intensity if running_now else 0.0)
 
-	_mobile.visible = _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == ""
+	_mobile.visible = _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == ""
 
 	var nn: Dictionary = _find_near_npc()
+	var nl: Dictionary = _find_near_log() if nn.is_empty() else {}
 	var anchor_w: Vector3
 	var vis_p: bool = false
 	if _gs.started and not nn.is_empty():
 		anchor_w = _npcs.get_npc_world_pos(String(nn["id"])) + Vector3.UP * 2.15
 		vis_p = not _player.camera.is_position_behind(anchor_w)
+	elif _gs.started and not nl.is_empty():
+		var tx: float = float(_gs.get_player_car_idx()) * GameData.CAR_LEN + float(nl["local_x"])
+		anchor_w = _track.local_to_world(tx, GameData.deck_base_y(int(nl["floor"])) + 1.85, float(nl["local_z"]) + 0.2)
+		vis_p = not _player.camera.is_position_behind(anchor_w)
 	elif _gs.started:
 		anchor_w = _track.local_to_world(_gs.player_x, GameData.deck_base_y(_gs.floor_idx) + 2.05, _gs.player_z)
 		vis_p = false
 	var sp: Vector2 = _player.camera.unproject_position(anchor_w) if vis_p else Vector2.ZERO
-	_ui.update_ui(dt, t, nn, sp, vis_p)
+	_ui.update_ui(dt, t, nn, nl, sp, vis_p)

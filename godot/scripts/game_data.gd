@@ -96,10 +96,16 @@ const NPC_DEFS: Array = [
 	{"id": "ilya", "name": "Ilya Sorin", "role": "Navigator", "car": "loco", "floor": 1, "fx": 0.30, "faction": "guild", "coat": "#4a5a6a", "leader": false,
 	 "voice": "The loop is 4,100 kilometres of track and habit. I chart both.",
 	 "lore": "Ilya keeps two charts: the official loop, and one he draws from memory of his grandfather's stories — with a spur line that officially does not exist.",
+	 "tech_log_id": "meridian_chase",
+	 "tech_btn": "Ask why we loop all 7 continents",
+	 "tech_reply": "Park a hull in a katabatic gale and wind-packed snow turns to concrete ice inside an hour — it buries the roof hatches and chokes the oxygen intakes. By looping all seven continents without stopping, we outrun storm cells and chase the warmest solar meridian around the globe.",
 	 "help_label": "Fund new charting instruments", "help_cost": {"parts": 5}, "help_gain": {"order": 3}, "help_text": "Ilya recalibrates the dead-reckoning rig. The train knows where it is again."},
 	{"id": "priya", "name": "Priya Nair", "role": "Reactor technician", "car": "loco", "floor": 0, "fx": 0.42, "faction": "guild", "coat": "#8a5a2a", "leader": false,
 	 "voice": "She hums at 50 hertz when she's happy. Today she is not happy.",
 	 "lore": "Priya talks to the reactor like a grandmother. The Guild pretends not to notice that it works.",
+	 "tech_log_id": "ram_condensers",
+	 "tech_btn": "Ask about the ram-air condensers",
+	 "tech_reply": "A reactor can't make power from heat alone — it needs a cold sink. Exposed fans freeze solid with spindrift at -100°C, so we run flush ram-air cryo-radiators down the nose hull: 80 to 120 km/h forces clean razor air across liquid-sodium loops. Stop moving, airflow dies, and the core has to throttle down or SCRAM.",
 	 "help_label": "Give her crew a hot meal break", "help_cost": {"food": 4}, "help_gain": {"heat": 4}, "help_text": "Fed technicians, steadier hands. Heat output climbs."},
 	{"id": "voss", "name": "Helena Voss", "role": "Director of the Directorate", "car": "exec", "floor": 1, "fx": 0.50, "faction": "directorate", "coat": "#5c4a6a", "leader": true,
 	 "voice": "Commander. The train survives on structure. Do not mistake noise for a mandate.",
@@ -128,6 +134,9 @@ const NPC_DEFS: Array = [
 	{"id": "kenji", "name": "Kenji Sato", "role": "Filtration engineer", "car": "water", "floor": 0, "fx": 0.50, "faction": "guild", "coat": "#3a5a6a", "leader": false,
 	 "voice": "Water remembers everything we do to it. So do I.",
 	 "lore": "Kenji can taste which carriage a sample came from. He has won bets on it for a decade.",
+	 "tech_log_id": "snow_ram_water",
+	 "tech_btn": "Ask about the snow-ram plows",
+	 "tech_reply": "No closed-loop recycler stays lossless over decades — airlock steam, leaks, and hydroponics bleed us dry. Heated ram-intake plows under the nose shave dry snow at speed into melt-tanks wrapped around the secondary coolant loop. Stop on the rails and we melt a dry ice trench in minutes, zero fresh water coming in.",
 	 "help_label": "Approve membrane replacements", "help_cost": {"parts": 6}, "help_gain": {"water": 8}, "help_text": "New membranes sigh into place. The taps run clear by morning."},
 	{"id": "roxy", "name": "Roxy Vale", "role": "Fixer, Independents", "car": "industrial", "floor": 1, "fx": 0.35, "faction": "independents", "coat": "#7a3a4a", "leader": true,
 	 "voice": "Commander. Everything aboard is for sale except the things that matter. Those, I rent.",
@@ -136,10 +145,16 @@ const NPC_DEFS: Array = [
 	{"id": "boris", "name": "Boris Petrov", "role": "Industrial foreman", "car": "industrial", "floor": 0, "fx": 0.65, "faction": "commons", "coat": "#5c4a38", "leader": false,
 	 "voice": "We melt the old world down and cast the new one. Mind the sparks.",
 	 "lore": "Boris lost two fingers to the press in Year 19 and named the machine after his wife. Both still run.",
+	 "tech_log_id": "cryo_seize",
+	 "tech_btn": "Ask about the 5-minute stop limit",
+	 "tech_reply": "At -100°C, ordinary steel turns brittle and bearing grease hardens into glass. While we roll, wheel-rail friction and inductive eddy-current warmers keep the axles alive. Halt on bare rail steel and moisture flash-freezes the brakes and wheels solid — past five minutes, full nuclear torque shears the axles before they break free.",
 	 "help_label": "Shorten the furnace shifts", "help_cost": {"food": 4}, "help_gain": {"parts": 6, "morale": 3}, "help_text": "Rested crews, fewer accidents, better castings. Boris almost smiles."},
 	{"id": "mara", "name": "Mara Kade", "role": "Chief Engineer, Guild", "car": "engineering", "floor": 0, "fx": 0.45, "faction": "guild", "coat": "#8a4a22", "leader": true,
 	 "voice": "Commander. I'll keep her alive. You keep her worth living on. Deal?",
 	 "lore": "Mara apprenticed at nine, rebuilt a bogie at fourteen, and has not slept through a night since. The Guild would follow her off the train. She has never asked.",
+	 "tech_log_id": "bogie_actuators",
+	 "tech_btn": "Ask about bogie heat actuators",
+	 "tech_reply": "High-voltage heating cables across ten violently flexing couplings at -100°C would snap in a storm and kill everyone behind the break. So the Loco only sends mechanical drawbar pull down the steel. Every carriage heats itself with regenerative bogie generators and hydraulic suspension actuators turned by rolling rail vibration — stop the wheels and the Rear freezes first.",
 	 "help_label": "Give Engineering first call on parts", "help_cost": {"parts": 5}, "help_gain": {"order": 3}, "help_text": "Mara's crews swarm the worst carriages. The whole train sounds healthier."},
 	{"id": "nia", "name": "Nia Okafor", "role": "Commons organiser", "car": "residential", "floor": 0, "fx": 0.40, "faction": "commons", "coat": "#3f6a4a", "leader": true,
 	 "voice": "We are not asking for the Executive's chairs. Just their soup, their heat, their doctor.",
@@ -156,6 +171,9 @@ const NPC_DEFS: Array = [
 	{"id": "juno", "name": "Juno Park", "role": "Rearborn leader", "car": "rear", "floor": 1, "fx": 0.60, "faction": "rear", "coat": "#a83a28", "leader": true,
 	 "voice": "I've lived my whole life within sight of the tail lamp. Show me the front of my own home.",
 	 "lore": "Juno organises the rear's work rotas, childcare and — Security believes — something else. She smiles when asked.",
+	 "tech_log_id": "bogie_actuators",
+	 "tech_btn": "Ask why the Rear freezes first",
+	 "tech_reply": "Up front, the Loco and Executive salons sit on direct reactor coolant pipes. Back here we only get heat when the bogie actuators roll and grind against the steel — pull that STOP lever and the front keeps its tea hot while our kids wake up with frost inside the blankets.",
 	 "help_label": "Grant rear families corridor passes", "help_cost": {}, "help_gain": {"morale": 4, "order": -2}, "help_text": "Rearborn children see the hydroponics for the first time. Lucia cries, then feeds them."},
 ]
 
@@ -800,6 +818,100 @@ const CHAPTERS: Array = [
 ]
 
 
+const ENGINEERING_LOGS: Array = [
+	{
+		"id": "bogie_actuators",
+		"code": "LOG 01 · KINETIC HEATING",
+		"title": "Mechanical Drawbar Pull & Bogie Heat Actuators",
+		"short_title": "Bogie Actuators",
+		"car": "engineering",
+		"floor": 0,
+		"local_x": 9.0,
+		"local_z": -2.28,
+		"author": "Mara Kade",
+		"role": "Chief Engineer, Guild",
+		"summary": "Why each carriage generates its own floor heat from rolling kinetic energy instead of power cables.",
+		"entry": "People ask why we don't just string high-voltage heating cables back from the reactor. Try running live copper across ten couplings flexing violently through mountain curves at -100°C: one snapped cable in a storm kills every car behind the break.\n\nInstead, the Locomotive sends pure mechanical drawbar pull down the steel couplings. Each carriage heats and lights itself through regenerative bogie generators and hydraulic suspension actuators that convert rolling kinetic energy and rail vibration straight into local floor warmth. Halt the wheels and Loco plus Executive coast on direct coolant pipes — while the Rear freezes first.",
+		"impact": "Gameplay tie-in: Throttle STOP cuts kinetic heat generation across trailing carriages, turning speed control into a real political weapon.",
+	},
+	{
+		"id": "cryo_seize",
+		"code": "LOG 02 · CRYO-SEIZE",
+		"title": "Cryo-Seize & Flash-Welding (5-Min Limit)",
+		"short_title": "Cryo-Seize Limit",
+		"car": "industrial",
+		"floor": 0,
+		"local_x": 9.0,
+		"local_z": -2.28,
+		"author": "Boris Petrov",
+		"role": "Industrial Foreman",
+		"summary": "Why standing on sub-zero rails past five minutes flash-welds the wheels and risks shearing every axle.",
+		"entry": "Below -100°C, ordinary steel drops past its ductile-to-brittle transition, bearing grease turns into solid glass, and stray condensation locks metal like cement. While the Meridian rolls, wheel-rail friction and inductive eddy-current warmers in every bogie keep axles and suspension joints safely above the brittle threshold.\n\nStop moving and the -100°C rail steel wicks that warmth straight out of the treads. Brake shoes and bearings flash-freeze, effectively ice-welding steel wheels to the track. Past five minutes, even full nuclear drawbar torque shears the axles before they break free.",
+		"impact": "Gameplay tie-in: Normal-mode STOP drains 10% train health per minute (50% over 5 minutes) before emergency auto-resume.",
+	},
+	{
+		"id": "ram_condensers",
+		"code": "LOG 03 · RAM-AIR CONDENSERS",
+		"title": "Flush Ram-Air Cryo-Condensers",
+		"short_title": "Ram-Air Condensers",
+		"car": "loco",
+		"floor": 0,
+		"local_x": 5.4,
+		"local_z": -2.28,
+		"author": "Priya Nair",
+		"role": "Reactor Technician",
+		"summary": "Why the nuclear core itself requires high-speed airflow across its hull radiators to avoid SCRAM.",
+		"entry": "A nuclear reactor can't turn heat into electricity on its own — thermodynamics demands a cold sink to reject waste heat and spin the turbines. Exposed cooling fans choke with frost and shatter in sub-zero spindrift, so the Locomotive carries flush-mounted ram-air cryo-radiators along its streamlined nose.\n\nCruising at 80-120 km/h forces razor-thin -100°C air across closed-loop liquid-sodium heat exchangers, scouring the intakes frost-free and supercharging turbine efficiency. Halt the train and airflow collapses: condensers overheat, forcing an automatic throttle-down or SCRAM and immediate brownouts down the line.",
+		"impact": "Gameplay tie-in: Forward speed sustains reactor efficiency; stalling pushes heat sinks toward thermal cutoff and power brownouts.",
+	},
+	{
+		"id": "snow_ram_water",
+		"code": "LOG 04 · SNOW-RAM PLOWS",
+		"title": "Dynamic Snow-Ram Water Harvesting",
+		"short_title": "Snow-Ram Plows",
+		"car": "water",
+		"floor": 0,
+		"local_x": 9.0,
+		"local_z": -2.28,
+		"author": "Kenji Sato",
+		"role": "Filtration Engineer",
+		"summary": "Why fresh water replenishment for Water and Agriculture depends on shaving trackbed snow at speed.",
+		"entry": "No closed-loop water recycler stays 100% lossless across decades of airlock cycles, steam purges, and hydroponic transpiration. Beneath the Locomotive's prow sit heated ram-intake plows that shave dry snow directly off the trackbed at speed and force it into melt-tanks wrapped around the reactor's secondary coolant loop.\n\nThat continuous trickle feeds Water Processing and every hydroponic rack in Agriculture. Park on the line and those intake scoops melt out the snow directly underneath in minutes, leaving the hull sitting in a dry ice trench with zero fresh intake.",
+		"impact": "Gameplay tie-in: Continuous motion keeps snow-ram meltwater feeding Water reserves and Agriculture harvests.",
+	},
+	{
+		"id": "meridian_chase",
+		"code": "LOG 05 · MERIDIAN LOOP",
+		"title": "Katabatic Burial & Chasing the Meridian",
+		"short_title": "Meridian Loop",
+		"car": "loco",
+		"floor": 1,
+		"local_x": 6.2,
+		"local_z": -2.28,
+		"author": "Ilya Sorin",
+		"role": "Navigator",
+		"summary": "Why looping continuously across all seven continents outruns katabatic burial and follows peak warmth.",
+		"entry": "At -100°C, polar katabatic gales treat any stationary hull as a windbreak. Driven snow packs against the flank walls and sinters into concrete-hard ice inside an hour — sealing oxygen intakes, bending bogie shrouds, and crushing roof hatches flat.\n\nOur 4,100 km transcontinental loop never lingers in one storm cell long enough to be buried. Better still, the timetable is plotted across all seven continents to chase the slightly less lethal solar and thermal meridian around the globe — the thin band of daylight that gave the Last Meridian its name.",
+		"impact": "Gameplay tie-in: Pressing onward through changing continents outruns localized blizzards while chasing survivable weather.",
+	},
+]
+
+
+static func get_engineering_log(log_id: String) -> Dictionary:
+	for entry in ENGINEERING_LOGS:
+		if String(entry["id"]) == log_id:
+			return entry
+	return {}
+
+
+static func get_car_engineering_logs(car_id: String) -> Array:
+	var out: Array = []
+	for entry in ENGINEERING_LOGS:
+		if String(entry["car"]) == car_id:
+			out.append(entry)
+	return out
+
+
 static func ladder_local_x(car_idx: int) -> float:
 	return (0.84 if car_idx % 2 == 0 else 0.16) * CAR_LEN
 
@@ -830,7 +942,7 @@ static func initial_carriages() -> Array:
 	return [
 		{
 			"id": "rear", "name": "Rear Compartments", "short": "REAR", "pop": 1120,
-			"desc": "Overcrowded bunks near the tail. Many here have never seen the front of their own train.",
+			"desc": "Overcrowded bunks near the tail. Furthest from the reactor pipes, these cars rely on rolling bogie actuators for heat and freeze first on any stop.",
 			"condition": 44.0, "power": 0, "color": "#322c30", "glow": "#c98a7a",
 			"action": {"label": "Open the heating vents", "detail": "Send executive heat to the rear", "cost": {"heat": 8}, "gain": {"morale": 8}, "faction": {"rear": 10, "directorate": -6, "commons": 4}},
 			"upgrades": [
@@ -860,7 +972,7 @@ static func initial_carriages() -> Array:
 		},
 		{
 			"id": "engineering", "name": "Engineering — Workshops", "short": "ENG", "pop": 860,
-			"desc": "Machinery, spare parts, maintenance crews who sleep beside the machines they keep alive.",
+			"desc": "Workshops and regenerative bogie-actuator rigs that turn drawbar pull and rail vibration into local heat and light.",
 			"condition": 66.0, "power": 2, "color": "#33363a", "glow": "#ffd28a",
 			"action": {"label": "All-hands maintenance", "detail": "Every carriage gets a crew tonight", "cost": {"parts": 6, "food": 3}, "gain": {}, "faction": {"guild": 6}},
 			"upgrades": [
@@ -880,7 +992,7 @@ static func initial_carriages() -> Array:
 		},
 		{
 			"id": "water", "name": "Water Processing", "short": "WATER", "pop": 540,
-			"desc": "Filtration and reserves. A failure here becomes illness, then hunger, then unrest.",
+			"desc": "Filtration and melt-tanks fed by heated nose snow-ram plows. Stop moving and the intake trench runs dry in minutes.",
 			"condition": 58.0, "power": 2, "color": "#26363e", "glow": "#9fd4e8",
 			"action": {"label": "Melt trackside snow", "detail": "Slow the intake scoops and boil it clean", "cost": {"heat": 7}, "gain": {"water": 15}, "faction": {"guild": 2}},
 			"upgrades": [
@@ -920,7 +1032,7 @@ static func initial_carriages() -> Array:
 		},
 		{
 			"id": "loco", "name": "Locomotive — Reactor", "short": "LOCO", "pop": 180,
-			"desc": "Propulsion, navigation and the failing reactor. If this carriage dies, the Meridian stops — and the cold arrives.",
+			"desc": "Mechanical drawbar propulsion, ram-air cryo-condensers, and the failing core. Without forward airflow and motion, the Meridian SCRAMs and freezes.",
 			"condition": 62.0, "power": 3, "color": "#3a3428", "glow": "#ffb84d",
 			"action": {"label": "Overdrive the reactor", "detail": "+Speed for a while, reactor takes damage", "cost": {}, "gain": {"heat": 6}, "cond": -7, "faction": {"guild": -4}},
 			"upgrades": [

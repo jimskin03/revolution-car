@@ -104,7 +104,18 @@ var _dlg_role: Label
 var _dlg_text: Label
 var _dlg_listen_btn: Button
 var _dlg_help_btn: Button
+var _dlg_tech_btn: Button
+var _dlg_open_log_btn: Button
 var _dlg_role_opt: OptionButton
+
+# Engineering Log Reader Modal
+var _log_overlay: ColorRect
+var _log_kicker: Label
+var _log_title: Label
+var _log_author: Label
+var _log_body: Label
+var _log_impact: Label
+var _log_telemetry: Label
 
 # Game Over / Ending Modal
 var _over_overlay: ColorRect
@@ -192,6 +203,7 @@ func _build_ui() -> void:
 	_build_drawer()
 	_build_event_card()
 	_build_dialogue_modal()
+	_build_log_modal()
 	_build_over_modal()
 	_build_title_overlay()
 
@@ -604,6 +616,16 @@ func _populate_car_tab() -> void:
 			nb.pressed.connect(func(): open_dialogue(nid))
 			_drawer_body.add_child(nb)
 
+	var car_logs: Array = GameData.get_car_engineering_logs(String(c["id"]))
+	if not car_logs.is_empty():
+		_drawer_body.add_child(_mk_lbl("ENGINEERING LOGS", 10, C_AMBER))
+		for entry in car_logs:
+			var lid: String = String(entry["id"])
+			var read_it: bool = bool(_gs.unlocked_logs.get(lid, false))
+			var lb := _mk_btn("%s %s (%s deck)" % ["[LOG]" if read_it else "[NEW]", entry["short_title"], "upper" if int(entry["floor"]) == 1 else "lower"], C_EMERALD if read_it else C_AMBER, Color(0, 0, 0, 0.42), 10)
+			lb.pressed.connect(func(): open_engineering_log(lid))
+			_drawer_body.add_child(lb)
+
 
 func _populate_passengers_tab() -> void:
 	var search := LineEdit.new()
@@ -646,6 +668,26 @@ func _populate_story_tab() -> void:
 		var lbl := _mk_lbl("%s %s" % ["[X]" if done else "[ ]", o["label"]], 11, C_GREEN if done else C_PAPER)
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_drawer_body.add_child(lbl)
+
+	var unlocked_cnt: int = 0
+	for entry in GameData.ENGINEERING_LOGS:
+		if bool(_gs.unlocked_logs.get(String(entry["id"]), false)):
+			unlocked_cnt += 1
+	_drawer_body.add_child(_mk_lbl("ENGINEERING LOGS (%d/%d)" % [unlocked_cnt, GameData.ENGINEERING_LOGS.size()], 11, C_AMBER))
+	for entry in GameData.ENGINEERING_LOGS:
+		var lid: String = String(entry["id"])
+		var is_open: bool = bool(_gs.unlocked_logs.get(lid, false))
+		if is_open:
+			var lb := _mk_btn("[READ] %s — %s" % [entry["code"], entry["short_title"]], C_EMERALD, Color(0.06, 0.14, 0.12, 0.65), 10)
+			lb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			lb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lb.pressed.connect(func(): open_engineering_log(lid))
+			_drawer_body.add_child(lb)
+		else:
+			var car_label: String = String(entry["car"]).to_upper()
+			var hint := _mk_lbl("[LOCKED] %s — Speak with %s or inspect %s terminal." % [entry["code"], entry["author"], car_label], 10, C_MUTED)
+			hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_drawer_body.add_child(hint)
 
 
 func _populate_decrees_tab() -> void:
@@ -786,6 +828,16 @@ func _build_dialogue_modal() -> void:
 	_dlg_listen_btn.pressed.connect(_on_dlg_listen)
 	vb.add_child(_dlg_listen_btn)
 
+	_dlg_tech_btn = _mk_btn("Ask about ship systems", C_AMBER, Color(0.14, 0.10, 0.04, 0.72), 12)
+	_dlg_tech_btn.pressed.connect(_on_dlg_tech)
+	_dlg_tech_btn.visible = false
+	vb.add_child(_dlg_tech_btn)
+
+	_dlg_open_log_btn = _mk_btn("OPEN ENGINEERING LOG", C_EMERALD, Color(0.06, 0.18, 0.14, 0.75), 11)
+	_dlg_open_log_btn.pressed.connect(_on_dlg_open_log)
+	_dlg_open_log_btn.visible = false
+	vb.add_child(_dlg_open_log_btn)
+
 	_dlg_help_btn = _mk_btn("Help", C_LINE, Color(0, 0, 0, 0.45), 12)
 	_dlg_help_btn.pressed.connect(_on_dlg_help)
 	vb.add_child(_dlg_help_btn)
@@ -818,15 +870,27 @@ func open_dialogue(npc_id: String) -> void:
 	if n.is_empty():
 		return
 	_gs.dialogue_npc_id = npc_id
+	_gs.active_log_id = ""
+	if _log_overlay != null:
+		_log_overlay.visible = false
 	_gs.flags["talk_%s" % npc_id] = true
 	_gs.counters["talks"] = int(_gs.counters["talks"]) + 1
 	_gs.sfx_requested.emit("talk")
-	_dlg_name.text = "%s%s" % ["◆ " if bool(n["leader"]) else "", n["name"]]
+	_dlg_name.text = "%s%s" % ["[*] " if bool(n["leader"]) else "", n["name"]]
 	_dlg_role.text = "%s · %s (%d)" % [n["role"], GameData.faction_name(n["faction"]), int(round(_gs.factions[n["faction"]]))]
 	_dlg_text.text = "\"%s\"" % n["voice"]
 	_dlg_listen_btn.disabled = (int(n["listened_ch"]) == _gs.chapter_idx)
 	_dlg_help_btn.text = String(n["help_label"])
 	_dlg_help_btn.disabled = (int(n["helped_ch"]) == _gs.chapter_idx or not _gs.can_afford(n["help_cost"]))
+
+	var has_tech: bool = n.has("tech_log_id") and n.has("tech_btn")
+	_dlg_tech_btn.visible = has_tech
+	if has_tech:
+		_dlg_tech_btn.text = String(n["tech_btn"])
+		var already_unlocked: bool = bool(_gs.unlocked_logs.get(String(n["tech_log_id"]), false))
+		_dlg_open_log_btn.visible = already_unlocked
+	else:
+		_dlg_open_log_btn.visible = false
 
 	_dlg_role_opt.clear()
 	_dlg_role_opt.add_item("Default Post")
@@ -852,6 +916,103 @@ func _on_dlg_listen() -> void:
 			_dlg_listen_btn.disabled = true
 			_gs.sfx_requested.emit("confirm")
 			break
+
+
+func _on_dlg_tech() -> void:
+	for n in _gs.npcs:
+		if n["id"] == _gs.dialogue_npc_id and n.has("tech_log_id"):
+			_dlg_text.text = "\"%s\"" % String(n["tech_reply"])
+			_gs.unlock_engineering_log(String(n["tech_log_id"]))
+			_dlg_open_log_btn.visible = true
+			_gs.sfx_requested.emit("confirm")
+			break
+
+
+func _on_dlg_open_log() -> void:
+	for n in _gs.npcs:
+		if n["id"] == _gs.dialogue_npc_id and n.has("tech_log_id"):
+			open_engineering_log(String(n["tech_log_id"]))
+			break
+
+
+func _build_log_modal() -> void:
+	_log_overlay = ColorRect.new()
+	_log_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_log_overlay.color = Color(0, 0, 0, 0.68)
+	_log_overlay.visible = false
+	_hud_layer.add_child(_log_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_log_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(560, 0)
+	card.add_theme_stylebox_override("panel", _style(Color("#0c1319"), C_AMBER, 1, 8, 20, 18))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+
+	_log_kicker = _mk_lbl("", 10, C_AMBER)
+	_log_title = _mk_lbl("", 21, C_PAPER)
+	_log_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_log_author = _mk_lbl("", 11, C_MUTED)
+	_log_body = _mk_lbl("", 13, Color("#e2ddd0"))
+	_log_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	var impact_box := PanelContainer.new()
+	impact_box.add_theme_stylebox_override("panel", _style(Color(0.16, 0.11, 0.04, 0.55), C_AMBER, 1, 5, 10, 6))
+	_log_impact = _mk_lbl("", 11, Color("#ffd9a0"))
+	_log_impact.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	impact_box.add_child(_log_impact)
+
+	var tel_box := PanelContainer.new()
+	tel_box.add_theme_stylebox_override("panel", _style(Color(0.05, 0.12, 0.12, 0.78), C_EMERALD, 1, 5, 10, 6))
+	_log_telemetry = _mk_lbl("", 10, C_EMERALD)
+	_log_telemetry.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tel_box.add_child(_log_telemetry)
+
+	var close_b := _mk_btn("BACK TO THE TRAIN", C_AMBER, C_AMBER, 14)
+	close_b.add_theme_color_override("font_color", C_INK)
+	close_b.add_theme_stylebox_override("normal", _style(C_AMBER, C_AMBER, 1, 6, 10, 8))
+	close_b.pressed.connect(func(): close_modals())
+
+	vb.add_child(_log_kicker)
+	vb.add_child(_log_title)
+	vb.add_child(_log_author)
+	vb.add_child(_log_body)
+	vb.add_child(impact_box)
+	vb.add_child(tel_box)
+	vb.add_child(close_b)
+
+
+func open_engineering_log(log_id: String) -> void:
+	var entry: Dictionary = GameData.get_engineering_log(log_id)
+	if entry.is_empty():
+		return
+	_gs.unlock_engineering_log(log_id)
+	_gs.dialogue_npc_id = ""
+	_gs.active_log_id = log_id
+	_dlg_overlay.visible = false
+	_log_kicker.text = "%s · %s" % [entry["code"], String(entry["car"]).to_upper()]
+	_log_title.text = String(entry["title"])
+	_log_author.text = "Recorded by %s · %s" % [entry["author"], entry["role"]]
+	_log_body.text = String(entry["entry"])
+	_log_impact.text = String(entry["impact"])
+	_log_telemetry.text = _gs.get_log_live_telemetry(log_id)
+	_log_overlay.visible = true
+	_gs.sfx_requested.emit("confirm")
+
+
+func close_modals() -> void:
+	_gs.dialogue_npc_id = ""
+	_gs.active_log_id = ""
+	if _dlg_overlay != null:
+		_dlg_overlay.visible = false
+	if _log_overlay != null:
+		_log_overlay.visible = false
 
 
 func _on_dlg_help() -> void:
@@ -935,7 +1096,7 @@ func _fmt_clock(sec: float) -> String:
 	return "%d:%02d" % [s / 60, s % 60]
 
 
-func update_ui(dt: float, t: float, near_npc: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool) -> void:
+func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool) -> void:
 	if _flash_timer > 0.0:
 		_flash_timer -= dt
 		if _flash_timer <= 0.0:
@@ -957,9 +1118,14 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, prompt_screen_pos: Vec
 		_event_bar.size.x = maxf(0.0, 290.0 * clampf(_gs.event_left / 20.0, 0.0, 1.0))
 
 	# Floating prompt button
-	if prompt_visible and _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _player.camera_mode != "fulltrain":
+	if prompt_visible and _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == "" and _player.camera_mode != "fulltrain":
 		_prompt_btn.visible = true
-		_prompt_btn.text = ("[E] Talk · %s" % String(near_npc["name"]).split(" ")[0]) if not near_npc.is_empty() else ("[E] %s" % _gs.carriages[_gs.get_player_car_idx()]["action"]["label"])
+		if not near_npc.is_empty():
+			_prompt_btn.text = "[E] Talk · %s" % String(near_npc["name"]).split(" ")[0]
+		elif not near_log.is_empty():
+			_prompt_btn.text = "[E] Log · %s" % String(near_log["short_title"])
+		else:
+			_prompt_btn.text = "[E] %s" % _gs.carriages[_gs.get_player_car_idx()]["action"]["label"]
 		_prompt_btn.position = Vector2(clampf(prompt_screen_pos.x - 65.0, 80.0, 1080.0), clampf(prompt_screen_pos.y - 36.0, 72.0, 620.0))
 	else:
 		_prompt_btn.visible = false
@@ -967,6 +1133,8 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, prompt_screen_pos: Vec
 	_ui_acc += dt
 	if _ui_acc >= 0.15:
 		_ui_acc = 0.0
+		if _log_overlay != null and _log_overlay.visible and _gs.active_log_id != "":
+			_log_telemetry.text = _gs.get_log_live_telemetry(_gs.active_log_id)
 		refresh_hud()
 
 
