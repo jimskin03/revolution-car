@@ -31,10 +31,6 @@ var _interior_glass_mat: StandardMaterial3D
 var _bellows_mat: StandardMaterial3D
 var _brass_mat: StandardMaterial3D
 var _steel_dark_mat: StandardMaterial3D
-var _obsidian_hull_mat: StandardMaterial3D
-var _steel_brushed_mat: StandardMaterial3D
-var _inner_floor_mat: StandardMaterial3D
-var _snow_roof_mat: StandardMaterial3D
 var _log_screens: Array[Dictionary] = []
 var _interiors: CarriageInteriors
 var _last_t: float = -1.0
@@ -64,24 +60,6 @@ func _ready() -> void:
 	_steel_dark_mat.albedo_color = Color8(18, 23, 30)
 	_steel_dark_mat.metallic = 0.78
 	_steel_dark_mat.roughness = 0.44
-
-	_obsidian_hull_mat = StandardMaterial3D.new()
-	_obsidian_hull_mat.albedo_color = Color8(19, 24, 32)
-	_obsidian_hull_mat.metallic = 0.78
-	_obsidian_hull_mat.roughness = 0.34
-
-	_steel_brushed_mat = StandardMaterial3D.new()
-	_steel_brushed_mat.albedo_color = Color8(138, 152, 166)
-	_steel_brushed_mat.metallic = 0.86
-	_steel_brushed_mat.roughness = 0.28
-
-	_inner_floor_mat = StandardMaterial3D.new()
-	_inner_floor_mat.albedo_color = Color8(36, 40, 48)
-	_inner_floor_mat.roughness = 0.78
-
-	_snow_roof_mat = StandardMaterial3D.new()
-	_snow_roof_mat.albedo_color = Color8(208, 222, 236)
-	_snow_roof_mat.roughness = 0.88
 
 	_interiors = CarriageInteriors.new(_steel_dark_mat, _brass_mat, _interior_glass_mat)
 
@@ -141,169 +119,38 @@ func _collect_window_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
 		var nm: String = mi.name.to_lower()
-		var is_win: bool = ("win_" in nm) or ("glass" in nm) or ("window" in nm)
+		# Keep bespoke tinted glazing (Agri emerald greenhouse dome, water gauges/ports) on its own material
+		var keep_own: bool = ("greenhouse_glass" in nm) or ("gaugeglass" in nm) or ("portglass" in nm)
+		var is_win: bool = (not keep_own) and (("win_" in nm) or ("glass" in nm) or ("window" in nm))
 		if not is_win and mi.mesh != null and mi.mesh.get_surface_count() > 0:
 			var smat: Material = mi.get_active_material(0)
 			if smat != null and ("glass" in smat.resource_name.to_lower()):
-				is_win = true
+				is_win = not keep_own
 		if is_win:
 			out.append(mi)
 	for ch in root.get_children():
 		_collect_window_meshes(ch, out)
 
 
-func _v3_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
-	mi.material_override = mat
-	mi.position = pos
-	mi.rotation = rot
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
-	return mi
-
-
-func _build_v3_side_wall(side: float, node_name: String, is_loco: bool, hull_mat: Material, win_meshes: Array[MeshInstance3D]) -> Node3D:
-	var wg := Node3D.new()
-	wg.name = node_name
-	var wall_len: float = GameData.CAR_LEN - 0.8 if is_loco else GameData.CAR_LEN
-	var cx: float = wall_len * 0.5
-	var z_pos: float = side * GameData.CAR_HALF_W
-	var eave_h: float = 0.56
-	var eave_tilt: float = side * -0.44
-	var rib_h: float = GameData.ROOF_Y - GameData.LOWER_Y - 0.62
-
-	if is_loco:
-		# Solid obsidian armored flank + 2 compact aft engineering windows + 4 louver vents
-		_v3_box(wg, Vector3(wall_len, 3.60, 0.30), Vector3(cx, GameData.LOWER_Y + 1.80, z_pos), hull_mat)
-		_v3_box(wg, Vector3(2.10, 3.00, 0.30), Vector3(1.05, GameData.UPPER_Y + 1.50, z_pos), hull_mat)
-		_v3_box(wg, Vector3(3.10, 1.00, 0.30), Vector3(3.65, GameData.UPPER_Y + 0.50, z_pos), hull_mat)
-		_v3_box(wg, Vector3(3.10, 0.90, 0.30), Vector3(3.65, GameData.ROOF_Y - 0.80, z_pos), hull_mat)
-		_v3_box(wg, Vector3(12.00, 3.00, 0.32), Vector3(11.20, GameData.UPPER_Y + 1.50, z_pos), hull_mat)
-
-		var awin := _v3_box(wg, Vector3(3.08, 1.44, 0.08), Vector3(3.65, GameData.UPPER_Y + 1.72, z_pos), _interior_glass_mat)
-		win_meshes.append(awin)
-		_v3_box(wg, Vector3(0.18, 1.48, 0.30), Vector3(3.65, GameData.UPPER_Y + 1.72, z_pos), _steel_dark_mat)
-
-		for lx_pos in [6.8, 9.6, 12.6, 15.2]:
-			_v3_box(wg, Vector3(1.95, 2.55, 0.10), Vector3(lx_pos, GameData.UPPER_Y + 0.65, z_pos + side * 0.14), _steel_dark_mat)
-			for sl in range(7):
-				_v3_box(wg, Vector3(1.76, 0.11, 0.08), Vector3(lx_pos, GameData.UPPER_Y - 0.35 + float(sl) * 0.32, z_pos + side * 0.17), _steel_brushed_mat)
-
-		for rx in [0.18, 5.3, 8.2, 11.1, 14.0, 17.0]:
-			_v3_box(wg, Vector3(0.34, rib_h, 0.38), Vector3(rx, GameData.LOWER_Y + rib_h * 0.5, z_pos + side * 0.08), _steel_dark_mat)
-	else:
-		# Double-deck obsidian passenger flank with 9 framed panoramic window bays per deck
-		var bay_count: int = 9
-		_v3_box(wg, Vector3(wall_len, 1.20, 0.26), Vector3(cx, GameData.LOWER_Y + 0.60, z_pos), hull_mat)
-		_v3_box(wg, Vector3(wall_len, 1.72, 0.28), Vector3(cx, GameData.UPPER_Y + 0.04, z_pos), hull_mat)
-		_v3_box(wg, Vector3(wall_len, 0.58, 0.26), Vector3(cx, GameData.ROOF_Y - 0.88, z_pos), hull_mat)
-
-		for ex in [0.14, wall_len - 0.14]:
-			_v3_box(wg, Vector3(0.30, rib_h, 0.36), Vector3(ex, GameData.LOWER_Y + rib_h * 0.5, z_pos + side * 0.05), _steel_dark_mat)
-
-		for b in range(1, bay_count):
-			var mx: float = (float(b) / float(bay_count)) * wall_len
-			var is_major: bool = (b % 3 == 0)
-			var m_w: float = 0.26 if is_major else 0.14
-			var m_d: float = 0.34 if is_major else 0.24
-			_v3_box(wg, Vector3(m_w, rib_h, m_d), Vector3(mx, GameData.LOWER_Y + rib_h * 0.5, z_pos + side * (0.04 if is_major else 0.01)), _steel_dark_mat)
-			if is_major:
-				_v3_box(wg, Vector3(m_w + 0.02, eave_h, 0.36), Vector3(mx, GameData.ROOF_Y - 0.34, z_pos - side * 0.21), _steel_dark_mat, Vector3(eave_tilt, 0.0, 0.0))
-
-		for wy in [GameData.LOWER_Y + 2.02, GameData.UPPER_Y + 1.66]:
-			var win := _v3_box(wg, Vector3(wall_len - 0.32, 1.54, 0.07), Vector3(cx, wy, z_pos), _interior_glass_mat)
-			win_meshes.append(win)
-			_v3_box(wg, Vector3(wall_len - 0.10, 0.08, 0.32), Vector3(cx, wy - 0.79, z_pos + side * 0.03), _steel_brushed_mat)
-			_v3_box(wg, Vector3(wall_len - 0.10, 0.08, 0.30), Vector3(cx, wy + 0.79, z_pos + side * 0.02), _steel_dark_mat)
-
-	# Shared brushed-steel beltline, Art-Deco gold mid/brow pinstripes & tumblehome eave
-	_v3_box(wg, Vector3(wall_len + 0.04, 0.14, 0.09), Vector3(cx, GameData.UPPER_Y - 0.04, z_pos + side * 0.15), _steel_brushed_mat)
-	_v3_box(wg, Vector3(wall_len + 0.04, 0.04, 0.06), Vector3(cx, GameData.UPPER_Y - 0.16, z_pos + side * 0.16), _brass_mat)
-	_v3_box(wg, Vector3(wall_len + 0.06, 0.06, 0.08), Vector3(cx, GameData.ROOF_Y - 0.62, z_pos + side * 0.13), _brass_mat)
-	_v3_box(wg, Vector3(wall_len + 0.02, eave_h, 0.28), Vector3(cx, GameData.ROOF_Y - 0.34, z_pos - side * 0.23), _steel_dark_mat, Vector3(eave_tilt, 0.0, 0.0))
-	return wg
-
-
-func _build_v3_obsidian_shell(c: Dictionary, is_loco: bool, is_rear: bool, holder: Node3D, walls_pos: Array[Node3D], walls_neg: Array[Node3D], roofs: Array[Node3D], win_meshes: Array[MeshInstance3D]) -> void:
-	var hull_mat := _obsidian_hull_mat.duplicate() as StandardMaterial3D
-	hull_mat.albedo_color = Color8(19, 24, 32).lerp(Color(String(c["color"])), 0.18)
-
-	# Chassis underframe + twin heavy bogies + steel wheelsets
-	_v3_box(holder, Vector3(GameData.CAR_LEN - 0.10, 0.46, GameData.CAR_HALF_W * 1.92), Vector3(GameData.CAR_LEN * 0.5, 0.14, 0.0), _steel_dark_mat)
-	for bx in [3.6, 14.4]:
-		_v3_box(holder, Vector3(3.4, 0.42, 4.4), Vector3(bx, -0.26, 0.0), _steel_dark_mat)
-		for ax in [-1.05, 1.05]:
-			var w := MeshInstance3D.new()
-			var cm := CylinderMesh.new()
-			cm.top_radius = 0.44
-			cm.bottom_radius = 0.44
-			cm.height = 4.65
-			cm.radial_segments = 12
-			w.mesh = cm
-			w.material_override = _steel_brushed_mat
-			w.rotation.x = PI * 0.5
-			w.position = Vector3(bx + ax, -0.44, 0.0)
-			holder.add_child(w)
-
-	# Lower floor & upper mezzanine deck
-	var floor_mat := _inner_floor_mat.duplicate() as StandardMaterial3D
-	floor_mat.albedo_color = _inner_floor_mat.albedo_color.lerp(Color(String(c["color"])), 0.30)
-	_v3_box(holder, Vector3(GameData.CAR_LEN - 0.08, 0.14, GameData.CAR_HALF_W * 1.95), Vector3(GameData.CAR_LEN * 0.5, GameData.LOWER_Y - 0.07, 0.0), floor_mat)
-	var u_len: float = GameData.CAR_LEN - 0.8 if is_loco else GameData.CAR_LEN - 0.08
-	_v3_box(holder, Vector3(u_len, 0.14, GameData.CAR_HALF_W * 1.94), Vector3(u_len * 0.5, GameData.UPPER_Y - 0.07, 0.0), floor_mat)
-
-	# End bulkheads with open 2.30m centered gangway portals on both decks
-	var ends: Array[float] = []
-	if is_loco:
-		ends = [0.0]
-	elif is_rear:
-		ends = [GameData.CAR_LEN]
-	else:
-		ends = [0.0, GameData.CAR_LEN]
-	for ex in ends:
-		for fl in [0, 1]:
-			var fy: float = GameData.deck_base_y(fl)
-			var panel_w: float = GameData.CAR_HALF_W - GameData.DOOR_HALF_Z
-			for side in [-1.0, 1.0]:
-				_v3_box(holder, Vector3(0.22, GameData.DECK_HEIGHT, panel_w), Vector3(ex, fy + GameData.DECK_HEIGHT * 0.5, side * (GameData.DOOR_HALF_Z + panel_w * 0.5)), _steel_dark_mat)
-			_v3_box(holder, Vector3(0.24, 0.45, GameData.DOOR_HALF_Z * 2.04), Vector3(ex, fy + GameData.DECK_HEIGHT - 0.22, 0.0), _steel_dark_mat)
-			for side in [-1.0, 1.0]:
-				_v3_box(holder, Vector3(0.28, GameData.DECK_HEIGHT - 0.45, 0.12), Vector3(ex, fy + (GameData.DECK_HEIGHT - 0.45) * 0.5, side * (GameData.DOOR_HALF_Z + 0.06)), _brass_mat)
-	if is_rear:
-		_v3_box(holder, Vector3(0.28, GameData.ROOF_Y - GameData.LOWER_Y, GameData.CAR_HALF_W * 2.0), Vector3(0.0, (GameData.ROOF_Y + GameData.LOWER_Y) * 0.5, 0.0), hull_mat)
-
-	# Side walls (Smart Cutaway controllable)
-	var wall_pos := _build_v3_side_wall(1.0, "Wall_PosZ", is_loco, hull_mat, win_meshes)
-	var wall_neg := _build_v3_side_wall(-1.0, "Wall_NegZ", is_loco, hull_mat, win_meshes)
-	holder.add_child(wall_pos)
-	holder.add_child(wall_neg)
-	walls_pos.append(wall_pos)
-	walls_neg.append(wall_neg)
-
-	# Aerodynamic vaulted roof shell + snowdrifts hugging shoulders
-	var roof_grp := Node3D.new()
-	roof_grp.name = "Roof_Shell"
-	var roof_len: float = GameData.CAR_LEN - 0.8 if is_loco else GameData.CAR_LEN + 0.16
-	var crown_w: float = (GameData.CAR_HALF_W - 0.36) * 2.0
-	_v3_box(roof_grp, Vector3(roof_len, 0.24, crown_w), Vector3(roof_len * 0.5, GameData.ROOF_Y + 0.10, 0.0), _steel_dark_mat)
-	_v3_box(roof_grp, Vector3(roof_len + 0.04, 0.26, crown_w - 1.35), Vector3(roof_len * 0.5, GameData.ROOF_Y + 0.30, 0.0), hull_mat)
-	for vx in [4.5, 13.0]:
-		if is_loco and vx > 11.5:
-			continue
-		_v3_box(roof_grp, Vector3(2.4, 0.20, 1.8), Vector3(vx, GameData.ROOF_Y + 0.48, 0.0), _steel_brushed_mat)
-	for side in [-1.0, 1.0]:
-		_v3_box(roof_grp, Vector3(roof_len - 0.6, 0.14, 0.85), Vector3(roof_len * 0.5, GameData.ROOF_Y + 0.28, side * (crown_w * 0.5 - 0.45)), _snow_roof_mat)
-	holder.add_child(roof_grp)
-	roofs.append(roof_grp)
+func _hide_glb_nodes(root: Node, is_loco: bool) -> void:
+	for ch in root.get_children():
+		var nm: String = String(ch.name)
+		var hide_it: bool = nm.begins_with("Lamp_")
+		if not hide_it and is_loco:
+			hide_it = (
+				nm.begins_with("Loco_WedgeCrown")
+				or nm.begins_with("Loco_CrownPlate_")
+				or nm.begins_with("Loco_Cockpit_")
+			)
+		if hide_it and ch is Node3D:
+			(ch as Node3D).visible = false
+		else:
+			_hide_glb_nodes(ch, is_loco)
 
 
 func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	var cid: String = String(c["id"])
 	var is_loco: bool = (cid == "loco")
-	var is_rear: bool = (idx == 0)
 	var pivot := Node3D.new()
 	pivot.name = "Car_%02d_%s" % [idx, cid]
 	pivot.position.x = (float(idx) + 0.5) * GameData.CAR_LEN
@@ -313,11 +160,19 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	holder.position.x = -GameData.CAR_LEN * 0.5
 	pivot.add_child(holder)
 
+	# Colab-GPU Cycles-baked Snowpiercer GLB carriage shell (PR #28)
+	var glb := _load_glb("res://models/carriages/%s.glb" % cid)
+	_hide_glb_nodes(glb, is_loco)
+	holder.add_child(glb)
+
 	var walls_pos: Array[Node3D] = []
 	var walls_neg: Array[Node3D] = []
 	var roofs: Array[Node3D] = []
 	var win_meshes: Array[MeshInstance3D] = []
-	_build_v3_obsidian_shell(c, is_loco, is_rear, holder, walls_pos, walls_neg, roofs, win_meshes)
+	_collect_by_prefix(glb, "Wall_PosZ", walls_pos)
+	_collect_by_prefix(glb, "Wall_NegZ", walls_neg)
+	_collect_by_prefix(glb, "Roof_", roofs)
+	_collect_window_meshes(glb, win_meshes)
 
 	# Ensure opaque armored back-side readability on interior walls
 	var interior_grp := Node3D.new()
@@ -363,10 +218,10 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 				holder.add_child(rib)
 
 		for fl in [0, 1]:
-			var dy: float = GameData.deck_base_y(fl) + 1.58
+			var dy: float = GameData.deck_base_y(fl) + 1.38
 			var door_l := MeshInstance3D.new()
 			var db := BoxMesh.new()
-			db.size = Vector3(0.12, 3.12, GameData.DOOR_HALF_Z)
+			db.size = Vector3(0.12, 2.74, GameData.DOOR_HALF_Z)
 			door_l.mesh = db
 			door_l.material_override = _steel_dark_mat
 			door_l.position = Vector3(GameData.CAR_LEN, dy, -GameData.DOOR_HALF_Z * 0.5)
@@ -527,7 +382,7 @@ func _build_headlights() -> void:
 	_headlight_center.mesh = c_cone
 	_headlight_center.material_override = _headlight_mat_c
 	_headlight_center.rotation.z = PI * 0.5 - 0.06
-	_headlight_center.position = Vector3(42.2, GameData.ROOF_Y + 0.28, 0.0)
+	_headlight_center.position = Vector3(42.0, GameData.ROOF_Y + 0.28, 0.0)
 	loco_holder.add_child(_headlight_center)
 
 	var s_cone := CylinderMesh.new()
@@ -541,9 +396,9 @@ func _build_headlights() -> void:
 	_headlight_l.mesh = s_cone
 	_headlight_l.material_override = _headlight_mat_s
 	_headlight_l.rotation.z = PI * 0.5
-	_headlight_l.position = Vector3(40.0, 2.95, -2.15)
+	_headlight_l.position = Vector3(41.0, 1.92, -0.82)
 	_headlight_r = _headlight_l.duplicate() as MeshInstance3D
-	_headlight_r.position.z = 2.15
+	_headlight_r.position.z = 0.82
 	loco_holder.add_child(_headlight_l)
 	loco_holder.add_child(_headlight_r)
 

@@ -276,57 +276,50 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 	prow.name = "Snowpiercer_Loco_Armor"
 	holder.add_child(prow)
 
-	var hood_start: float = GameData.CAR_LEN - 0.8 # 17.2m
-	# 1. Stepped aerodynamic sloped obsidian lower hood shield (stops at windshield sill y = 4.98)
+	var hood_start: float = 16.55 # joins loco.glb Roof_Shell/Wall front cleanly (16.6)
+	# 1. Bridge upper deck slab extension (loco.glb Upper_Deck stops at 16.4m)
+	_box(prow, Vector3(0.95, 0.16, hw * 1.92), Vector3(16.80, uy - 0.08, 0.0), _mat_steel_dark)
+
+	# Compact sloped upper cowl collar bridging loco.glb lower prow (y<=4.70) up to windshield sill (y=4.98)
 	var hood_pts: Array[Vector2] = [
-		Vector2(hood_start, 0.05),
-		Vector2(22.9, 0.05),
-		Vector2(22.75, 1.85),
-		Vector2(22.0, 2.85),
-		Vector2(20.6, 4.98),
+		Vector2(hood_start, 4.35),
+		Vector2(20.60, 3.65),
+		Vector2(20.55, 4.98),
 		Vector2(hood_start, 4.98),
 	]
-	_extrude_profile(prow, hood_pts, hw * 1.98, hull_mat)
+	_extrude_profile(prow, hood_pts, hw * 1.90, hull_mat)
 
-	# Raised central chamfered armor shield face + brushed-steel crease ribs + cheek armor
-	var lower_slope_angle: float = atan2(22.0 - 20.6, 4.98 - 2.85)
-	_box(prow, Vector3(0.42, 2.52, 3.55), Vector3(21.36, 3.92, 0.0), _mat_steel_dark, Vector3(0.0, 0.0, lower_slope_angle))
-	for side in [-1.0, 1.0]:
-		_box(prow, Vector3(0.28, 2.65, 0.22), Vector3(21.32, 3.92, side * 1.88), steel_brushed, Vector3(0.0, 0.0, lower_slope_angle))
-		_box(prow, Vector3(2.8, 2.35, 1.48), Vector3(21.02, 3.62, side * 2.82), hull_mat, Vector3(side * -0.06, side * -0.22, lower_slope_angle * 0.90))
-		_box(prow, Vector3(2.4, 0.06, 0.08), Vector3(18.55, 7.28, side * (hw - 0.14)), _mat_brass, Vector3(0.0, 0.0, -0.18))
-
-	# Flush Circular Gold Meridian Crest Medallion on lower sloped armor shield face
+	# Flush Circular Gold Meridian Crest Medallion on sloped upper cowl front face
 	var emblem := Node3D.new()
-	emblem.position = Vector3(21.56, 4.04, 0.0)
-	emblem.rotation = Vector3(0.0, 0.0, lower_slope_angle)
+	emblem.position = Vector3(20.62, 4.32, 0.0)
+	emblem.rotation = Vector3(0.0, 0.0, 0.04)
 	prow.add_child(emblem)
-	_cyl(emblem, 0.64, 0.64, 0.10, Vector3.ZERO, _mat_steel_dark, Vector3(0.0, 0.0, PI * 0.5), 20)
+	_cyl(emblem, 0.56, 0.56, 0.10, Vector3.ZERO, _mat_steel_dark, Vector3(0.0, 0.0, PI * 0.5), 20)
 	var rim := MeshInstance3D.new()
 	var rtm := TorusMesh.new()
-	rtm.inner_radius = 0.56
-	rtm.outer_radius = 0.66
+	rtm.inner_radius = 0.48
+	rtm.outer_radius = 0.58
 	rim.mesh = rtm
 	rim.material_override = _mat_brass
 	rim.position = Vector3(0.055, 0.0, 0.0)
 	rim.rotation = Vector3(0.0, 0.0, PI * 0.5)
 	emblem.add_child(rim)
-	_cyl(emblem, 0.44, 0.44, 0.06, Vector3(0.06, 0.0, 0.0), _mat_amber_glow, Vector3(0.0, 0.0, PI * 0.5), 18)
+	_cyl(emblem, 0.38, 0.38, 0.06, Vector3(0.06, 0.0, 0.0), _mat_amber_glow, Vector3(0.0, 0.0, PI * 0.5), 18)
 
 	# 2. Sloped Panoramic Front Windshield Cab (y = 4.98..7.18, clear glass from inside!)
 	var sill_x: float = 20.55
 	var sill_y: float = 4.98
-	var brow_x: float = 19.05
+	var brow_x: float = 18.95
 	var brow_y: float = 7.18
 	var glass_mid_x: float = (sill_x + brow_x) * 0.5
 	var glass_mid_y: float = (sill_y + brow_y) * 0.5
 	var glass_len: float = Vector2(sill_x - brow_x, brow_y - sill_y).length()
 	var glass_angle: float = atan2(sill_x - brow_x, brow_y - sill_y)
 
-	# Roof brow / visor header & armored sill beam
-	_box(prow, Vector3(2.15, 0.48, hw * 1.98), Vector3(hood_start + 1.05, 7.40, 0.0), hull_mat)
-	_box(prow, Vector3(0.42, 0.16, hw * 1.98), Vector3(brow_x + 0.12, brow_y + 0.04, 0.0), _mat_steel_dark, Vector3(0.0, 0.0, -0.24))
-	_box(prow, Vector3(0.48, 0.20, hw * 1.96), Vector3(sill_x, sill_y + 0.02, 0.0), _mat_steel_dark)
+	# Roof brow / visor header spanning loco.glb Roof_Shell front (16.6) to brow_x (18.95)
+	_box(prow, Vector3(2.45, 0.48, hw * 1.96), Vector3(17.78, 7.42, 0.0), hull_mat)
+	_box(prow, Vector3(0.42, 0.16, hw * 1.96), Vector3(brow_x + 0.12, brow_y + 0.04, 0.0), _mat_steel_dark, Vector3(0.0, 0.0, -0.24))
+	_box(prow, Vector3(0.48, 0.20, hw * 1.94), Vector3(sill_x, sill_y + 0.02, 0.0), _mat_steel_dark)
 
 	# Main sloped panoramic front glass screen (registered in win_meshes!)
 	var front_glass := _box(prow, Vector3(0.08, glass_len - 0.08, 6.44), Vector3(glass_mid_x - 0.02, glass_mid_y, 0.0), _mat_glass_clear, Vector3(0.0, 0.0, glass_angle))
@@ -335,11 +328,11 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 	for side in [-1.0, 1.0]:
 		# Heavy sloped corner A-pillars
 		_box(prow, Vector3(0.32, glass_len + 0.16, 0.34), Vector3(glass_mid_x, glass_mid_y, side * 3.34), _mat_steel_dark, Vector3(0.0, 0.0, glass_angle))
-		# Side-cheek cab panoramic glass
-		var side_g := _box(prow, Vector3(2.65, brow_y - sill_y - 0.08, 0.07), Vector3((hood_start + sill_x) * 0.5, glass_mid_y, side * 3.46), _mat_glass_clear)
+		# Side-cheek cab panoramic glass (spans 16.55..20.55)
+		var side_g := _box(prow, Vector3(3.15, brow_y - sill_y - 0.08, 0.07), Vector3((hood_start + sill_x) * 0.5, glass_mid_y, side * 3.44), _mat_glass_clear)
 		win_meshes.append(side_g)
 		# Rear vertical post
-		_box(prow, Vector3(0.24, brow_y - sill_y + 0.12, 0.24), Vector3(hood_start + 0.08, glass_mid_y, side * 3.44), _mat_steel_dark)
+		_box(prow, Vector3(0.24, brow_y - sill_y + 0.12, 0.24), Vector3(hood_start + 0.08, glass_mid_y, side * 3.42), _mat_steel_dark)
 
 	# Two slim vertical brushed-steel windshield mullions
 	for mz in [-1.45, 1.45]:
@@ -349,29 +342,21 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 		_box(prow, Vector3(0.06, 1.05, 0.05), Vector3(sill_x - 0.18, sill_y + 0.42, wz + 0.14), _mat_steel_dark, Vector3(0.28, 0.0, glass_angle))
 
 	# 3. Roof-Crown Cyclops Searchlight Pod
-	_box(prow, Vector3(2.45, 0.92, 2.25), Vector3(17.95, ry + 0.32, 0.0), _mat_steel_dark)
-	_box(prow, Vector3(0.68, 0.22, 1.95), Vector3(19.05, ry + 0.56, 0.0), steel_brushed, Vector3(0.0, 0.0, -0.26))
+	_box(prow, Vector3(2.45, 0.92, 2.25), Vector3(17.85, ry + 0.32, 0.0), _mat_steel_dark)
+	_box(prow, Vector3(0.68, 0.22, 1.95), Vector3(18.95, ry + 0.56, 0.0), steel_brushed, Vector3(0.0, 0.0, -0.26))
 	var cyc_bez := MeshInstance3D.new()
 	var ctm := TorusMesh.new()
 	ctm.inner_radius = 0.31
 	ctm.outer_radius = 0.40
 	cyc_bez.mesh = ctm
 	cyc_bez.material_override = _mat_brass
-	cyc_bez.position = Vector3(19.22, ry + 0.28, 0.0)
+	cyc_bez.position = Vector3(19.12, ry + 0.28, 0.0)
 	cyc_bez.rotation = Vector3(0.0, 0.0, PI * 0.5)
 	prow.add_child(cyc_bez)
-	_cyl(prow, 0.34, 0.34, 0.18, Vector3(19.16, ry + 0.28, 0.0), lens_mat, Vector3(0.0, 0.0, PI * 0.5), 18)
-
-	# 4. Swept V-Slash Diagonal Emissive Headlight Bars + Twin Lower Projector Bulbs
-	for side in [-1.0, 1.0]:
-		var p_outer := Vector3(21.22, 3.66, side * 3.05)
-		var p_inner := Vector3(22.38, 2.48, side * 1.48)
-		_beam_between(prow, p_outer, p_inner, 0.18, lens_mat)
-		_cyl(prow, 0.26, 0.26, 0.24, Vector3(22.25, 2.28, side * 1.38), _mat_brass, Vector3(0.0, 0.0, PI * 0.5), 14)
-		_cyl(prow, 0.20, 0.20, 0.26, Vector3(22.29, 2.28, side * 1.38), lens_mat, Vector3(0.0, 0.0, PI * 0.5), 14)
+	_cyl(prow, 0.34, 0.34, 0.18, Vector3(19.06, ry + 0.28, 0.0), lens_mat, Vector3(0.0, 0.0, PI * 0.5), 18)
 
 	# Keep exterior fulltrain seal solid only below the glass cab
-	_box(ext_seal, Vector3(0.32, 4.45, hw * 1.92), Vector3(17.15, 2.70, 0.0), _mat_steel_dark)
+	_box(ext_seal, Vector3(0.32, 4.45, hw * 1.92), Vector3(16.65, 2.70, 0.0), _mat_steel_dark)
 
 	# 5. Upper Deck Panoramic Command Bridge & Functional Live Dashboard HUD
 	# Curved dark-steel & brass helm desk (top y = 4.86 — strictly below windshield sill 4.98!)
