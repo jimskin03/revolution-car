@@ -32,17 +32,19 @@ var _bellows_mat: StandardMaterial3D
 var _brass_mat: StandardMaterial3D
 var _steel_dark_mat: StandardMaterial3D
 var _log_screens: Array[Dictionary] = []
+var _interiors: CarriageInteriors
+var _last_t: float = -1.0
 
 
 func _ready() -> void:
 	_interior_glass_mat = StandardMaterial3D.new()
-	_interior_glass_mat.albedo_color = Color(0.68, 0.84, 0.94, 0.24)
+	_interior_glass_mat.albedo_color = Color(0.76, 0.90, 0.98, 0.14)
 	_interior_glass_mat.emission_enabled = true
 	_interior_glass_mat.emission = Color(0.14, 0.22, 0.30)
-	_interior_glass_mat.emission_energy_multiplier = 0.25
+	_interior_glass_mat.emission_energy_multiplier = 0.08
 	_interior_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_interior_glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_interior_glass_mat.roughness = 0.14
+	_interior_glass_mat.roughness = 0.10
 
 	_bellows_mat = StandardMaterial3D.new()
 	_bellows_mat.albedo_color = Color8(14, 18, 24)
@@ -58,6 +60,8 @@ func _ready() -> void:
 	_steel_dark_mat.albedo_color = Color8(18, 23, 30)
 	_steel_dark_mat.metallic = 0.78
 	_steel_dark_mat.roughness = 0.44
+
+	_interiors = CarriageInteriors.new(_steel_dark_mat, _brass_mat, _interior_glass_mat)
 
 	# Fixed WebGL 2 light pool: 5 interior OmniLight3D + 1 Commander lantern (+ 2 global directional = 8 total)
 	for i in range(5):
@@ -128,6 +132,22 @@ func _collect_window_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
 		_collect_window_meshes(ch, out)
 
 
+func _hide_glb_nodes(root: Node, is_loco: bool) -> void:
+	for ch in root.get_children():
+		var nm: String = String(ch.name)
+		var hide_it: bool = nm.begins_with("Lamp_")
+		if not hide_it and is_loco:
+			hide_it = (
+				nm.begins_with("Loco_WedgeCrown")
+				or nm.begins_with("Loco_CrownPlate_")
+				or nm.begins_with("Loco_Cockpit_")
+			)
+		if hide_it and ch is Node3D:
+			(ch as Node3D).visible = false
+		else:
+			_hide_glb_nodes(ch, is_loco)
+
+
 func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	var cid: String = String(c["id"])
 	var is_loco: bool = (cid == "loco")
@@ -140,8 +160,9 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	holder.position.x = -GameData.CAR_LEN * 0.5
 	pivot.add_child(holder)
 
-	# Cycles-baked GLB carriage shell
+	# Colab-GPU Cycles-baked Snowpiercer GLB carriage shell (PR #28)
 	var glb := _load_glb("res://models/carriages/%s.glb" % cid)
+	_hide_glb_nodes(glb, is_loco)
 	holder.add_child(glb)
 
 	var walls_pos: Array[Node3D] = []
@@ -197,10 +218,10 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 				holder.add_child(rib)
 
 		for fl in [0, 1]:
-			var dy: float = GameData.deck_base_y(fl) + 1.22
+			var dy: float = GameData.deck_base_y(fl) + 1.38
 			var door_l := MeshInstance3D.new()
 			var db := BoxMesh.new()
-			db.size = Vector3(0.12, 2.38, GameData.DOOR_HALF_Z)
+			db.size = Vector3(0.12, 2.74, GameData.DOOR_HALF_Z)
 			door_l.mesh = db
 			door_l.material_override = _steel_dark_mat
 			door_l.position = Vector3(GameData.CAR_LEN, dy, -GameData.DOOR_HALF_Z * 0.5)
@@ -239,13 +260,13 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 		rail.material_override = _brass_mat
 		rail.position = Vector3(lx + s_off, GameData.LOWER_Y + lad_h * 0.5, GameData.LADDER_Z)
 		interior_grp.add_child(rail)
-	for r in range(11):
+	for r in range(13):
 		var rung := MeshInstance3D.new()
 		var rbox := BoxMesh.new()
 		rbox.size = Vector3(0.68, 0.05, 0.05)
 		rung.mesh = rbox
 		rung.material_override = _steel_dark_mat
-		rung.position = Vector3(lx, GameData.LOWER_Y + 0.28 + float(r) * 0.27, GameData.LADDER_Z)
+		rung.position = Vector3(lx, GameData.LOWER_Y + 0.30 + float(r) * 0.28, GameData.LADDER_Z)
 		interior_grp.add_child(rung)
 	# Glowing amber ladder floor marker
 	var marker := MeshInstance3D.new()
@@ -261,9 +282,9 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	marker.position = Vector3(lx, GameData.LOWER_Y + 0.04, GameData.LADDER_Z + 0.42)
 	interior_grp.add_child(marker)
 
-	# Locomotive-specific hero details: spinning Reactor Core + straight Bridge HUD + glass windshield
+	# Locomotive priority redesign: v3 obsidian armored prow + panoramic glass windshield + live HUD bridge
 	if is_loco:
-		_build_loco_extras(interior_grp, ext_seal)
+		_interiors.build_loco_interior(holder, interior_grp, ext_seal, win_meshes)
 
 	# Wall-mounted Engineering Log Terminals for this carriage
 	for entry in GameData.get_car_engineering_logs(cid):
@@ -316,19 +337,9 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 		bar.position = Vector3(GameData.CAR_LEN * 0.5, ly, 0.0)
 		interior_grp.add_child(bar)
 
-	# Distinctive warm carriage prop table/console silhouette so interiors read richly
-	var prop_mat := StandardMaterial3D.new()
-	prop_mat.albedo_color = Color(String(c["color"])).lightened(0.28)
-	prop_mat.roughness = 0.58
-	if cid != "loco":
-		for bx in [4.8, 12.6]:
-			var table := MeshInstance3D.new()
-			var tb := BoxMesh.new()
-			tb.size = Vector3(2.8, 0.85, 0.95)
-			table.mesh = tb
-			table.material_override = prop_mat
-			table.position = Vector3(bx, GameData.LOWER_Y + 0.42, 1.45 if bx < 8.0 else -1.45)
-			interior_grp.add_child(table)
+	# Bespoke two-deck interior layouts + curated CC0-1.0 assets for all other 9 carriages
+	if not is_loco:
+		_interiors.build_carriage_interior(cid, idx, interior_grp)
 
 	rigs.append({
 		"index": idx,
@@ -344,73 +355,6 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 		"ext_win_mat": ext_win_mat,
 		"lamp_mat": lamp_mat,
 	})
-
-
-func _build_loco_extras(interior: Node3D, ext_seal: Node3D) -> void:
-	# Glowing Reactor Core on lower deck center
-	_reactor_core_mat = StandardMaterial3D.new()
-	_reactor_core_mat.albedo_color = Color(1.0, 0.78, 0.36)
-	_reactor_core_mat.emission_enabled = true
-	_reactor_core_mat.emission = Color(1.0, 0.65, 0.22)
-	_reactor_core_mat.emission_energy_multiplier = 2.4
-	var core := MeshInstance3D.new()
-	var cs := SphereMesh.new()
-	cs.radius = 0.72
-	cs.height = 1.44
-	core.mesh = cs
-	core.material_override = _reactor_core_mat
-	core.position = Vector3(9.0, GameData.LOWER_Y + 1.35, 0.0)
-	interior.add_child(core)
-
-	var ring_m := TorusMesh.new()
-	ring_m.inner_radius = 0.98
-	ring_m.outer_radius = 1.12
-	_reactor_ring_a = MeshInstance3D.new()
-	_reactor_ring_a.mesh = ring_m
-	_reactor_ring_a.material_override = _brass_mat
-	_reactor_ring_a.position = core.position
-	_reactor_ring_b = MeshInstance3D.new()
-	_reactor_ring_b.mesh = ring_m
-	_reactor_ring_b.material_override = _brass_mat
-	_reactor_ring_b.position = core.position
-	interior.add_child(_reactor_ring_a)
-	interior.add_child(_reactor_ring_b)
-
-	# Straight Holographic Bridge HUD Display (upper deck cockpit facing -X toward Commander)
-	var hud_panel := MeshInstance3D.new()
-	var q := QuadMesh.new()
-	q.size = Vector2(2.45, 0.78)
-	var hmat := StandardMaterial3D.new()
-	hmat.albedo_color = Color(0.28, 0.78, 0.96, 0.78)
-	hmat.emission_enabled = true
-	hmat.emission = Color(0.24, 0.72, 0.94)
-	hmat.emission_energy_multiplier = 1.3
-	hmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	hmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	hud_panel.mesh = q
-	hud_panel.material_override = hmat
-	hud_panel.position = Vector3(15.2, GameData.UPPER_Y + 1.48, 0.0)
-	hud_panel.rotation = Vector3(0.0, -PI * 0.5, 0.0) # strictly straight, zero tilt!
-	interior.add_child(hud_panel)
-
-	# Front windshield glass pane inside nose so players inside see outside
-	var glass_pane := MeshInstance3D.new()
-	var gq := BoxMesh.new()
-	gq.size = Vector3(0.12, 1.55, 3.6)
-	glass_pane.mesh = gq
-	glass_pane.material_override = _interior_glass_mat
-	glass_pane.position = Vector3(16.6, GameData.UPPER_Y + 1.45, 0.0)
-	glass_pane.rotation.z = -0.26
-	interior.add_child(glass_pane)
-
-	# Cockpit seal for fulltrain exterior mode
-	var cseal := MeshInstance3D.new()
-	var cb := BoxMesh.new()
-	cb.size = Vector3(0.35, GameData.ROOF_Y - GameData.LOWER_Y, GameData.CAR_HALF_W * 1.9)
-	cseal.mesh = cb
-	cseal.material_override = _steel_dark_mat
-	cseal.position = Vector3(16.2, (GameData.ROOF_Y + GameData.LOWER_Y) * 0.5, 0.0)
-	ext_seal.add_child(cseal)
 
 
 func _build_headlights() -> void:
@@ -438,7 +382,7 @@ func _build_headlights() -> void:
 	_headlight_center.mesh = c_cone
 	_headlight_center.material_override = _headlight_mat_c
 	_headlight_center.rotation.z = PI * 0.5 - 0.06
-	_headlight_center.position = Vector3(GameData.CAR_LEN + 25.0, GameData.ROOF_Y - 0.4, 0.0)
+	_headlight_center.position = Vector3(42.0, GameData.ROOF_Y + 0.28, 0.0)
 	loco_holder.add_child(_headlight_center)
 
 	var s_cone := CylinderMesh.new()
@@ -452,9 +396,9 @@ func _build_headlights() -> void:
 	_headlight_l.mesh = s_cone
 	_headlight_l.material_override = _headlight_mat_s
 	_headlight_l.rotation.z = PI * 0.5
-	_headlight_l.position = Vector3(GameData.CAR_LEN + 21.5, 2.2, -1.65)
+	_headlight_l.position = Vector3(41.0, 1.92, -0.82)
 	_headlight_r = _headlight_l.duplicate() as MeshInstance3D
-	_headlight_r.position.z = 1.65
+	_headlight_r.position.z = 0.82
 	loco_holder.add_child(_headlight_l)
 	loco_holder.add_child(_headlight_r)
 
@@ -619,11 +563,10 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		lmat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else Color(String(c["glow"]))
 		lmat.emission_energy_multiplier = ((1.2 + float(c["power"]) * 0.45) * flick * tf) if lit else 0.08
 
-	if _reactor_ring_a != null:
-		_reactor_ring_a.rotation = Vector3(t * 1.1, t * 0.6, 0.0)
-		_reactor_ring_b.rotation = Vector3(0.0, -t * 1.4, t * 0.8)
-	if _reactor_core_mat != null:
-		_reactor_core_mat.emission_energy_multiplier = 2.0 + sin(t * 3.5) * 0.7
+	var dt: float = clampf(t - _last_t, 0.0, 0.05) if _last_t >= 0.0 else 0.016
+	_last_t = t
+	if _interiors != null:
+		_interiors.update_animated_interiors(gs, track, dt, t)
 
 	# Pulse diegetic Engineering Log terminals (amber unread -> emerald-teal recorded)
 	for ls in _log_screens:

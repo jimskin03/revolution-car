@@ -40,27 +40,69 @@ func _find_limbs(root: Node, out: Dictionary) -> void:
 		_find_limbs(ch, out)
 
 
-func _tint_character(root: Node, coat_hex: String) -> void:
-	var c := Color(coat_hex)
+const SKIN_PALETTE: Array[String] = ["#e4be9c", "#d2a27c", "#b8825e", "#ebd0b4", "#9a6646", "#d8aa88"]
+const HAIR_PALETTE: Array[String] = ["#1f1c1b", "#3a281c", "#523a26", "#2c282a", "#6e5238", "#322420"]
+
+
+func _apply_character_palette(root: Node, palette: Dictionary) -> void:
 	var stack: Array[Node] = [root]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
-			var mat: Material = mi.get_active_material(0)
-			if mat != null and "coat" in mat.resource_name.to_lower():
-				var dup := StandardMaterial3D.new()
-				dup.albedo_color = c
-				dup.roughness = 0.78
-				mi.material_override = dup
+			if mi.mesh != null:
+				for si in range(mi.mesh.get_surface_count()):
+					var orig: Material = mi.get_active_material(si)
+					if orig == null:
+						continue
+					var mname: String = orig.resource_name.to_lower()
+					var target_col := Color(-1, -1, -1)
+					if "coat" in mname and palette.has("coat"):
+						target_col = Color(String(palette["coat"]))
+					elif "scarf" in mname and palette.has("scarf"):
+						target_col = Color(String(palette["scarf"]))
+					elif ("skin" in mname or "head" in mname) and palette.has("skin"):
+						target_col = Color(String(palette["skin"]))
+					elif ("boot" in mname or "pant" in mname) and palette.has("boot"):
+						target_col = Color(String(palette["boot"]))
+					elif ("hair" in mname or "hat" in mname) and palette.has("hair"):
+						target_col = Color(String(palette["hair"]))
+					if target_col.r >= 0.0:
+						if orig is BaseMaterial3D:
+							var dup := (orig as BaseMaterial3D).duplicate() as BaseMaterial3D
+							dup.albedo_color = target_col
+							dup.roughness = 0.72
+							dup.metallic = 0.08
+							mi.set_surface_override_material(si, dup)
+						else:
+							var fallback := StandardMaterial3D.new()
+							fallback.albedo_color = target_col
+							fallback.roughness = 0.74
+							mi.set_surface_override_material(si, fallback)
 		for ch in n.get_children():
 			stack.append(ch)
+
+
+func _tint_character(root: Node, coat_hex: String, seed_idx: int = 0) -> void:
+	_apply_character_palette(root, {
+		"coat": coat_hex,
+		"skin": SKIN_PALETTE[seed_idx % SKIN_PALETTE.size()],
+		"boot": "#22272f",
+		"hair": HAIR_PALETTE[(seed_idx * 3 + 1) % HAIR_PALETTE.size()],
+	})
 
 
 func _build_hero() -> void:
 	_hero_node = Node3D.new()
 	_hero_node.name = "Commander"
 	var model := _load_glb("res://models/characters/commander.glb")
+	_apply_character_palette(model, {
+		"coat": "#8f5b28",
+		"scarf": "#9e2a22",
+		"skin": "#dfb896",
+		"boot": "#20262e",
+		"hair": "#2c221b",
+	})
 	_hero_node.add_child(model)
 	_find_limbs(model, _hero_limbs)
 
@@ -81,11 +123,13 @@ func _build_hero() -> void:
 
 
 func _build_named_npcs() -> void:
-	for d in GameData.NPC_DEFS:
+	for ni in range(GameData.NPC_DEFS.size()):
+		var d: Dictionary = GameData.NPC_DEFS[ni]
 		var nid: String = String(d["id"])
 		var root := Node3D.new()
 		root.name = "NPC_%s" % nid
 		var model := _load_glb("res://models/characters/%s.glb" % nid)
+		_tint_character(model, String(d["coat"]), ni)
 		root.add_child(model)
 		var limbs: Dictionary = {}
 		_find_limbs(model, limbs)
@@ -116,7 +160,7 @@ func _build_crowd() -> void:
 			var sp: Dictionary = specs[si]
 			var root := Node3D.new()
 			var model := _load_glb("res://models/characters/sef.glb")
-			_tint_character(model, String(sp["coat"]))
+			_tint_character(model, String(sp["coat"]), ci * 7 + si)
 			model.scale = Vector3.ONE * float(sp["scale"])
 			root.add_child(model)
 			var limbs: Dictionary = {}

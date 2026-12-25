@@ -28,12 +28,23 @@ sky = SubResource("Sky_snowpiercer")
 ambient_light_source = 2
 ambient_light_color = Color(0.46, 0.56, 0.66, 1)
 ambient_light_energy = 0.62
-tonemap_mode = 2
+tonemap_mode = 3
+tonemap_exposure = 1.05
+glow_enabled = true
+glow_normalized = true
+glow_intensity = 0.48
+glow_strength = 0.85
+glow_bloom = 0.12
+glow_blend_mode = 1
+glow_hdr_threshold = 1.08
 fog_enabled = true
 fog_mode = 0
 fog_light_color = Color(0.282, 0.361, 0.439, 1)
 fog_light_energy = 0.85
-fog_density = 0.0094
+fog_density = 0.0052
+adjustment_enabled = true
+adjustment_contrast = 1.08
+adjustment_saturation = 1.12
 
 [node name="MeridianMain" type="Node3D"]
 script = ExtResource("1_main")

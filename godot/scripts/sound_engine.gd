@@ -1,15 +1,26 @@
 class_name SoundEngine
 extends Node
 
-const SAMPLE_RATE: float = 22050.0
+# Dual-backend procedural audio engine:
+# - Web (HTML5/WASM): Native off-main-thread Web Audio API (AudioContext +
+#   DynamicsCompressorNode + hardware oscillators + looping filtered noise +
+#   setTargetAtTime ramping) via JavaScriptBridge -> ZERO stuttering or underruns.
+# - Desktop (native): Batched AudioStreamGenerator with push_buffer() and 0.35s buffer.
+
+const SAMPLE_RATE: float = 16000.0
 
 var volume: float = 0.65
 var muted: bool = false
 var _unlocked: bool = false
+var _is_web: bool = false
+
+# Web Audio bridge throttling
+var _web_ready: bool = false
+var _web_sync_acc: float = 0.0
+
+# Desktop fallback synth
 var _player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
-
-# Continuous synth oscillators & filters
 var _rumble_phase: float = 0.0
 var _sub_phase: float = 0.0
 var _wind_lp: float = 0.0
@@ -26,33 +37,202 @@ var _clack_acc: float = 0.0
 var _clack_phase: int = 0
 var _step_acc: float = 0.0
 var _climb_acc: float = 0.0
-
-# Active one-shot voices: {type, t, dur, f0, f1, gain, phase}
 var _voices: Array = []
 
 
 func _ready() -> void:
 	_rng.randomize()
+	_is_web = OS.has_feature("web")
 	var gs: GameState = get_node_or_null("../GameState") as GameState
 	if gs != null:
 		volume = clampf(float(gs.read_pref_str(GameData.VOL_KEY, "0.65")), 0.0, 1.0)
 		muted = gs.read_pref_bool(GameData.MUTE_KEY, false)
 
-	_player = AudioStreamPlayer.new()
-	_player.name = "ProceduralAudio"
-	_player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
-	var gen := AudioStreamGenerator.new()
-	gen.mix_rate = SAMPLE_RATE
-	gen.buffer_length = 0.12
-	_player.stream = gen
-	_player.volume_db = linear_to_db(maxf(0.0001, 0.0 if muted else volume))
-	add_child(_player)
+	if not _is_web:
+		_player = AudioStreamPlayer.new()
+		_player.name = "ProceduralAudio"
+		_player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+		var gen := AudioStreamGenerator.new()
+		gen.mix_rate = SAMPLE_RATE
+		gen.buffer_length = 0.35
+		_player.stream = gen
+		_player.volume_db = -80.0 if (muted or volume <= 0.001) else linear_to_db(volume)
+		add_child(_player)
+
+
+func _ensure_web_audio() -> void:
+	if not _is_web:
+		return
+	if _web_ready:
+		JavaScriptBridge.eval("try{if(window.__meridianAudio){window.__meridianAudio.unlock();}}catch(e){}")
+		return
+	var gain_init: float = 0.0 if muted else volume
+	var js := """
+(function(){
+  try {
+    if (!window.__meridianAudio) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      var ctx = new AC();
+      var comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 18;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.008;
+      comp.release.value = 0.14;
+      comp.connect(ctx.destination);
+
+      var master = ctx.createGain();
+      master.gain.value = """ + str(gain_init) + """;
+      master.connect(comp);
+
+      var ambient = ctx.createGain();
+      ambient.gain.value = 0.0;
+      ambient.connect(master);
+
+      var rumble = ctx.createOscillator();
+      rumble.type = 'sine';
+      rumble.frequency.value = 42;
+      var rumbleSub = ctx.createOscillator();
+      rumbleSub.type = 'triangle';
+      rumbleSub.frequency.value = 21;
+      var low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.value = 165;
+      low.Q.value = 0.7;
+      var rumbleGain = ctx.createGain();
+      rumbleGain.gain.value = 0.0;
+      rumble.connect(low);
+      rumbleSub.connect(low);
+      low.connect(rumbleGain);
+      rumbleGain.connect(ambient);
+      rumble.start();
+      rumbleSub.start();
+
+      var bufLen = Math.floor(ctx.sampleRate * 2.5);
+      var noiseBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+      var nd = noiseBuf.getChannelData(0);
+      var b0 = 0, b1 = 0, b2 = 0;
+      for (var i = 0; i < bufLen; i++) {
+        var w = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + w * 0.029;
+        b1 = 0.985 * b1 + w * 0.032;
+        b2 = 0.950 * b2 + w * 0.048;
+        nd[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + w * 0.18) * 1.4));
+      }
+
+      var windSrc = ctx.createBufferSource();
+      windSrc.buffer = noiseBuf;
+      windSrc.loop = true;
+      var windFilter = ctx.createBiquadFilter();
+      windFilter.type = 'bandpass';
+      windFilter.frequency.value = 420;
+      windFilter.Q.value = 0.9;
+      var windGain = ctx.createGain();
+      windGain.gain.value = 0.0;
+      windSrc.connect(windFilter);
+      windFilter.connect(windGain);
+      windGain.connect(ambient);
+      windSrc.start();
+
+      function tone(type, f0, f1, dur, gain) {
+        var now = ctx.currentTime;
+        var o = ctx.createOscillator();
+        var g = ctx.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(Math.max(20, f0), now);
+        o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), now + dur);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(gain, now + Math.min(0.018, dur * 0.2));
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        o.connect(g);
+        g.connect(master);
+        o.start(now);
+        o.stop(now + dur + 0.04);
+      }
+
+      function burst(dur, gain, freq, q) {
+        var now = ctx.currentTime;
+        var s = ctx.createBufferSource();
+        s.buffer = noiseBuf;
+        s.loop = true;
+        var f = ctx.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.value = freq || 750;
+        f.Q.value = q || 0.85;
+        var g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(gain, now + Math.min(0.012, dur * 0.2));
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        s.connect(f);
+        f.connect(g);
+        g.connect(master);
+        s.start(now, Math.random() * 1.5);
+        s.stop(now + dur + 0.04);
+      }
+
+      window.__meridianAudio = {
+        ctx: ctx,
+        unlock: function() {
+          if (ctx.state === 'suspended') ctx.resume().catch(function(){});
+        },
+        setGain: function(v) {
+          master.gain.setTargetAtTime(Math.max(0, Math.min(1, v)), ctx.currentTime, 0.04);
+        },
+        sync: function(amb, paceNorm, windScale, turb) {
+          var t = ctx.currentTime;
+          ambient.gain.setTargetAtTime(amb, t, 0.16);
+          var rf = 38 + paceNorm * 27;
+          rumble.frequency.setTargetAtTime(rf, t, 0.18);
+          rumbleSub.frequency.setTargetAtTime(rf * 0.5, t, 0.18);
+          rumbleGain.gain.setTargetAtTime(0.055 + paceNorm * 0.085 + turb * 0.095, t, 0.16);
+          windFilter.frequency.setTargetAtTime(280 + paceNorm * 240 + turb * 340, t, 0.18);
+          windGain.gain.setTargetAtTime((0.022 + paceNorm * 0.032 + turb * 0.045) * windScale, t, 0.16);
+        },
+        play: function(name) {
+          if (ctx.state === 'suspended') return;
+          if (name === 'clackA') { burst(0.052, 0.095, 520, 1.3); tone('sine', 96, 62, 0.075, 0.062); }
+          else if (name === 'clackB') { burst(0.056, 0.12, 460, 1.2); tone('sine', 88, 56, 0.082, 0.078); }
+          else if (name === 'step') { burst(0.04, 0.048, 340, 1.5); }
+          else if (name === 'stepFast') { burst(0.042, 0.062, 410, 1.4); }
+          else if (name === 'climb') { tone('triangle', 680, 420, 0.05, 0.045); }
+          else if (name === 'horn') { tone('sawtooth', 110, 108, 1.35, 0.095); tone('sawtooth', 138.6, 136, 1.3, 0.065); tone('sine', 55, 54, 1.45, 0.11); }
+          else if (name === 'brake') { burst(0.62, 0.13, 1400, 0.9); tone('sine', 1880, 1080, 0.55, 0.032); }
+          else if (name === 'throttle') { burst(0.06, 0.10, 820, 1.2); tone('triangle', 145, 340, 0.36, 0.055); }
+          else if (name === 'steam') { burst(0.55, 0.14, 1650, 0.6); }
+          else if (name === 'repair') { tone('triangle', 210, 140, 0.15, 0.075); burst(0.11, 0.09, 1200, 1.4); }
+          else if (name === 'upgrade') { tone('triangle', 392, 587.3, 0.28, 0.075); }
+          else if (name === 'confirm') { tone('sine', 523, 784, 0.18, 0.055); }
+          else if (name === 'alert') { tone('triangle', 466, 698, 0.22, 0.055); }
+          else if (name === 'chapter') { tone('sawtooth', 130.8, 130.8, 1.0, 0.075); tone('triangle', 196, 196, 1.1, 0.06); tone('sine', 523.25, 659.25, 0.9, 0.04); }
+          else if (name === 'decree') { burst(0.08, 0.12, 420, 1.0); tone('triangle', 110, 82, 0.25, 0.085); }
+          else if (name === 'power' || name === 'camera' || name === 'drawer') { tone('triangle', 880, 520, 0.04, 0.04); }
+          else if (name === 'brownout') { tone('sawtooth', 125, 52, 0.52, 0.08); }
+          else if (name === 'talk') { tone('sine', 340 + Math.random() * 180, 440, 0.12, 0.05); }
+          else if (name === 'couple' || name === 'doorOpen' || name === 'doorClose') { burst(0.10, 0.085, 540, 1.1); tone('triangle', 170, 105, 0.09, 0.045); }
+          else if (name === 'biome') { tone('sine', 293.66, 440, 0.45, 0.048); }
+          else if (name === 'deny') { tone('sawtooth', 190, 120, 0.16, 0.068); }
+          else if (name === 'turbulenceMild') { tone('triangle', 68, 38, 0.55, 0.11); burst(0.32, 0.12, 320, 0.8); }
+          else if (name === 'turbulenceSevere') { tone('sine', 54, 28, 0.95, 0.16); tone('sawtooth', 92, 46, 1.25, 0.08); burst(1.25, 0.15, 290, 0.7); tone('sine', 1880, 940, 0.95, 0.036); }
+        }
+      };
+    }
+    window.__meridianAudio.unlock();
+    return true;
+  } catch (e) {
+    return false;
+  }
+})();
+"""
+	JavaScriptBridge.eval(js)
+	_web_ready = true
 
 
 func unlock() -> void:
-	if _unlocked:
-		return
 	_unlocked = true
+	if _is_web:
+		_ensure_web_audio()
+		return
 	if _player != null and not _player.playing:
 		_player.play()
 		_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
@@ -75,18 +255,18 @@ func set_muted(m: bool) -> void:
 
 
 func _apply_gain() -> void:
+	var lin: float = 0.0 if muted else volume
+	if _is_web:
+		if _web_ready:
+			JavaScriptBridge.eval("try{if(window.__meridianAudio){window.__meridianAudio.setGain(%f);}}catch(e){}" % lin)
+		return
 	if _player != null:
-		var lin: float = 0.0 if muted else volume
 		_player.volume_db = -80.0 if lin <= 0.001 else linear_to_db(lin)
 
 
 func sync_ambient(dt: float, running: bool, pace: float, walking: bool, sprinting: bool, climbing: bool, weather_id: String, camera_mode: String, turb: float) -> void:
 	if not _unlocked:
 		return
-	if _playback == null and _player != null:
-		if not _player.playing:
-			_player.play()
-		_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
 
 	var halted: bool = running and pace < 0.004
 	_pace_norm = clampf(pace / 0.16, 0.18, 1.4) if (running and not halted) else 0.0
@@ -105,14 +285,17 @@ func sync_ambient(dt: float, running: bool, pace: float, walking: bool, sprintin
 	_wind_scale = w_mult * cam_mult
 
 	if running and not halted:
-		var interval: float = maxf(0.18, 0.58 - _pace_norm * 0.24 - _turb * 0.16)
+		var interval: float = maxf(0.20, 0.58 - _pace_norm * 0.24 - _turb * 0.14)
 		_clack_acc += dt
 		if _clack_acc >= interval:
 			_clack_acc = fmod(_clack_acc, interval)
-			var g: float = (0.095 if (_clack_phase % 2 == 0) else 0.125) * (1.15 if camera_mode == "fulltrain" else 0.9)
+			if _is_web:
+				play("clackA" if (_clack_phase % 2 == 0) else "clackB")
+			else:
+				var g: float = (0.095 if (_clack_phase % 2 == 0) else 0.125) * (1.15 if camera_mode == "fulltrain" else 0.9)
+				_add_noise_voice(0.055, g)
+				_add_tone_voice(96.0, 62.0, 0.075, g * 0.65, "sine")
 			_clack_phase += 1
-			_add_noise_voice(0.055, g)
-			_add_tone_voice(96.0, 62.0, 0.075, g * 0.65, "sine")
 	else:
 		_clack_acc = 0.0
 
@@ -121,7 +304,10 @@ func sync_ambient(dt: float, running: bool, pace: float, walking: bool, sprintin
 		_step_acc += dt
 		if _step_acc >= step_int:
 			_step_acc = 0.0
-			_add_noise_voice(0.042, 0.045 * (1.25 if sprinting else 1.0))
+			if _is_web:
+				play("stepFast" if sprinting else "step")
+			else:
+				_add_noise_voice(0.042, 0.045 * (1.25 if sprinting else 1.0))
 	else:
 		_step_acc = 0.0
 
@@ -129,15 +315,35 @@ func sync_ambient(dt: float, running: bool, pace: float, walking: bool, sprintin
 		_climb_acc += dt
 		if _climb_acc >= 0.15:
 			_climb_acc = 0.0
-			_add_tone_voice(680.0, 420.0, 0.05, 0.045, "tri")
+			if _is_web:
+				play("climb")
+			else:
+				_add_tone_voice(680.0, 420.0, 0.05, 0.045, "tri")
 	else:
 		_climb_acc = 0.0
 
+	if _is_web:
+		if _web_ready:
+			_web_sync_acc += dt
+			if _web_sync_acc >= 0.10:
+				_web_sync_acc = 0.0
+				JavaScriptBridge.eval("try{if(window.__meridianAudio){window.__meridianAudio.sync(%f,%f,%f,%f);}}catch(e){}" % [_ambient_target, _pace_norm, _wind_scale, _turb])
+		return
+
+	if _playback == null and _player != null:
+		if not _player.playing:
+			_player.play()
+		_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
 	_fill_buffer()
 
 
 func play(sfx_name: String) -> void:
 	if not _unlocked or muted:
+		return
+	if _is_web:
+		if _web_ready:
+			var safe_name: String = sfx_name.replace("'", "").replace("\\", "")
+			JavaScriptBridge.eval("try{if(window.__meridianAudio){window.__meridianAudio.play('%s');}}catch(e){}" % safe_name)
 		return
 	match sfx_name:
 		"horn":
@@ -209,17 +415,18 @@ func _fill_buffer() -> void:
 	var frames_avail: int = _playback.get_frames_available()
 	if frames_avail <= 0:
 		return
+	var buf := PackedVector2Array()
+	buf.resize(frames_avail)
 	var inv_sr: float = 1.0 / SAMPLE_RATE
 	var rumble_freq: float = 38.0 + _pace_norm * 27.0
 	var rumble_gain: float = 0.048 + _pace_norm * 0.072 + _turb * 0.085
 	var wind_gain: float = (0.015 + _pace_norm * 0.022 + _turb * 0.03) * _wind_scale
 	var wind_alpha: float = clampf(0.08 + _pace_norm * 0.09 + _turb * 0.08, 0.05, 0.35)
 
-	for _i in range(frames_avail):
+	for i in range(frames_avail):
 		_ambient_cur += (_ambient_target - _ambient_cur) * 0.0025
 		var sample: float = 0.0
 
-		# Continuous train rumble + filtered wind bed
 		if _ambient_cur > 0.002:
 			_rumble_phase = fmod(_rumble_phase + rumble_freq * inv_sr, 1.0)
 			_sub_phase = fmod(_sub_phase + (rumble_freq * 0.5) * inv_sr, 1.0)
@@ -230,7 +437,6 @@ func _fill_buffer() -> void:
 			var w_sig: float = (_wind_lp - _wind_lp2) * 2.2
 			sample += (r_sig * rumble_gain + w_sig * wind_gain) * _ambient_cur
 
-		# One-shot procedural SFX voices
 		var vi: int = _voices.size() - 1
 		while vi >= 0:
 			var v: Dictionary = _voices[vi]
@@ -254,11 +460,12 @@ func _fill_buffer() -> void:
 					osc = sin(ph * TAU)
 				elif vtype == "tri":
 					osc = absf(ph * 4.0 - 2.0) - 1.0
-				else: # saw
+				else:
 					osc = ph * 2.0 - 1.0
 				sample += osc * float(v["gain"]) * env
 			v["t"] = vt + inv_sr
-			vi -= 1
 
-		sample = clampf(sample, -0.92, 0.92)
-		_playback.push_frame(Vector2(sample, sample))
+		var clamped: float = clampf(sample, -0.95, 0.95)
+		buf[i] = Vector2(clamped, clamped)
+
+	_playback.push_buffer(buf)

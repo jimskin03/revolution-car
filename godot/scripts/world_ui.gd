@@ -184,11 +184,49 @@ func _build_ui() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
 
-	# Frost vignette (subtle border tint)
+	# Dynamic crystalline frost-rime & cinema corner vignette shader
 	_frost_vignette = ColorRect.new()
 	_frost_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_frost_vignette.color = Color(0.55, 0.72, 0.86, 0.05)
 	_frost_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var f_shader := Shader.new()
+	f_shader.code = """
+shader_type canvas_item;
+uniform float u_frost = 0.35;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void fragment() {
+	vec2 uv = UV * 2.0 - 1.0;
+	float r = length(uv * vec2(0.86, 0.96));
+	float vig = smoothstep(0.68, 1.38, r);
+	float n = vnoise(UV * 16.0) * 0.65 + vnoise(UV * 38.0) * 0.35;
+	float frost_edge = smoothstep(0.76 - u_frost * 0.14, 1.30, r + (n - 0.5) * 0.28) * u_frost;
+	vec3 dark_vig = vec3(0.02, 0.04, 0.06);
+	vec3 ice_col = vec3(0.68, 0.84, 0.96);
+	vec3 col = mix(dark_vig, ice_col, clamp(frost_edge * 1.4, 0.0, 1.0));
+	float alpha = clamp(vig * 0.42 + frost_edge * 0.26, 0.0, 0.58);
+	COLOR = vec4(col, alpha);
+}
+"""
+	var f_mat := ShaderMaterial.new()
+	f_mat.shader = f_shader
+	f_mat.set_shader_parameter("u_frost", 0.35)
+	_frost_vignette.material = f_mat
 	_root.add_child(_frost_vignette)
 
 	# Severe turbulence pulsing red overlay
@@ -1111,6 +1149,21 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 	_turb_vignette.visible = sev
 	if sev:
 		_turb_vignette.color.a = 0.08 + 0.14 * (0.5 + 0.5 * sin(t * 5.8))
+
+	# Dynamic crystalline frost-rime intensity based on storm severity & STOP state
+	if _frost_vignette != null and _frost_vignette.material is ShaderMaterial:
+		var frost_want: float = 0.22
+		if _gs.started:
+			match _gs.weather_id:
+				"whiteout": frost_want = 0.68
+				"icestorm": frost_want = 0.58
+				"coldsnap": frost_want = 0.62
+				"aurora_storm": frost_want = 0.44
+				"clear": frost_want = 0.14
+				_: frost_want = 0.34
+			if _gs.throttle == 0.0:
+				frost_want = minf(0.88, frost_want + 0.28)
+		(_frost_vignette.material as ShaderMaterial).set_shader_parameter("u_frost", frost_want)
 
 	# Event countdown bar
 	if _event_card.visible and not _gs.active_event.is_empty():
