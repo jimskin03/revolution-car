@@ -4,7 +4,7 @@ import {
   Play, Pause, ChevronLeft, ChevronRight, Hand, Gauge, TrainFront,
   Snowflake, Flame, Package, RotateCcw, Radio, Landmark, Cog,
   MessageCircle, ArrowUp, ArrowDown, Check, Lock, ScrollText, Wind, CloudSnow, Sun,
-  Volume2, VolumeX, PanelRight, Infinity as InfinityIcon, Camera, Search, MapPin,
+  Volume2, VolumeX, PanelRight, Infinity as InfinityIcon, Camera, Search, MapPin, ZoomIn, ZoomOut,
 } from "lucide-react";
 // @ts-ignore
 import trainImg from "./assets/train-ref.png";
@@ -610,6 +610,23 @@ export default function App(){
   const openPassengersRef=useRef(()=>{});
   const toastTimerRef=useRef(0);
   const bannerTimerRef=useRef(0);
+  const zoomHoldRef=useRef<number|null>(null);
+  const stopZoomHold=useCallback(()=>{
+    if(zoomHoldRef.current!==null){
+      window.clearInterval(zoomHoldRef.current);
+      zoomHoldRef.current=null;
+    }
+  },[]);
+  const startZoomHold=useCallback((dir:-1|1)=>{
+    stopZoomHold();
+    sound.unlock();
+    sound.play("camera");
+    scene3dRef.current?.zoomBy(dir);
+    zoomHoldRef.current=window.setInterval(()=>{
+      scene3dRef.current?.zoomBy(dir);
+    },140);
+  },[stopZoomHold]);
+  useEffect(()=>stopZoomHold,[stopZoomHold]);
   const stageRef=useRef<HTMLDivElement|null>(null);
   drawerToggleRef.current=()=>setDrawer(d=>!d);
   openPassengersRef.current=()=>{
@@ -1100,6 +1117,8 @@ export default function App(){
       if(k==="tab"){ sound.play("drawer"); drawerToggleRef.current(); return; }
       if(k==="p"){ sound.play("drawer"); openPassengersRef.current(); return; }
       if(k==="b"){ sound.play("biome"); cycleBiome(); setTick(t=>t+1); return; }
+      if(k==="+"||k==="="){ sound.play("camera"); scene3dRef.current?.zoomIn(); return; }
+      if(k==="-"||k==="_"){ sound.play("camera"); scene3dRef.current?.zoomOut(); return; }
       if(k==="v"){
         sound.play("camera");
         const next=scene3dRef.current?.cycleCameraMode();
@@ -2181,6 +2200,31 @@ export default function App(){
             <Camera size={11} className="text-[var(--amber)]"/>
             <span className="whitespace-nowrap">{camModeLabel}</span>
           </button>
+          <div className="flex items-center overflow-hidden rounded-full border border-white/15 bg-black/55 backdrop-blur" role="group" aria-label="Camera zoom">
+            <button type="button" data-testid="hud-zoom-out"
+              aria-label="Zoom out"
+              title="Zoom out (−)"
+              onPointerDown={e=>{e.preventDefault();startZoomHold(1);}}
+              onPointerUp={stopZoomHold}
+              onPointerLeave={stopZoomHold}
+              onPointerCancel={stopZoomHold}
+              onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();sound.play("camera");scene3dRef.current?.zoomOut();}}}
+              className="flex h-6 w-6 items-center justify-center text-[#dbe6ee] transition-colors hover:bg-white/10 hover:text-[var(--amber)] active:bg-[var(--amber)] active:text-black select-none touch-none">
+              <ZoomOut size={12}/>
+            </button>
+            <span aria-hidden className="h-3.5 w-px bg-white/15"/>
+            <button type="button" data-testid="hud-zoom-in"
+              aria-label="Zoom in"
+              title="Zoom in (+)"
+              onPointerDown={e=>{e.preventDefault();startZoomHold(-1);}}
+              onPointerUp={stopZoomHold}
+              onPointerLeave={stopZoomHold}
+              onPointerCancel={stopZoomHold}
+              onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();sound.play("camera");scene3dRef.current?.zoomIn();}}}
+              className="flex h-6 w-6 items-center justify-center text-[#dbe6ee] transition-colors hover:bg-white/10 hover:text-[var(--amber)] active:bg-[var(--amber)] active:text-black select-none touch-none">
+              <ZoomIn size={12}/>
+            </button>
+          </div>
           {colabStatus.active&&(
             <span title={`Loaded ${colabStatus.count} Colab GPU assets (${colabStatus.generatedBy})`}
               className="rounded-full border border-emerald-300/60 bg-emerald-500/20 px-2 py-0.5 font-mono2 text-[9px] text-emerald-200">

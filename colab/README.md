@@ -8,7 +8,7 @@ The live Three.js game reads `./models/3d/manifest.json` on boot via [`colabRegi
 
 1. Open `colab/meridian_3d_gpu_pipeline.ipynb` in Google Colab and choose a **GPU runtime** (`T4`, `L4`, or `A100`).
 2. Run Cells **1–5** to install Blender 4.3 LTS, verify OptiX/CUDA detection, and bake:
-   - `models/3d/carriages/*.glb` (all 10 super-gauge v2 Snowpiercer carriages with separable `Wall_PosZ`, `Wall_NegZ`, `Roof_Shell` nodes, tumblehome eaves, dorsal spine, wedge locomotive prow & V-plow; registers `"carriageVersion": 2`)
+   - `models/3d/carriages/*.glb` (all 10 super-gauge v3 obsidian matte-gunmetal Snowpiercer carriages with separable `Wall_PosZ`, `Wall_NegZ`, `Roof_Shell` nodes, 9 framed rectangular window bays per deck, solid louver-vented locomotive flank, low-profile aerodynamic roof fairing, circular gold Meridian crest emblem, roof-crown cyclops searchlight pod, swept V-slash headlights, 14-bar vertical-slat grille, 16-strake vertical-ribbed snow-caked V-plow, sloped rear tail fairing, and indirect ceiling cove lighting; registers `"carriageVersion": 3`, optional `--render-preview` exports `docs/images/colab-loco-v3-preview.png`)
    - `models/3d/characters/*.glb` (v2 realistic 19-bone humanoid rigs for Commander + 16 named NPCs with sculpted anatomy, facial details, layered greatcoats, role gear, and `Idle`, `Walk`, `Run`, `Climb` NLA tracks; registers `"characterVersion": 2`)
    - `models/3d/biomes/landmark_*.glb` (all 7 continent landmarks: `europe`, `asia`, `africa`, `north_america`, `south_america`, `oceania`, `antarctica`, plus optional Cycles GPU widescreen horizon panoramas in `public/assets/biomes/<continent>-far.png`; registers `"biomeVersion": 2`)
    - `models/3d/manifest.json`

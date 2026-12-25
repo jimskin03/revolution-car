@@ -38,6 +38,7 @@ class BakeRequest(BaseModel):
     bake_res: int = 1024
     only: Optional[str] = None
     skip_panoramas: bool = False
+    render_preview: bool = False
 
 
 def verify_token(authorization: Optional[str] = Header(default=None)) -> None:
@@ -86,7 +87,10 @@ def bake(req: BakeRequest) -> dict:
     base = ["--samples", str(req.samples), "--bake-res", str(req.bake_res)]
     only_args = ["--only", req.only] if req.only else []
     if req.job in ("carriages", "all"):
-        logs["carriages"] = run_blender("build_3d_carriages.py", base + only_args)
+        car_args = base + only_args
+        if req.render_preview:
+            car_args.append("--render-preview")
+        logs["carriages"] = run_blender("build_3d_carriages.py", car_args)
     if req.job in ("characters", "all"):
         logs["characters"] = run_blender("build_3d_characters.py", base + only_args)
     if req.job in ("continents", "biomes", "all"):
@@ -107,11 +111,14 @@ def bundle() -> StreamingResponse:
     biomes_png_dir = REPO_ROOT / "public" / "assets" / "biomes"
     if not biomes_png_dir.exists():
         biomes_png_dir = REPO_ROOT / "assets" / "biomes"
+    preview_png = REPO_ROOT / "docs" / "images" / "colab-loco-v3-preview.png"
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         tar.add(MODELS_3D_DIR, arcname="3d")
         if biomes_png_dir.exists():
             for png in sorted(biomes_png_dir.glob("*.png")):
                 tar.add(png, arcname=f"biomes_png/{png.name}")
+        if preview_png.exists():
+            tar.add(preview_png, arcname="preview/colab-loco-v3-preview.png")
     buf.seek(0)
     return StreamingResponse(
         buf,
