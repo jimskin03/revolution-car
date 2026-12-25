@@ -132,20 +132,27 @@ func _collect_window_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
 		_collect_window_meshes(ch, out)
 
 
-func _hide_glb_nodes(root: Node, is_loco: bool) -> void:
+func _hide_glb_nodes(root: Node, cid: String) -> void:
 	for ch in root.get_children():
 		var nm: String = String(ch.name)
 		var hide_it: bool = nm.begins_with("Lamp_")
-		if not hide_it and is_loco:
+		if not hide_it and cid == "loco":
 			hide_it = (
 				nm.begins_with("Loco_WedgeCrown")
 				or nm.begins_with("Loco_CrownPlate_")
 				or nm.begins_with("Loco_Cockpit_")
 			)
+		elif not hide_it and cid == "water":
+			hide_it = (
+				nm.begins_with("Tank_")
+				or nm.begins_with("Valve_")
+				or nm.begins_with("Catwalk_")
+				or nm.begins_with("Ladder_")
+			)
 		if hide_it and ch is Node3D:
 			(ch as Node3D).visible = false
 		else:
-			_hide_glb_nodes(ch, is_loco)
+			_hide_glb_nodes(ch, cid)
 
 
 func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
@@ -162,7 +169,7 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 
 	# Colab-GPU Cycles-baked Snowpiercer GLB carriage shell (PR #28)
 	var glb := _load_glb("res://models/carriages/%s.glb" % cid)
-	_hide_glb_nodes(glb, is_loco)
+	_hide_glb_nodes(glb, cid)
 	holder.add_child(glb)
 
 	var walls_pos: Array[Node3D] = []

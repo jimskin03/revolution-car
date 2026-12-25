@@ -10,8 +10,8 @@ signal sfx_requested(name: String)
 signal weather_changed(weather_id: String)
 signal carriage_jump_requested(car_idx: int)
 
-const SEG_KM: float = 22.0
-const FADE_KM: float = 2.2
+const SEG_KM: float = 110.0
+const FADE_KM: float = 11.0
 
 # Core game state
 var started: bool = false
@@ -19,6 +19,7 @@ var paused: bool = false
 var over_reason: String = ""
 var ending_title: String = ""
 var sandbox: bool = false
+var catastrophe_events: bool = true
 
 var distance: float = 0.0
 var day: int = 1
@@ -113,6 +114,7 @@ var _prev_revolution: int = 1
 func _ready() -> void:
 	randomize()
 	sandbox = read_pref_bool(GameData.SANDBOX_KEY, false)
+	catastrophe_events = read_pref_bool(GameData.CATASTROPHE_KEY, true)
 	_run_seed = randi() % 1000000
 	reset_state(false)
 
@@ -257,6 +259,29 @@ func toggle_sandbox(force_on: int = -1) -> void:
 	sfx_requested.emit("confirm")
 	if started:
 		say("Sandbox on — continuous journey, unlimited resources." if sandbox else "Sandbox off — survival rules restored.")
+	state_changed.emit()
+
+
+func toggle_catastrophes(force_on: int = -1) -> void:
+	catastrophe_events = (not catastrophe_events) if force_on < 0 else (force_on == 1)
+	write_pref_bool(GameData.CATASTROPHE_KEY, catastrophe_events)
+	if not catastrophe_events:
+		var was_locked: bool = turb_emergency_lock
+		turb_severity = "none"
+		turb_cause_id = ""
+		turb_cause_label = ""
+		turb_intensity = 0.0
+		turb_time_left = 0.0
+		turb_duration = 0.0
+		turb_emergency_lock = false
+		if was_locked and throttle == 0.0:
+			throttle = resume_throttle if resume_throttle > 0.0 else 1.0
+			stop_left = 0.0
+	else:
+		turb_next_in = 18.0 + randf() * 18.0
+	sfx_requested.emit("confirm")
+	if started:
+		say("Catastrophe events on — avalanches, rail snaps & hazards active." if catastrophe_events else "Catastrophe events off — smooth track ahead.")
 	state_changed.emit()
 
 
@@ -729,6 +754,8 @@ func check_objective(obj_id: String) -> bool:
 
 
 func trigger_turbulence(forced_sev: String = "", forced_cause: String = "") -> void:
+	if not catastrophe_events and forced_sev == "":
+		return
 	var roll: Dictionary = DynamicEvents.roll_turbulence_event(weather_id, current_sector_label, forced_sev, forced_cause)
 	turb_severity = String(roll["severity"])
 	turb_cause_id = String(roll["cause_id"])
@@ -884,7 +911,7 @@ func tick(dt: float) -> void:
 			turb_next_in = 26.0 + randf() * 28.0
 			if was_sev:
 				say("Turbulence cleared — brakes unlocked. You may resume throttle.")
-	elif throttle_cur > 0.08:
+	elif catastrophe_events and throttle_cur > 0.08:
 		turb_next_in -= dt
 		if turb_next_in <= 0.0:
 			trigger_turbulence()
@@ -919,7 +946,7 @@ func tick(dt: float) -> void:
 	var mild_drag: float = (1.0 - 0.14 * turb_intensity) if turb_severity == "mild" else 1.0
 	pace = (0.075 + 0.115 * loco_eff) * (1.7 if speed_boost > 0.0 else 1.0) * float(weather_state.get("speed_mult", 1.0)) * (1.0 + 0.12 * up.call("loco", 1)) * throttle_cur * mild_drag
 	distance += pace * dt
-	day = 1 + int(floor(distance / 17.6))
+	day = 1 + int(floor(distance / 88.0))
 	if speed_boost > 0.0:
 		speed_boost = maxf(0.0, speed_boost - dt)
 

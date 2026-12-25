@@ -46,7 +46,7 @@ func _ready() -> void:
 	if _env != null:
 		_env.fog_enabled = true
 		_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		_env.fog_density = 0.0052
+		_env.fog_density = 0.0020
 		_env.fog_light_color = _current_fog_color
 		_env.fog_light_energy = 0.85
 
@@ -93,7 +93,7 @@ void fragment() {
 	]
 	for i in range(3):
 		var qm := PlaneMesh.new()
-		qm.size = Vector2(620.0, 135.0)
+		qm.size = Vector2(1800.0, 360.0)
 		qm.orientation = PlaneMesh.FACE_Z
 		qm.subdivide_width = 28
 		qm.subdivide_depth = 2
@@ -106,9 +106,9 @@ void fragment() {
 		var mi := MeshInstance3D.new()
 		mi.mesh = qm
 		mi.material_override = mat
-		mi.position = Vector3((i - 1) * 120.0, 148.0 + i * 22.0, -310.0 - i * 48.0)
+		mi.position = Vector3((i - 1) * 320.0, 320.0 + i * 52.0, -980.0 - i * 160.0)
 		mi.rotation.y = (i - 1) * 0.22
-		mi.extra_cull_margin = 400.0
+		mi.extra_cull_margin = 2000.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_aurora_group.add_child(mi)
 		_aurora_meshes.append(mi)
@@ -215,15 +215,15 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	_current_fog_color = haze_c.lerp(Color8(12, 19, 28), _tunnel_dim * 0.65)
 	if _env != null:
 		_env.fog_light_color = _current_fog_color
-		var base_dens: float = 0.0052
+		var base_dens: float = 0.0020
 		match gs.weather_id:
-			"whiteout": base_dens = 0.0110
-			"icestorm": base_dens = 0.0086
-			"duststorm": base_dens = 0.0076
-			"coldsnap": base_dens = 0.0068
-			"clear": base_dens = 0.0038
+			"whiteout": base_dens = 0.0052
+			"icestorm": base_dens = 0.0038
+			"duststorm": base_dens = 0.0032
+			"coldsnap": base_dens = 0.0026
+			"clear": base_dens = 0.0011
 		var fog_scale: float = 0.62 if cam_mode == "fulltrain" else 0.96
-		var target_dens: float = minf(0.0068 if cam_mode == "fulltrain" else 0.0135, base_dens * fog_scale + _tunnel_dim * 0.0036)
+		var target_dens: float = minf(0.0034 if cam_mode == "fulltrain" else 0.0068, base_dens * fog_scale + _tunnel_dim * 0.0024)
 		_env.fog_density += (target_dens - _env.fog_density) * minf(1.0, dt * 2.2)
 		_env.ambient_light_color = haze_c.lightened(0.14)
 		_env.ambient_light_energy = 0.62 * light_scale
@@ -246,7 +246,7 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 			var wave: float = (0.48 + 0.18 * sin(t * 1.1 + i * 1.9)) if gs.weather_id == "aurora_storm" else (0.28 + 0.10 * sin(t * 0.65 + i * 2.1))
 			_aurora_mats[i].set_shader_parameter("u_time", t)
 			_aurora_mats[i].set_shader_parameter("u_strength", clampf(aur_str * wave, 0.0, 0.72))
-			_aurora_meshes[i].position.y = 148.0 + i * 22.0 + sin(t * 0.32 + i) * 5.5
+			_aurora_meshes[i].position.y = 320.0 + i * 52.0 + sin(t * 0.32 + i) * 14.0
 
 	# Curve-safe Multi-Layer Blizzard
 	var is_gust: bool = gs.turb_cause_id in ["storm_gust", "bridge_resonance"]

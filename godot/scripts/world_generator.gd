@@ -6,29 +6,29 @@ extends Node3D
 # viaducts, avalanche tunnels, buried frozen ruins, 7 continent landmarks,
 # fog-swallowed panorama cylinders, and window-visible turbulence VFX.
 
-const RIBBON_SEGS: int = 156
-const RIBBON_U_MIN: float = -300.0
-const RIBBON_U_MAX: float = 480.0
-const TERRAIN_SEGS_U: int = 96
-const TERRAIN_SEGS_Z: int = 12
-const TERRAIN_HALF_W: float = 420.0
+const RIBBON_SEGS: int = 240
+const RIBBON_U_MIN: float = -860.0
+const RIBBON_U_MAX: float = 1540.0
+const TERRAIN_SEGS_U: int = 112
+const TERRAIN_SEGS_Z: int = 16
+const TERRAIN_HALF_W: float = 1800.0
 
-const SLEEPER_COUNT: int = 340
-const PIER_COUNT: int = 36
-const CATENARY_COUNT: int = 44
-const RETAINING_COUNT: int = 48
-const PYLON_COUNT: int = 8
-const TUNNEL_ARCH_COUNT: int = 18
-const GANTRY_COUNT: int = 10
-const PROP_SPAN_X: float = 780.0
-const PROPS_PER_CONTINENT: int = 120
+const SLEEPER_COUNT: int = 540
+const PIER_COUNT: int = 72
+const CATENARY_COUNT: int = 84
+const RETAINING_COUNT: int = 88
+const PYLON_COUNT: int = 16
+const TUNNEL_ARCH_COUNT: int = 34
+const GANTRY_COUNT: int = 18
+const PROP_SPAN_X: float = 2200.0
+const PROPS_PER_CONTINENT: int = 240
 
 const CONTINENT_PROP_POOLS: Dictionary = {
 	"europe": [
 		"cc0_building_a", "cc0_building_b", "cc0_building_c", "cc0_gothic_tower",
 		"cc0_castle_base", "cc0_stone_arch_bridge", "cc0_bridge_stone", "cc0_snow_pine_a",
 		"cc0_snow_pine_b", "cc0_ruined_column", "cc0_pylon_light", "cc0_snow_bunker",
-		"cc0_abandoned_carriage", "cc0_broken_track",
+		"cc0_abandoned_carriage",
 	],
 	"asia": [
 		"cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_skyscraper_c", "cc0_crane",
@@ -215,9 +215,9 @@ func _build_sky_cylinders() -> void:
 	add_child(_sky_pivot)
 
 	var far_mesh := CylinderMesh.new()
-	far_mesh.top_radius = 760.0
-	far_mesh.bottom_radius = 760.0
-	far_mesh.height = 320.0
+	far_mesh.top_radius = 2600.0
+	far_mesh.bottom_radius = 2600.0
+	far_mesh.height = 960.0
 	far_mesh.radial_segments = 42
 	far_mesh.cap_top = false
 	far_mesh.cap_bottom = false
@@ -225,15 +225,15 @@ func _build_sky_cylinders() -> void:
 	_far_cyl = MeshInstance3D.new()
 	_far_cyl.mesh = far_mesh
 	_far_cyl.material_override = _far_mat
-	_far_cyl.position.y = 68.0
-	_far_cyl.extra_cull_margin = 1000.0
+	_far_cyl.position.y = 210.0
+	_far_cyl.extra_cull_margin = 4000.0
 	_far_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sky_pivot.add_child(_far_cyl)
 
 	var mid_mesh := CylinderMesh.new()
-	mid_mesh.top_radius = 470.0
-	mid_mesh.bottom_radius = 470.0
-	mid_mesh.height = 190.0
+	mid_mesh.top_radius = 1550.0
+	mid_mesh.bottom_radius = 1550.0
+	mid_mesh.height = 540.0
 	mid_mesh.radial_segments = 42
 	mid_mesh.cap_top = false
 	mid_mesh.cap_bottom = false
@@ -241,8 +241,8 @@ func _build_sky_cylinders() -> void:
 	_mid_cyl = MeshInstance3D.new()
 	_mid_cyl.mesh = mid_mesh
 	_mid_cyl.material_override = _mid_mat
-	_mid_cyl.position.y = 26.0
-	_mid_cyl.extra_cull_margin = 1000.0
+	_mid_cyl.position.y = 95.0
+	_mid_cyl.extra_cull_margin = 4000.0
 	_mid_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sky_pivot.add_child(_mid_cyl)
 
@@ -264,13 +264,13 @@ func _build_abyss_floor() -> void:
 	var abyss := MeshInstance3D.new()
 	abyss.name = "PolarAbyss"
 	var p := PlaneMesh.new()
-	p.size = Vector2(1900.0, 1500.0)
+	p.size = Vector2(7600.0, 6400.0)
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color8(22, 36, 51)
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	abyss.mesh = p
 	abyss.material_override = m
-	abyss.position = Vector3(GameData.TRAIN_TOTAL_LEN * 0.5, -62.0, 0.0)
+	abyss.position = Vector3(GameData.TRAIN_TOTAL_LEN * 0.5, -110.0, 0.0)
 	add_child(abyss)
 
 
@@ -286,11 +286,11 @@ func _build_ribbons_and_terrain() -> void:
 	_terrain_left_mi = MeshInstance3D.new()
 	_terrain_left_mi.mesh = _terrain_left_mesh
 	_terrain_left_mi.material_override = _terrain_mat
-	_terrain_left_mi.extra_cull_margin = 1000.0
+	_terrain_left_mi.extra_cull_margin = 4000.0
 	_terrain_right_mi = MeshInstance3D.new()
 	_terrain_right_mi.mesh = _terrain_right_mesh
 	_terrain_right_mi.material_override = _terrain_mat
-	_terrain_right_mi.extra_cull_margin = 1000.0
+	_terrain_right_mi.extra_cull_margin = 4000.0
 	add_child(_terrain_left_mi)
 	add_child(_terrain_right_mi)
 
@@ -302,7 +302,7 @@ func _build_ribbons_and_terrain() -> void:
 	_ballast_mi = MeshInstance3D.new()
 	_ballast_mi.mesh = _ballast_mesh
 	_ballast_mi.material_override = ballast_mat
-	_ballast_mi.extra_cull_margin = 1000.0
+	_ballast_mi.extra_cull_margin = 4000.0
 	add_child(_ballast_mi)
 
 	var rail_mat := StandardMaterial3D.new()
@@ -314,7 +314,7 @@ func _build_ribbons_and_terrain() -> void:
 	_rails_mi = MeshInstance3D.new()
 	_rails_mi.mesh = _rails_mesh
 	_rails_mi.material_override = rail_mat
-	_rails_mi.extra_cull_margin = 1000.0
+	_rails_mi.extra_cull_margin = 4000.0
 	add_child(_rails_mi)
 
 	var girder_mat := StandardMaterial3D.new()
@@ -326,7 +326,7 @@ func _build_ribbons_and_terrain() -> void:
 	_girders_mi = MeshInstance3D.new()
 	_girders_mi.mesh = _girders_mesh
 	_girders_mi.material_override = girder_mat
-	_girders_mi.extra_cull_margin = 1000.0
+	_girders_mi.extra_cull_margin = 4000.0
 	add_child(_girders_mi)
 
 
@@ -339,7 +339,7 @@ func _make_mm(mesh: Mesh, count: int, mat: Material, node_name: String) -> Multi
 	mmi.name = node_name
 	mmi.multimesh = mm
 	mmi.material_override = mat
-	mmi.extra_cull_margin = 1000.0
+	mmi.extra_cull_margin = 4000.0
 	add_child(mmi)
 	return mmi
 
@@ -353,7 +353,7 @@ func _build_multimesh_props() -> void:
 	_sleepers_mm = _make_mm(sl_box, SLEEPER_COUNT, sl_mat, "Sleepers")
 
 	var pier_box := BoxMesh.new()
-	pier_box.size = Vector3(2.8, 66.0, 8.2)
+	pier_box.size = Vector3(2.8, 110.0, 8.2)
 	var pier_mat := StandardMaterial3D.new()
 	pier_mat.albedo_color = Color8(40, 50, 62)
 	pier_mat.roughness = 0.78
@@ -540,25 +540,29 @@ func _build_mid_ruins() -> void:
 			var band_roll: float = _seeded(seed_base + 1.0)
 			var dist_z: float
 			var band_scale: float = 1.0
-			if band_roll < 0.34:
-				# Near band: 25-85m
-				dist_z = 25.0 + _seeded(seed_base + 2.0) * 60.0
-				band_scale = 0.85
-			elif band_roll < 0.72:
-				# Mid band: 85-210m
-				dist_z = 85.0 + _seeded(seed_base + 2.0) * 125.0
-				band_scale = 1.15
+			if band_roll < 0.25:
+				# Band 1: Near trackside ruins (28-110m)
+				dist_z = 28.0 + _seeded(seed_base + 2.0) * 82.0
+				band_scale = 0.90
+			elif band_roll < 0.55:
+				# Band 2: Mid valley ruins (110-320m)
+				dist_z = 110.0 + _seeded(seed_base + 2.0) * 210.0
+				band_scale = 1.25
+			elif band_roll < 0.80:
+				# Band 3: Far skyline / ridges (320-720m)
+				dist_z = 320.0 + _seeded(seed_base + 2.0) * 400.0
+				band_scale = 1.85
 			else:
-				# Far band: 210-380m
-				dist_z = 210.0 + _seeded(seed_base + 2.0) * 170.0
-				band_scale = 1.48
+				# Band 4: Distant colossal vista (720-1350m)
+				dist_z = 720.0 + _seeded(seed_base + 2.0) * 630.0
+				band_scale = 2.65
 
 			var hr: Array = PROP_HEIGHT_RANGE.get(pid, [14.0, 26.0])
 			var target_h: float = lerpf(float(hr[0]), float(hr[1]), _seeded(seed_base + 3.0)) * band_scale
 			var meta: Dictionary = mesh_cache[pid]
 			var norm_s: float = target_h / float(meta["height"])
 			var slot := {
-				"base_x": (float(i) / float(PROPS_PER_CONTINENT)) * PROP_SPAN_X - 280.0 + (_seeded(seed_base + 4.0) - 0.5) * 18.0,
+				"base_x": (float(i) / float(PROPS_PER_CONTINENT)) * PROP_SPAN_X - 800.0 + (_seeded(seed_base + 4.0) - 0.5) * 32.0,
 				"side": -1.0 if (i % 2 == 0) else 1.0,
 				"dist_z": dist_z,
 				"scale": norm_s,
@@ -581,7 +585,7 @@ func _build_mid_ruins() -> void:
 				mm.mesh = part["mesh"]
 				var mmi := MultiMeshInstance3D.new()
 				mmi.multimesh = mm
-				mmi.extra_cull_margin = 1000.0
+				mmi.extra_cull_margin = 4000.0
 				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				grp.add_child(mmi)
 				mm_parts.append({"mm": mm, "local_xf": part["local_xf"]})
@@ -621,18 +625,18 @@ func _build_landmarks() -> void:
 		wrapper.name = "Landmark_%s" % cid
 		var mesh := _load_glb("res://models/biomes/%s.glb" % cfg["landmark_asset_id"])
 		var box: AABB = _compute_local_aabb(mesh)
-		var norm: float = float(cfg["landmark_scale"]) / maxf(box.size.y, 0.01)
+		var norm: float = (float(cfg["landmark_scale"]) * 1.45) / maxf(box.size.y, 0.01)
 		mesh.scale = Vector3.ONE * norm
 		mesh.position.y = -box.position.y * norm
 		var plinth := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
-		cyl.top_radius = 28.0
-		cyl.bottom_radius = 48.0
-		cyl.height = 72.0
+		cyl.top_radius = 42.0
+		cyl.bottom_radius = 74.0
+		cyl.height = 110.0
 		cyl.radial_segments = 11
 		plinth.mesh = cyl
 		plinth.material_override = plinth_mat
-		plinth.position.y = -36.0
+		plinth.position.y = -55.0
 		wrapper.add_child(plinth)
 		wrapper.add_child(mesh)
 		wrapper.visible = false
@@ -699,18 +703,25 @@ func _build_turbulence_vfx() -> void:
 
 func terrain_height_at(s: Dictionary, side: float, abs_z: float) -> float:
 	var w_bridge: float = maxf(float(s["bridge_w"]), float(s["trestle_w"]))
+	var canyon_w: float = float(s.get("canyon_w", 0.0))
 	var tz: float = clampf((abs_z - 5.2) / (TERRAIN_HALF_W - 5.2), 0.0, 1.0)
 	var ws: float = float(s["world_s"])
 	var ridge: float = sin(ws * 0.038 + side * 1.4 + abs_z * 0.045) * 9.0 \
 		+ cos(ws * 0.085 - abs_z * 0.072) * 4.6 \
 		+ sin(ws * 0.017 + side * 2.1) * 12.0
-	var chasm_h: float = -58.0 + ridge * 0.55 * tz
+	var dist_mtn: float = pow(tz, 1.35) * (
+		sin(ws * 0.009 + abs_z * 0.011 + side * 1.7) * 58.0
+		+ cos(ws * 0.019 - abs_z * 0.016) * 34.0
+		+ 48.0
+	)
+	var chasm_h: float = -98.0 + ridge * 0.65 * tz + dist_mtn * 0.45
 	var sm: float = float(s["cliff_side"]) * side
 	var cliff_f: float = maxf(0.0, sm)
 	var val_f: float = maxf(0.0, -sm)
 	var cliff_h: float = pow(tz, 0.72) * float(s["cliff_height"]) * (0.65 + 0.55 * (0.5 + 0.5 * sin(ws * 0.029)))
 	var val_h: float = -pow(tz, 0.65) * float(s["valley_depth"])
-	var normal_h: float = -1.05 + cliff_f * cliff_h + val_f * val_h + pow(tz, 0.85) * ridge * 1.4 + (pow(tz, 1.25) * 16.0 if absf(sm) < 0.2 else 0.0)
+	var canyon_wall: float = canyon_w * pow(clampf((abs_z - 12.0) / 140.0, 0.0, 1.0), 0.58) * (78.0 + absf(ridge) * 1.2)
+	var normal_h: float = -1.05 + cliff_f * cliff_h + val_f * val_h + canyon_wall + pow(tz, 0.85) * ridge * 1.4 + dist_mtn + (pow(tz, 1.25) * 16.0 if absf(sm) < 0.2 else 0.0)
 	var edge_drop: float = clampf((abs_z - 4.8) / 18.0, 0.0, 1.0)
 	return lerpf(normal_h, chasm_h, w_bridge * pow(edge_drop, 0.55))
 
@@ -794,6 +805,13 @@ func _rebuild_terrain_side(mesh: ArrayMesh, track: TrackSpline, side: float) -> 
 		var u: float = lerpf(RIBBON_U_MIN, RIBBON_U_MAX, float(i) / float(TERRAIN_SEGS_U))
 		var s: Dictionary = track.sample(u)
 		var s_fwd: Dictionary = track.sample(minf(u + 4.0, RIBBON_U_MAX))
+		var s_a: Dictionary = track.sample(clampf(u - 40.0, RIBBON_U_MIN, RIBBON_U_MAX))
+		var s_b: Dictionary = track.sample(clampf(u + 40.0, RIBBON_U_MIN, RIBBON_U_MAX))
+		var avg_curv: float = (float(s["curvature"]) + float(s_a["curvature"]) + float(s_b["curvature"])) / 3.0
+		var concave_k: float = maxf(0.0, avg_curv * side)
+		var max_z: float = TERRAIN_HALF_W
+		if concave_k > 0.0004:
+			max_z = clampf(0.72 / concave_k, 58.0, TERRAIN_HALF_W)
 		var tang: Vector3 = s["tangent"]
 		var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 		var rx: float = -tang.z / hlen
@@ -801,10 +819,10 @@ func _rebuild_terrain_side(mesh: ArrayMesh, track: TrackSpline, side: float) -> 
 		var p: Vector3 = s["pos"]
 		for j in range(TERRAIN_SEGS_Z):
 			var tz: float = float(j) / float(TERRAIN_SEGS_Z - 1)
-			var abs_z: float = 5.2 + pow(tz, 1.55) * (TERRAIN_HALF_W - 5.2)
+			var abs_z: float = 5.2 + pow(tz, 1.85) * (max_z - 5.2)
 			var h: float = terrain_height_at(s, side, abs_z)
 			var h_u: float = terrain_height_at(s_fwd, side, abs_z)
-			var h_z: float = terrain_height_at(s, side, abs_z + 4.0)
+			var h_z: float = terrain_height_at(s, side, minf(abs_z + 4.0, max_z))
 			var du_vec: Vector3 = (s_fwd["pos"] as Vector3) - p
 			du_vec.y += (h_u - h)
 			var dz_vec := Vector3(rx * side * 4.0, h_z - h, rz * side * 4.0)
@@ -862,39 +880,39 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	_rebuild_terrain_side(_terrain_right_mesh, track, 1.0)
 
 	# MultiMesh sleepers
-	var sl_step: float = 2.25
+	var sl_step: float = 4.4
 	var sl_off: float = fposmod(track.scroll_s, sl_step)
 	for i in range(SLEEPER_COUNT):
-		var u: float = -295.0 + float(i) * sl_step - sl_off
-		if u > 475.0:
+		var u: float = -855.0 + float(i) * sl_step - sl_off
+		if u > 1535.0:
 			continue
 		var s: Dictionary = track.sample(u)
 		var xf := Transform3D(s["basis"], (s["pos"] as Vector3) - (s["up"] as Vector3) * 0.80)
 		_sleepers_mm.multimesh.set_instance_transform(i, xf)
 
 	# MultiMesh viaduct piers
-	var pier_step: float = 22.0
+	var pier_step: float = 32.0
 	var pier_off: float = fposmod(track.scroll_s, pier_step)
 	var zero_xf := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -200, 0))
 	for i in range(PIER_COUNT):
-		var u: float = -295.0 + float(i) * pier_step - pier_off
-		if u > 475.0:
+		var u: float = -855.0 + float(i) * pier_step - pier_off
+		if u > 1535.0:
 			_piers_mm.multimesh.set_instance_transform(i, zero_xf)
 			continue
 		var s: Dictionary = track.sample(u)
 		if maxf(float(s["bridge_w"]), float(s["trestle_w"])) > 0.22:
 			var p: Vector3 = s["pos"]
-			_piers_mm.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -float(s["yaw"])), Vector3(p.x, p.y - 34.5, p.z)))
+			_piers_mm.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -float(s["yaw"])), Vector3(p.x, p.y - 56.0, p.z)))
 		else:
 			_piers_mm.multimesh.set_instance_transform(i, zero_xf)
 
 	# MultiMesh catenary pylons
-	var cat_step: float = 18.0
+	var cat_step: float = 28.0
 	var cat_off: float = fposmod(track.scroll_s, cat_step)
 	for i in range(CATENARY_COUNT):
-		var u: float = -295.0 + float(i) * cat_step - cat_off
+		var u: float = -855.0 + float(i) * cat_step - cat_off
 		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.3 or u > 475.0:
+		if float(s["tunnel_w"]) > 0.3 or u > 1535.0:
 			_catenary_mm.multimesh.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = 1.0 if i % 2 == 0 else -1.0
@@ -902,12 +920,12 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			_catenary_mm.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -float(s["yaw"])), pos))
 
 	# MultiMesh retaining walls
-	var w_step: float = 16.0
+	var w_step: float = 26.0
 	var w_off: float = fposmod(track.scroll_s, w_step)
 	for i in range(RETAINING_COUNT):
-		var u: float = -290.0 + float(i) * w_step - w_off
+		var u: float = -850.0 + float(i) * w_step - w_off
 		var s: Dictionary = track.sample(u)
-		if maxf(float(s["bridge_w"]), float(s["trestle_w"])) > 0.32 or u > 470.0:
+		if maxf(float(s["bridge_w"]), float(s["trestle_w"])) > 0.32 or u > 1530.0:
 			_retaining_mm.multimesh.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = -1.0 if (float(s["cliff_side"]) < -0.15 or i % 2 == 0) else 1.0
@@ -915,13 +933,13 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			_retaining_mm.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -float(s["yaw"])), pos))
 
 	# Suspension bridge pylons (Colab-baked GLB)
-	var pylon_step: float = 96.0
+	var pylon_step: float = 135.0
 	var pylon_off: float = fposmod(track.scroll_s, pylon_step)
 	for i in range(_bridge_pylons.size()):
 		var slot: Node3D = _bridge_pylons[i]
-		var u: float = -240.0 + float(i) * pylon_step - pylon_off
+		var u: float = -820.0 + float(i) * pylon_step - pylon_off
 		var s: Dictionary = track.sample(u)
-		if float(s["bridge_w"]) > 0.30 and u > -290.0 and u < 470.0:
+		if float(s["bridge_w"]) > 0.30 and u > -855.0 and u < 1530.0:
 			slot.visible = true
 			var p: Vector3 = s["pos"]
 			slot.position = Vector3(p.x, p.y - 1.0, p.z)
@@ -930,32 +948,32 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			slot.visible = false
 
 	# Continuous snow-crusted avalanche sheds / rock tunnel arches (Colab-baked GLB)
-	var arch_step: float = 16.0
+	var arch_step: float = 24.0
 	var arch_off: float = fposmod(track.scroll_s, arch_step)
 	for i in range(_tunnel_arches.size()):
 		var slot: Node3D = _tunnel_arches[i]
-		var u: float = -140.0 + float(i) * arch_step - arch_off
+		var u: float = -300.0 + float(i) * arch_step - arch_off
 		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.22 and u > -280.0 and u < 465.0:
+		if float(s["tunnel_w"]) > 0.22 and u > -840.0 and u < 1520.0:
 			slot.visible = true
 			slot.transform = Transform3D(s["basis"], (s["pos"] as Vector3) - (s["up"] as Vector3) * 0.8)
 		else:
 			slot.visible = false
 
 	# Overhead signal gantries
-	var gan_step: float = 78.0
+	var gan_step: float = 125.0
 	var gan_off: float = fposmod(track.scroll_s, gan_step)
 	for i in range(_gantries.size()):
 		var g: Node3D = _gantries[i]
-		var u: float = -270.0 + float(i) * gan_step - gan_off
+		var u: float = -810.0 + float(i) * gan_step - gan_off
 		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.25 or float(s["bridge_w"]) > 0.40 or u > 465.0:
+		if float(s["tunnel_w"]) > 0.25 or float(s["bridge_w"]) > 0.40 or u > 1520.0:
 			g.visible = false
 		else:
 			g.visible = true
 			g.transform = Transform3D(s["basis"], s["pos"])
 
-	# Per-continent 3-band instanced CC0 scenery (~120 active instances)
+	# Per-continent 4-band instanced CC0 scenery (~240 active instances)
 	if bid != _last_prop_biome:
 		for cid_k in _continent_prop_groups.keys():
 			(_continent_prop_groups[cid_k] as Node3D).visible = (cid_k == bid)
@@ -967,8 +985,8 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var parts: Array = entry["parts"]
 			for si in range(slots.size()):
 				var sl: Dictionary = slots[si]
-				var wx: float = fposmod(float(sl["base_x"]) - scroll_m + 300.0, PROP_SPAN_X) - 300.0
-				var u: float = clampf(wx, RIBBON_U_MIN + 10.0, RIBBON_U_MAX - 10.0)
+				var wx: float = fposmod(float(sl["base_x"]) - scroll_m + 800.0, PROP_SPAN_X) - 800.0
+				var u: float = clampf(wx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0)
 				var s: Dictionary = track.sample(u)
 				var tang: Vector3 = s["tangent"]
 				var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
@@ -976,6 +994,9 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 				var rz: float = tang.x / hlen
 				var side: float = float(sl["side"])
 				var dz: float = float(sl["dist_z"])
+				var c_k: float = maxf(0.0, float(s["curvature"]) * side)
+				if c_k > 0.0004:
+					dz = minf(dz, maxf(24.0, 0.68 / c_k))
 				var gy_mid: float = terrain_height_at(s, side, dz)
 				var gy_in: float = terrain_height_at(s, side, maxf(18.0, dz - 8.0))
 				var gy_out: float = terrain_height_at(s, side, dz + 8.0)
@@ -986,7 +1007,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 					(part["mm"] as MultiMesh).set_instance_transform(si, parent_xf * (part["local_xf"] as Transform3D))
 
 	# Monumental frozen continent landmarks
-	var lm_u: float = clampf(410.0 - float(blend["local_progress"]) * 520.0, -140.0, 430.0)
+	var lm_u: float = clampf(1150.0 - float(blend["local_progress"]) * 1600.0, -450.0, 1180.0)
 	for cid in GameData.CONTINENT_ORDER:
 		var lm: Node3D = _landmarks[cid]
 		var is_cur: bool = (cid == bid)
@@ -997,9 +1018,9 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 			var rx: float = -tang.z / hlen
 			var rz: float = tang.x / hlen
-			var dist: float = absf(float(GameData.CONTINENTS[cid]["landmark_z"])) + 18.0
-			var gy: float = maxf(-24.0, (s["pos"] as Vector3).y + terrain_height_at(s, -1.0, dist))
-			lm.position = Vector3((s["pos"] as Vector3).x - rx * dist, gy - 2.0, (s["pos"] as Vector3).z - rz * dist)
+			var dist: float = absf(float(GameData.CONTINENTS[cid]["landmark_z"])) + 45.0
+			var gy: float = maxf(-28.0, (s["pos"] as Vector3).y + terrain_height_at(s, -1.0, dist))
+			lm.position = Vector3((s["pos"] as Vector3).x - rx * dist, gy - 3.0, (s["pos"] as Vector3).z - rz * dist)
 			lm.rotation = Vector3(0.0, -float(s["yaw"]), 0.0)
 
 	# Window-visible exterior turbulence VFX (strictly outside CAR_HALF_W + 0.95)
