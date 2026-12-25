@@ -471,6 +471,9 @@ func _extract_frosted_mesh_parts(prop_id: String) -> Dictionary:
 	var aabb: AABB = _compute_local_aabb(temp)
 	var min_y: float = aabb.position.y
 	var height: float = maxf(aabb.size.y, 0.05)
+	var ctr: Vector3 = aabb.get_center()
+	var horiz_r: float = 0.5 * Vector2(aabb.size.x, aabb.size.z).length()
+	var center_xf := Transform3D(Basis.IDENTITY, Vector3(-ctr.x, 0.0, -ctr.z))
 
 	var stack: Array = [[temp, Transform3D.IDENTITY]]
 	while not stack.is_empty():
@@ -499,12 +502,12 @@ func _extract_frosted_mesh_parts(prop_id: String) -> Dictionary:
 						new_mat.albedo_color = Color8(138, 158, 178)
 					if dup_mesh is ArrayMesh:
 						(dup_mesh as ArrayMesh).surface_set_material(si, new_mat)
-				parts.append({"mesh": dup_mesh, "local_xf": xf})
+				parts.append({"mesh": dup_mesh, "local_xf": center_xf * xf})
 		for ch in n.get_children():
 			if ch is Node3D:
 				stack.append([ch, xf * (ch as Node3D).transform])
 	temp.free()
-	return {"parts": parts, "min_y": min_y, "height": height}
+	return {"parts": parts, "min_y": min_y, "height": height, "horiz_r": horiz_r}
 
 
 func _build_mid_ruins() -> void:
@@ -561,10 +564,15 @@ func _build_mid_ruins() -> void:
 			var target_h: float = lerpf(float(hr[0]), float(hr[1]), _seeded(seed_base + 3.0)) * band_scale
 			var meta: Dictionary = mesh_cache[pid]
 			var norm_s: float = target_h / float(meta["height"])
+			var world_r: float = float(meta["horiz_r"]) * norm_s
+			var min_safe_z: float = 24.0 + world_r * 1.15
+			dist_z = maxf(dist_z, min_safe_z)
 			var slot := {
 				"base_x": (float(i) / float(PROPS_PER_CONTINENT)) * PROP_SPAN_X - 800.0 + (_seeded(seed_base + 4.0) - 0.5) * 32.0,
 				"side": -1.0 if (i % 2 == 0) else 1.0,
 				"dist_z": dist_z,
+				"min_safe_z": min_safe_z,
+				"world_r": world_r,
 				"scale": norm_s,
 				"min_y_off": -float(meta["min_y"]) * norm_s - 2.4,
 				"yaw": _seeded(seed_base + 5.0) * TAU,
@@ -994,9 +1002,10 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 				var rz: float = tang.x / hlen
 				var side: float = float(sl["side"])
 				var dz: float = float(sl["dist_z"])
+				var min_z: float = float(sl["min_safe_z"])
 				var c_k: float = maxf(0.0, float(s["curvature"]) * side)
 				if c_k > 0.0004:
-					dz = minf(dz, maxf(24.0, 0.68 / c_k))
+					dz = maxf(min_z, minf(dz, 0.68 / c_k))
 				var gy_mid: float = terrain_height_at(s, side, dz)
 				var gy_in: float = terrain_height_at(s, side, maxf(18.0, dz - 8.0))
 				var gy_out: float = terrain_height_at(s, side, dz + 8.0)
@@ -1018,7 +1027,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 			var rx: float = -tang.z / hlen
 			var rz: float = tang.x / hlen
-			var dist: float = absf(float(GameData.CONTINENTS[cid]["landmark_z"])) + 45.0
+			var dist: float = maxf(absf(float(GameData.CONTINENTS[cid]["landmark_z"])) + 55.0, 125.0)
 			var gy: float = maxf(-28.0, (s["pos"] as Vector3).y + terrain_height_at(s, -1.0, dist))
 			lm.position = Vector3((s["pos"] as Vector3).x - rx * dist, gy - 3.0, (s["pos"] as Vector3).z - rz * dist)
 			lm.rotation = Vector3(0.0, -float(s["yaw"]), 0.0)
