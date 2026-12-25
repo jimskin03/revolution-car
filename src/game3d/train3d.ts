@@ -1519,15 +1519,14 @@ export class Train3D {
         const hoodStart = CAR_LEN - 0.8; // 17.2m
         const lensMat = new THREE.MeshBasicMaterial({ color: 0xffecc2 });
 
-        // 1. Stepped aerodynamic sloped obsidian hood shield (x = 17.2..22.9m, y = 0.05..7.62m)
+        // 1. Stepped aerodynamic sloped obsidian lower hood shield (stops at windshield sill y = 4.98)
         const hoodShape = new THREE.Shape();
         hoodShape.moveTo(hoodStart, 0.05);
         hoodShape.lineTo(22.9, 0.05);
         hoodShape.lineTo(22.75, 1.85);
         hoodShape.lineTo(22.0, 2.85);
-        hoodShape.lineTo(20.6, 4.95);
-        hoodShape.lineTo(19.15, 6.75);
-        hoodShape.lineTo(hoodStart, 7.62);
+        hoodShape.lineTo(20.6, 4.98);
+        hoodShape.lineTo(hoodStart, 4.98);
         hoodShape.closePath();
         const hoodGeo = new THREE.ExtrudeGeometry(hoodShape, {
           depth: CAR_HALF_W * 1.98,
@@ -1540,47 +1539,147 @@ export class Train3D {
         const hoodMesh = new THREE.Mesh(hoodGeo, hullMat);
         locoExt.add(hoodMesh);
 
-        // Raised central chamfered armor shield face + longitudinal brushed-steel crease ribs
-        const slopeAngle = Math.atan2(22.0 - 19.15, 6.75 - 2.85);
+        // Raised central chamfered armor shield face + longitudinal brushed-steel crease ribs on lower prow
+        const lowerSlopeAngle = Math.atan2(22.0 - 20.6, 4.98 - 2.85);
         const centerShield = new THREE.Mesh(
-          new THREE.BoxGeometry(0.46, 4.65, 3.65),
+          new THREE.BoxGeometry(0.42, 2.52, 3.55),
           this.steelDark
         );
-        centerShield.position.set(20.62, 4.82, 0);
-        centerShield.rotation.z = slopeAngle;
+        centerShield.position.set(21.36, 3.92, 0);
+        centerShield.rotation.z = lowerSlopeAngle;
         locoExt.add(centerShield);
 
         for (const side of [-1, 1]) {
           const rib = new THREE.Mesh(
-            new THREE.BoxGeometry(0.32, 4.85, 0.24),
+            new THREE.BoxGeometry(0.28, 2.65, 0.22),
             this.steelBrushed
           );
-          rib.position.set(20.52, 4.85, side * 1.92);
-          rib.rotation.z = slopeAngle;
+          rib.position.set(21.32, 3.92, side * 1.88);
+          rib.rotation.z = lowerSlopeAngle;
           locoExt.add(rib);
 
           const cheek = new THREE.Mesh(
-            new THREE.BoxGeometry(3.4, 4.4, 1.55),
+            new THREE.BoxGeometry(2.8, 2.35, 1.48),
             hullMat
           );
-          cheek.position.set(20.15, 4.10, side * 2.82);
-          cheek.rotation.set(side * -0.08, side * -0.24, slopeAngle * 0.88);
+          cheek.position.set(21.02, 3.62, side * 2.82);
+          cheek.rotation.set(side * -0.06, side * -0.22, lowerSlopeAngle * 0.90);
           locoExt.add(cheek);
 
-          // Gold shoulder brow pinstripe running from roof edge into sloped prow
+          // Gold shoulder brow pinstripe running from roof edge into sloped cab brow
           const browPin = new THREE.Mesh(
-            new THREE.BoxGeometry(3.2, 0.06, 0.08),
+            new THREE.BoxGeometry(2.4, 0.06, 0.08),
             this.brassMat
           );
-          browPin.position.set(19.05, 6.90, side * (CAR_HALF_W - 0.14));
-          browPin.rotation.z = -0.34;
+          browPin.position.set(18.55, 7.28, side * (CAR_HALF_W - 0.14));
+          browPin.rotation.z = -0.18;
           locoExt.add(browPin);
         }
 
-        // 2. Flush Circular Gold Meridian Crest Medallion on upper sloped shield face
+        // 2. Sloped Panoramic Front Windshield Cab (y = 4.98..7.18, clear glass from inside!)
+        const sillX = 20.55;
+        const sillY = 4.98;
+        const browX = 19.05;
+        const browY = 7.18;
+        const glassMidX = (sillX + browX) * 0.5;
+        const glassMidY = (sillY + browY) * 0.5;
+        const glassSlopeLen = Math.hypot(sillX - browX, browY - sillY);
+        const glassSlopeAngle = Math.atan2(sillX - browX, browY - sillY);
+
+        // Upper roof brow / visor header seamlessly meeting the cyclops searchlight pod
+        const roofBrow = new THREE.Mesh(
+          new THREE.BoxGeometry(2.15, 0.48, CAR_HALF_W * 1.98),
+          hullMat
+        );
+        roofBrow.position.set(hoodStart + 1.05, 7.40, 0);
+        locoExt.add(roofBrow);
+
+        const browLip = new THREE.Mesh(
+          new THREE.BoxGeometry(0.42, 0.16, CAR_HALF_W * 1.98),
+          this.steelDark
+        );
+        browLip.position.set(browX + 0.12, browY + 0.04, 0);
+        browLip.rotation.z = -0.24;
+        locoExt.add(browLip);
+
+        // Armored horizontal windshield sill beam
+        const sillBeam = new THREE.Mesh(
+          new THREE.BoxGeometry(0.48, 0.20, CAR_HALF_W * 1.96),
+          this.steelDark
+        );
+        sillBeam.position.set(sillX, sillY + 0.02, 0);
+        locoExt.add(sillBeam);
+
+        // Main sloped panoramic front windshield glass screen (registered in windowMeshes for interior clarity & sealed fulltrain glow)
+        const frontGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(0.08, glassSlopeLen - 0.08, 6.44),
+          this.glassMat
+        );
+        frontGlass.position.set(glassMidX - 0.02, glassMidY, 0);
+        frontGlass.rotation.z = glassSlopeAngle;
+        locoExt.add(frontGlass);
+        rig.windowMeshes.push(frontGlass);
+
+        // Heavy sloped corner A-pillars (z = ±3.34)
+        for (const side of [-1, 1]) {
+          const pillar = new THREE.Mesh(
+            new THREE.BoxGeometry(0.32, glassSlopeLen + 0.16, 0.34),
+            this.steelDark
+          );
+          pillar.position.set(glassMidX, glassMidY, side * 3.34);
+          pillar.rotation.z = glassSlopeAngle;
+          locoExt.add(pillar);
+
+          // Side-cheek cab triangle glass window + rear vertical post
+          const sideTri = new THREE.Shape();
+          sideTri.moveTo(hoodStart, sillY);
+          sideTri.lineTo(sillX, sillY);
+          sideTri.lineTo(browX, browY);
+          sideTri.lineTo(hoodStart, browY);
+          sideTri.closePath();
+          const sideGlass = new THREE.Mesh(
+            new THREE.ShapeGeometry(sideTri),
+            this.glassMat
+          );
+          sideGlass.position.z = side * 3.46;
+          locoExt.add(sideGlass);
+          rig.windowMeshes.push(sideGlass);
+
+          const rearPost = new THREE.Mesh(
+            new THREE.BoxGeometry(0.24, browY - sillY + 0.12, 0.24),
+            this.steelDark
+          );
+          rearPost.position.set(hoodStart + 0.08, glassMidY, side * 3.44);
+          locoExt.add(rearPost);
+        }
+
+        // Two slim vertical brushed-steel windshield mullions framing panoramic bays
+        for (const mz of [-1.45, 1.45]) {
+          const mullion = new THREE.Mesh(
+            new THREE.BoxGeometry(0.18, glassSlopeLen + 0.06, 0.12),
+            this.steelBrushed
+          );
+          mullion.position.set(glassMidX + 0.02, glassMidY, mz);
+          mullion.rotation.z = glassSlopeAngle;
+          locoExt.add(mullion);
+        }
+
+        // Heavy armored windshield wipers resting along lower sill
+        for (const wz of [-2.35, 0.0, 2.35]) {
+          const wiper = new THREE.Mesh(
+            new THREE.BoxGeometry(0.06, 1.05, 0.05),
+            this.steelDark
+          );
+          wiper.position.set(sillX - 0.18, sillY + 0.42, wz + 0.14);
+          wiper.rotation.set(0.28, 0, glassSlopeAngle);
+          locoExt.add(wiper);
+        }
+
+        // 3. Flush Circular Gold Meridian Crest Medallion on lower sloped armor shield face
         const emblemGroup = new THREE.Group();
-        emblemGroup.position.set(20.18, 5.88, 0);
-        emblemGroup.rotation.z = slopeAngle;
+        emblemGroup.position.set(21.56, 4.04, 0);
+        emblemGroup.rotation.z = lowerSlopeAngle;
+        emblemGroup.scale.setScalar(0.84);
         const emblemBack = new THREE.Mesh(
           new THREE.CylinderGeometry(0.76, 0.76, 0.10, 24).rotateZ(Math.PI / 2),
           this.steelDark

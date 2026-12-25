@@ -1005,20 +1005,30 @@ export class LocoInterior3D {
       parent.add(btn);
     });
 
-    // Live Curved Holographic Track & Telemetry HUD hovering above helm
+    // Live Holographic Track & Telemetry HUD hovering straight and level above helm
+    const holoW = 2.45;
+    const holoH = 0.78;
+    const holoY = daisY + 1.46;
+    const holoX = 16.02;
     const holoFrame = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.65, 0.98),
+      new THREE.PlaneGeometry(holoW, holoH),
       new THREE.MeshBasicMaterial({
         map: this.holoCv.tex,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.80,
         side: THREE.DoubleSide,
       })
     );
-    holoFrame.position.set(15.95, daisY + 1.66, 0);
-    holoFrame.rotation.y = -Math.PI / 2;
-    holoFrame.rotation.z = -0.22;
-    parent.add(holoFrame);
+    holoFrame.position.set(holoX, holoY, 0);
+    holoFrame.rotation.set(0, -Math.PI / 2, 0);
+    const bezelTop = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.04, holoW + 0.06),
+      this.brassMat
+    );
+    bezelTop.position.set(holoX, holoY + holoH * 0.5 + 0.02, 0);
+    const bezelBot = bezelTop.clone();
+    bezelBot.position.y = holoY - holoH * 0.5 - 0.02;
+    parent.add(holoFrame, bezelTop, bezelBot);
 
     // Interactive Master Brass Throttle Quadrant (throttle_quadrant)
     const tBox = new THREE.Mesh(
