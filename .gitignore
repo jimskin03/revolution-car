@@ -3,3 +3,5 @@ node_modules/
 .clippy/
 blender/__pycache__/
 *.pyc
+godot/.godot/
+godot/builds/

@@ -1,0 +1,1178 @@
+class_name GameState
+extends Node
+
+signal state_changed
+signal log_message(text: String)
+signal event_raised(ev: Dictionary, kind: String)
+signal event_closed
+signal landmark_entered(info: Dictionary)
+signal sfx_requested(name: String)
+signal weather_changed(weather_id: String)
+signal carriage_jump_requested(car_idx: int)
+
+const SEG_KM: float = 7.5
+const FADE_KM: float = 0.85
+
+# Core game state
+var started: bool = false
+var paused: bool = false
+var over_reason: String = ""
+var ending_title: String = ""
+var sandbox: bool = false
+
+var distance: float = 0.0
+var day: int = 1
+var pop: float = 8000.0
+var health: float = 100.0
+var speed_boost: float = 0.0
+var pace: float = 0.0
+var time_elapsed: float = 0.0
+
+var throttle: float = 1.0
+var throttle_cur: float = 1.0
+var resume_throttle: float = 1.0
+var stop_left: float = 0.0
+var steam_t: float = 0.0
+
+var res: Dictionary = {}
+var factions: Dictionary = {}
+var carriages: Array = []
+var npcs: Array = []
+
+# Player logical state (train-local coordinates)
+var player_x: float = 8.5 * GameData.CAR_LEN # starts inside Executive (car 8)
+var player_z: float = 0.0
+var player_yaw: float = PI # facing -X toward rear
+var floor_idx: int = 0
+var walking: bool = false
+var sprinting: bool = false
+var turning: bool = false
+var climb_active: bool = false
+var climb_from: int = 0
+var climb_to: int = 1
+var climb_t: float = 0.0
+var climb_x: float = 0.0
+
+var chapter_idx: int = 0
+var phase: String = "intro" # "intro" | "objectives" | "climax" | "done"
+var flags: Dictionary = {}
+var policies: Dictionary = {"ration": "standard", "movement": "passes", "labour": "standard"}
+var policy_cd: float = 0.0
+var counters: Dictionary = {"actions": 0, "repairs": 0, "upgrades": 0, "talks": 0}
+var seen_event_seeds: Dictionary = {}
+var log_entries: Array[String] = []
+var flash_text: String = ""
+
+# Weather & biome state
+var weather_id: String = "snow"
+var weather_state: Dictionary = {}
+var weather_t: float = 38.0
+var next_event_in: float = 48.0
+var _run_seed: int = 1847
+var _biome_manual_shift: float = 0.0
+var _prev_biome_id: String = "europe"
+var _last_biome_blend: Dictionary = {}
+
+# Active decision event & dialogue state
+var active_event: Dictionary = {}
+var active_event_kind: String = ""
+var event_left: float = 20.0
+var dialogue_npc_id: String = ""
+
+# Locomotive interactive state
+var headlight_mode: int = 0 # 0=STD, 1=HIGH, 2=AMBER FOG
+var loco_valve_spin_t: float = 0.0
+var loco_valve_cd: float = 0.0
+var loco_horn_pull_t: float = 0.0
+var loco_horn_day: int = -1
+var loco_tannoy_t: float = 0.0
+var loco_tannoy_cd: float = 0.0
+var loco_scan_t: float = 0.0
+var loco_spark_t: float = 0.0
+
+# Turbulence state
+var turb_severity: String = "none" # "none" | "mild" | "severe"
+var turb_cause_id: String = ""
+var turb_cause_label: String = ""
+var turb_intensity: float = 0.0
+var turb_time_left: float = 0.0
+var turb_duration: float = 0.0
+var turb_next_in: float = 22.0
+var turb_emergency_lock: bool = false
+
+# Sector tracking injected from TrackSpline HUD
+var current_sector_label: String = "Mountain Ledge"
+
+var _prev_brownout: bool = false
+var _last_car_idx: int = -1
+
+
+func _ready() -> void:
+	randomize()
+	sandbox = read_pref_bool(GameData.SANDBOX_KEY, false)
+	_run_seed = randi() % 1000000
+	reset_state(false)
+
+
+func reset_state(start_immediately: bool) -> void:
+	started = start_immediately
+	paused = false
+	over_reason = ""
+	ending_title = ""
+	distance = 0.0
+	day = 1
+	pop = 8000.0
+	health = 100.0
+	speed_boost = 0.0
+	pace = 0.0
+	time_elapsed = 0.0
+	throttle = 1.0
+	throttle_cur = 1.0
+	resume_throttle = 1.0
+	stop_left = 0.0
+	steam_t = 0.0
+	_biome_manual_shift = 0.0
+	_run_seed = randi() % 1000000
+
+	res = {"food": 62.0, "water": 58.0, "heat": 55.0, "medicine": 48.0, "parts": 42.0, "morale": 52.0, "order": 58.0}
+	factions = {"directorate": 55.0, "guild": 52.0, "commons": 46.0, "rear": 34.0, "independents": 50.0}
+	carriages = GameData.initial_carriages()
+
+	npcs.clear()
+	for i in range(GameData.NPC_DEFS.size()):
+		var d: Dictionary = GameData.NPC_DEFS[i].duplicate(true)
+		var ci: int = find_car_idx(d["car"])
+		var fx: float = float(d["fx"])
+		if d["car"] == "loco":
+			fx = clampf(fx, 0.16, 0.56)
+		d["x"] = ci * GameData.CAR_LEN + fx * GameData.CAR_LEN
+		d["z"] = (1.0 if i % 2 == 0 else -1.0) * (0.72 + float(i % 3) * 0.22)
+		d["dir"] = 1.0 if i % 2 == 1 else -1.0
+		d["pause_t"] = float(i) * 0.65
+		d["phase"] = float(i) * 1.7
+		d["listened_ch"] = -1
+		d["helped_ch"] = -1
+		d["role_id"] = ""
+		npcs.append(d)
+
+	player_x = 8.5 * GameData.CAR_LEN
+	player_z = 0.0
+	player_yaw = PI
+	floor_idx = 0
+	walking = false
+	sprinting = false
+	turning = false
+	climb_active = false
+	chapter_idx = 0
+	phase = "intro"
+	flags = {}
+	policies = {"ration": "standard", "movement": "passes", "labour": "standard"}
+	policy_cd = 0.0
+	counters = {"actions": 0, "repairs": 0, "upgrades": 0, "talks": 0}
+	seen_event_seeds = {}
+	active_event = {}
+	active_event_kind = ""
+	dialogue_npc_id = ""
+
+	headlight_mode = 0
+	loco_valve_spin_t = 0.0
+	loco_valve_cd = 0.0
+	loco_horn_pull_t = 0.0
+	loco_horn_day = -1
+	loco_tannoy_t = 0.0
+	loco_tannoy_cd = 0.0
+	loco_scan_t = 0.0
+	loco_spark_t = 0.0
+
+	turb_severity = "none"
+	turb_cause_id = ""
+	turb_cause_label = ""
+	turb_intensity = 0.0
+	turb_time_left = 0.0
+	turb_duration = 0.0
+	turb_next_in = 18.0 + randf() * 18.0
+	turb_emergency_lock = false
+
+	weather_state = DynamicEvents.roll_dynamic_weather(GameData.CONTINENTS["europe"])
+	weather_id = String(weather_state["id"])
+	weather_t = 34.0 + randf() * 20.0
+	next_event_in = 48.0
+	_prev_biome_id = "europe"
+	_last_biome_blend = _compute_biome_blend(0.0)
+	_prev_brownout = false
+	_last_car_idx = get_player_car_idx()
+
+	log_entries.clear()
+	say("Day 1 — You take command of the Meridian.")
+	if sandbox:
+		_apply_sandbox_sustain(1.0, true)
+	state_changed.emit()
+
+
+func start_game() -> void:
+	started = true
+	if sandbox:
+		_apply_sandbox_sustain(1.0, true)
+	sfx_requested.emit("horn")
+	var bh: Dictionary = get_biome_hud()
+	landmark_entered.emit({
+		"icon": bh["icon"],
+		"name": bh["label"],
+		"region": bh["region"],
+		"landmark": bh["landmark_name"],
+		"tagline": bh["landmark_tagline"],
+	})
+	say("Day 1 — You take command of the Meridian in %s (%s)." % [bh["label"], bh["landmark_name"]])
+	open_chapter_event(0, "intro")
+	state_changed.emit()
+
+
+func restart_game() -> void:
+	reset_state(true)
+	sfx_requested.emit("horn")
+	open_chapter_event(0, "intro")
+	state_changed.emit()
+
+
+func toggle_sandbox(force_on: int = -1) -> void:
+	sandbox = (not sandbox) if force_on < 0 else (force_on == 1)
+	write_pref_bool(GameData.SANDBOX_KEY, sandbox)
+	if sandbox:
+		_apply_sandbox_sustain(1.0, true)
+		if over_reason != "":
+			over_reason = ""
+			ending_title = ""
+			if phase == "done":
+				phase = "objectives"
+		if not active_event.is_empty() and active_event_kind in ["random", "demand"]:
+			active_event = {}
+			event_closed.emit()
+		next_event_in = maxf(next_event_in, 45.0)
+	sfx_requested.emit("confirm")
+	if started:
+		say("Sandbox on — continuous journey, unlimited resources." if sandbox else "Sandbox off — survival rules restored.")
+	state_changed.emit()
+
+
+func say(msg: String) -> void:
+	flash_text = msg
+	log_entries.push_front(msg)
+	if log_entries.size() > 7:
+		log_entries.resize(7)
+	log_message.emit(msg)
+
+
+func find_car_idx(car_id: String) -> int:
+	for i in range(carriages.size()):
+		if carriages[i]["id"] == car_id:
+			return i
+	return 0
+
+
+func get_car(car_id: String) -> Dictionary:
+	return carriages[find_car_idx(car_id)]
+
+
+func get_player_car_idx() -> int:
+	return clampi(int(floor(player_x / GameData.CAR_LEN)), 0, carriages.size() - 1)
+
+
+func total_power() -> int:
+	var total: int = 0
+	for c in carriages:
+		total += int(c["power"])
+	return total
+
+
+func is_brownout() -> bool:
+	return total_power() > 16 and not sandbox
+
+
+func get_crew_stats(car_id: String) -> Dictionary:
+	var assigned: int = 0
+	for n in npcs:
+		if n["car"] == car_id:
+			assigned += 1
+	var base: int = 0
+	for d in GameData.NPC_DEFS:
+		if d["car"] == car_id:
+			base += 1
+	base = maxi(1, base)
+	var delta: int = assigned - base
+	var mult: float = clampf(1.0 + float(delta) * 0.08, 0.72, 1.48)
+	return {"assigned": assigned, "base": base, "delta": delta, "mult": mult, "pct": int(round((mult - 1.0) * 100.0))}
+
+
+func can_afford(cost: Dictionary) -> bool:
+	if sandbox:
+		return true
+	for k in cost.keys():
+		if float(res.get(k, 0.0)) < float(cost[k]):
+			return false
+	return true
+
+
+func apply_res(r: Dictionary) -> void:
+	for k in r.keys():
+		res[k] = clampf(float(res.get(k, 0.0)) + float(r[k]), 0.0, 100.0)
+
+
+func apply_faction(f: Dictionary) -> void:
+	for k in f.keys():
+		factions[k] = clampf(float(factions.get(k, 50.0)) + float(f[k]), 0.0, 100.0)
+
+
+func set_throttle(v: float) -> void:
+	if v > 0.0 and turb_emergency_lock:
+		sfx_requested.emit("deny")
+		say("Emergency brake lock — %s active (%ds)." % [turb_cause_label if turb_cause_label != "" else "turbulence", int(ceil(turb_time_left))])
+		state_changed.emit()
+		return
+	var was_stopped: bool = (throttle == 0.0)
+	if v == 0.0:
+		if throttle != 0.0:
+			resume_throttle = throttle if throttle > 0.0 else 1.0
+			stop_left = GameData.STOP_AUTO_RESUME
+		throttle = 0.0
+		sfx_requested.emit("brake")
+		say("Brakes applied — the Meridian glides to a halt. Auto-resume in 5:00.")
+	else:
+		throttle = v
+		resume_throttle = v
+		stop_left = 0.0
+		if was_stopped:
+			sfx_requested.emit("horn")
+		sfx_requested.emit("throttle")
+	state_changed.emit()
+
+
+func run_carriage_action(car_idx: int) -> void:
+	if car_idx < 0 or car_idx >= carriages.size():
+		return
+	var c: Dictionary = carriages[car_idx]
+	var a: Dictionary = c["action"]
+	var cost: Dictionary = a.get("cost", {})
+	if not can_afford(cost):
+		sfx_requested.emit("deny")
+		say("Not enough supplies for: %s." % a["label"])
+		state_changed.emit()
+		return
+	if not sandbox:
+		for k in cost.keys():
+			res[k] = clampf(float(res[k]) - float(cost[k]), 0.0, 100.0)
+	apply_res(a.get("gain", {}))
+	apply_faction(a.get("faction", {}))
+	if a.has("cond"):
+		c["condition"] = clampf(float(c["condition"]) + float(a["cond"]), 0.0, 100.0)
+	if c["id"] == "engineering":
+		for x in carriages:
+			x["condition"] = clampf(float(x["condition"]) + 4.0, 0.0, 100.0)
+	if c["id"] == "loco":
+		speed_boost = 18.0
+	if c["id"] == "medical":
+		pop = minf(8600.0, pop + 26.0)
+	flags["action_%s" % c["id"]] = true
+	counters["actions"] = int(counters["actions"]) + 1
+	sfx_requested.emit("steam" if c["id"] == "loco" else "confirm")
+	say("%s: %s." % [c["short"], a["label"]])
+	state_changed.emit()
+
+
+func repair_carriage(car_idx: int) -> void:
+	if car_idx < 0 or car_idx >= carriages.size():
+		return
+	var c: Dictionary = carriages[car_idx]
+	if float(res["parts"]) < 8.0 and not sandbox:
+		sfx_requested.emit("deny")
+		say("Repair needs 8 parts. Forge more in Industrial.")
+		state_changed.emit()
+		return
+	if not sandbox:
+		res["parts"] = clampf(float(res["parts"]) - 8.0, 0.0, 100.0)
+	c["condition"] = clampf(float(c["condition"]) + 20.0, 0.0, 100.0)
+	factions["guild"] = clampf(float(factions["guild"]) + 2.0, 0.0, 100.0)
+	flags["repair_%s" % c["id"]] = true
+	counters["repairs"] = int(counters["repairs"]) + 1
+	sfx_requested.emit("repair")
+	say("%s repaired to %d%%." % [c["short"], int(round(c["condition"]))])
+	state_changed.emit()
+
+
+func buy_upgrade(car_idx: int, up_idx: int) -> void:
+	var c: Dictionary = carriages[car_idx]
+	var u: Dictionary = c["upgrades"][up_idx]
+	if bool(u["bought"]):
+		return
+	var cost: float = float(u["cost"])
+	if float(res["parts"]) < cost and not sandbox:
+		sfx_requested.emit("deny")
+		say("%s needs %d parts." % [u["name"], int(cost)])
+		state_changed.emit()
+		return
+	if not sandbox:
+		res["parts"] = clampf(float(res["parts"]) - cost, 0.0, 100.0)
+	u["bought"] = true
+	counters["upgrades"] = int(counters["upgrades"]) + 1
+	flags["upgrade_bought"] = true
+	if c["id"] == "rear":
+		factions["rear"] = clampf(float(factions["rear"]) + 6.0, 0.0, 100.0)
+	elif c["id"] == "residential":
+		factions["commons"] = clampf(float(factions["commons"]) + 5.0, 0.0, 100.0)
+	elif c["id"] == "engineering":
+		factions["guild"] = clampf(float(factions["guild"]) + 5.0, 0.0, 100.0)
+	sfx_requested.emit("upgrade")
+	say("Built: %s (%s)." % [u["name"], c["short"]])
+	state_changed.emit()
+
+
+func set_power(car_idx: int, delta_p: int) -> void:
+	var c: Dictionary = carriages[car_idx]
+	c["power"] = clampi(int(c["power"]) + delta_p, 0, 3)
+	sfx_requested.emit("power")
+	state_changed.emit()
+
+
+func set_policy(key: String, opt_id: String) -> void:
+	if String(policies.get(key, "")) == opt_id or policy_cd > 0.0:
+		return
+	policies[key] = opt_id
+	policy_cd = 15.0
+	flags["policy_changed"] = true
+	flags["policy_%s" % key] = true
+	res["order"] = clampf(float(res["order"]) - 1.0, 0.0, 100.0)
+	var pname: String = key
+	var olabel: String = opt_id
+	for p in GameData.POLICIES:
+		if p["key"] == key:
+			pname = p["name"]
+			for o in p["options"]:
+				if o["id"] == opt_id:
+					olabel = o["label"]
+	sfx_requested.emit("decree")
+	say("Decree — %s: %s." % [pname, olabel])
+	state_changed.emit()
+
+
+func reassign_npc_role(npc_id: String, role_key: String) -> void:
+	var def: Dictionary = GameData.get_default_npc(npc_id)
+	if def.is_empty():
+		return
+	var target: Dictionary = {}
+	for n in npcs:
+		if n["id"] == npc_id:
+			target = n
+			break
+	if target.is_empty():
+		return
+	if role_key == "__default__":
+		target["role"] = def["role"]
+		target["car"] = def["car"]
+		target["floor"] = def["floor"]
+		target["role_id"] = ""
+	else:
+		var found: Dictionary = {}
+		for r in GameData.ROLE_CATALOG:
+			if r["id"] == role_key:
+				found = r
+				break
+		if found.is_empty():
+			return
+		target["role"] = found["title"]
+		target["car"] = found["car"]
+		target["floor"] = found["floor"]
+		target["role_id"] = found["id"]
+	var ci: int = find_car_idx(target["car"])
+	var max_fx: float = 0.56 if target["car"] == "loco" else 0.78
+	var safe_fx: float = clampf(float(def["fx"]), 0.20, max_fx)
+	target["x"] = ci * GameData.CAR_LEN + safe_fx * GameData.CAR_LEN
+	target["pause_t"] = 0.5
+	sfx_requested.emit("confirm")
+	say("Reassigned %s → %s (%s, %s deck)." % [target["name"], target["role"], carriages[ci]["short"], "upper" if int(target["floor"]) == 1 else "lower"])
+	state_changed.emit()
+
+
+func reset_all_roles() -> void:
+	var changed: int = 0
+	for n in npcs:
+		var def: Dictionary = GameData.get_default_npc(n["id"])
+		if def.is_empty():
+			continue
+		if n["role"] != def["role"] or n["car"] != def["car"] or int(n["floor"]) != int(def["floor"]):
+			n["role"] = def["role"]
+			n["car"] = def["car"]
+			n["floor"] = def["floor"]
+			n["role_id"] = ""
+			var ci: int = find_car_idx(n["car"])
+			n["x"] = ci * GameData.CAR_LEN + float(def["fx"]) * GameData.CAR_LEN
+			changed += 1
+	if changed > 0:
+		sfx_requested.emit("confirm")
+		say("Restored all passengers to their original posts.")
+		state_changed.emit()
+
+
+func interact_loco_object(obj_id: String) -> void:
+	var loco_idx: int = find_car_idx("loco")
+	var loco: Dictionary = carriages[loco_idx]
+	match obj_id:
+		"reactor_overdrive":
+			run_carriage_action(loco_idx)
+			if speed_boost > 0.0:
+				sfx_requested.emit("horn")
+		"coolant_valve":
+			if loco_valve_cd > 0.0:
+				sfx_requested.emit("deny")
+				say("Cryo-coolant manifold recharging (%ds)." % int(ceil(loco_valve_cd)))
+				return
+			if float(res["water"]) < 2.0 and not sandbox:
+				sfx_requested.emit("deny")
+				say("Coolant flush requires 2 water.")
+				return
+			if not sandbox:
+				res["water"] = clampf(float(res["water"]) - 2.0, 0.0, 100.0)
+			loco_valve_spin_t = 2.6
+			loco_valve_cd = 12.0
+			loco["condition"] = clampf(float(loco["condition"]) + 6.0, 0.0, 100.0)
+			res["heat"] = clampf(float(res["heat"]) + 4.0, 0.0, 100.0)
+			flags["action_loco"] = true
+			sfx_requested.emit("steam")
+			say("Cryo-coolant flushed — reactor stabilized (+6% core, +4 heat).")
+		"breaker_panel":
+			var tp: int = total_power()
+			if tp > 16 and not sandbox:
+				var excess: int = tp - 16
+				for c in carriages:
+					if excess <= 0 or c["id"] == "loco" or int(c["power"]) <= 0:
+						continue
+					var take: int = mini(int(c["power"]), excess)
+					c["power"] = int(c["power"]) - take
+					excess -= take
+				sfx_requested.emit("power")
+				say("Master Breakers tripped — shed excess load down to 16/16.")
+			else:
+				sfx_requested.emit("power")
+				say("Grid Master Breakers — load %d/16 nominal." % tp)
+		"diagnostic_bench":
+			loco_scan_t = 3.2
+			sfx_requested.emit("confirm")
+			if float(loco["condition"]) < 95.0 and (float(res["parts"]) >= 4.0 or sandbox):
+				if not sandbox:
+					res["parts"] = clampf(float(res["parts"]) - 4.0, 0.0, 100.0)
+				loco["condition"] = clampf(float(loco["condition"]) + 8.0, 0.0, 100.0)
+				flags["repair_loco"] = true
+				say("50 Hz Core tuned (+8%% integrity) — now %d%%." % int(round(loco["condition"])))
+			else:
+				say("Diagnostics: %s · Core %d%% · Load %d/16." % ["50.0 Hz NOMINAL" if float(loco["condition"]) >= 50.0 else "DRIFT", int(round(loco["condition"])), total_power()])
+		"work_bench":
+			var before: float = float(loco["condition"])
+			repair_carriage(loco_idx)
+			if float(loco["condition"]) > before:
+				loco_spark_t = 1.8
+		"throttle_quadrant":
+			var seq: Array[float] = [0.0, 0.45, 1.0, 1.65]
+			var next_idx: int = 0
+			for i in range(seq.size()):
+				if absf(seq[i] - throttle) < 0.05:
+					next_idx = (i + 1) % seq.size()
+					break
+			set_throttle(seq[next_idx])
+		"foghorn_pull":
+			loco_horn_pull_t = 1.6
+			sfx_requested.emit("horn")
+			if loco_horn_day != day:
+				loco_horn_day = day
+				res["morale"] = clampf(float(res["morale"]) + 1.0, 0.0, 100.0)
+				say("The Eternal Engine foghorn thunders across the frozen line (+1 morale).")
+			else:
+				say("The Eternal Engine foghorn thunders across the frozen line.")
+		"headlight_switch":
+			headlight_mode = (headlight_mode + 1) % 3
+			sfx_requested.emit("power")
+			var labels: Array[String] = ["STANDARD", "HIGH BEAM", "AMBER FOG"]
+			say("Prow Searchlights: %s." % labels[headlight_mode])
+		"tannoy_mic":
+			if loco_tannoy_cd > 0.0:
+				sfx_requested.emit("deny")
+				say("PA Broadcast cooling down (%ds)." % int(ceil(loco_tannoy_cd)))
+				return
+			loco_tannoy_t = 5.5
+			loco_tannoy_cd = 20.0
+			res["morale"] = clampf(float(res["morale"]) + 3.0, 0.0, 100.0)
+			res["order"] = clampf(float(res["order"]) + 2.0, 0.0, 100.0)
+			sfx_requested.emit("alert")
+			say("Bridge PA: \"Hold steady, Meridian. The Engine endures.\" (+3 morale, +2 order).")
+		"nav_map":
+			loco_scan_t = 3.0
+			sfx_requested.emit("biome")
+			var bh: Dictionary = get_biome_hud()
+			say("World Loop: %.1f/%.0f km · %s (%s) · %s, %d°C." % [distance, GameData.GOAL_KM, bh["label"], bh["landmark_name"], weather_state["label"], int(weather_state["temp_c"])])
+	state_changed.emit()
+
+
+func open_chapter_event(idx: int, kind: String) -> void:
+	if idx < 0 or idx >= GameData.CHAPTERS.size():
+		return
+	phase = "intro" if kind == "intro" else "climax"
+	if kind == "climax":
+		sfx_requested.emit("chapter")
+	var ch: Dictionary = GameData.CHAPTERS[idx]
+	var ev: Dictionary = ch["intro"].duplicate(true) if kind == "intro" else ch["climax"].duplicate(true)
+	if kind == "climax" and idx == 2 and bool(flags.get("inquiry", false)) and ev.has("body_inquiry"):
+		ev["body"] = ev["body_inquiry"]
+	if kind == "intro" and idx == 4 and bool(flags.get("evidence", false)) and ev.has("body_evidence"):
+		ev["body"] = ev["body_evidence"]
+	raise_event(ev, kind)
+
+
+func raise_event(ev: Dictionary, kind: String) -> void:
+	active_event = ev
+	active_event_kind = kind
+	event_left = 20.0
+	sfx_requested.emit("alert")
+	event_raised.emit(ev, kind)
+
+
+func apply_event_choice(idx: int) -> void:
+	if active_event.is_empty():
+		return
+	var choices: Array = active_event.get("choices", [])
+	if idx < 0 or idx >= choices.size():
+		return
+	var c: Dictionary = choices[idx]
+	if c.has("locked_flag") and not bool(flags.get(String(c["locked_flag"]), false)):
+		return
+	apply_res(c.get("res", {}))
+	apply_faction(c.get("faction", {}))
+	if c.has("pop"):
+		pop = maxf(0.0, pop + float(c["pop"]))
+	if c.has("cond_all"):
+		var cd: float = float(c["cond_all"])
+		for car in carriages:
+			car["condition"] = clampf(float(car["condition"]) + cd, 0.0, 100.0)
+	if c.has("flag"):
+		flags[String(c["flag"])] = true
+	sfx_requested.emit("confirm")
+	say("\"%s\" — the train feels it." % c["label"])
+
+	var was_final: bool = bool(active_event.get("final", false))
+	var kind: String = active_event_kind
+	active_event = {}
+	active_event_kind = ""
+	event_closed.emit()
+
+	if was_final:
+		var ending: String = String(c.get("ending", "The Eternal Journey"))
+		if ending == "The Eternal Journey" and float(res["order"]) >= 68.0 and float(factions["directorate"]) >= 62.0:
+			ending = "The Iron Order"
+		if ending == "The People's Train" and float(factions["rear"]) < 30.0:
+			ending = "The Broken Meridian"
+		if sandbox:
+			phase = "done"
+			say("The decision is made — but in Sandbox the Meridian keeps rolling.")
+		else:
+			ending_title = ending
+			over_reason = "ending"
+			phase = "done"
+	elif kind == "intro":
+		phase = "objectives"
+		say("%s — objectives in the Story tab." % GameData.CHAPTERS[chapter_idx]["title"])
+	elif kind == "climax":
+		chapter_idx += 1
+		sfx_requested.emit("chapter")
+		if chapter_idx < GameData.CHAPTERS.size():
+			open_chapter_event(chapter_idx, "intro")
+	state_changed.emit()
+
+
+func check_objective(obj_id: String) -> bool:
+	match obj_id:
+		"mara": return bool(flags.get("talk_mara", false))
+		"rear": return bool(flags.get("visit_rear", false))
+		"loco": return bool(flags.get("action_loco", false)) or bool(flags.get("repair_loco", false))
+		"decree": return bool(flags.get("policy_changed", false))
+		"nia": return bool(flags.get("talk_nia", false))
+		"sef": return bool(flags.get("talk_sef", false))
+		"food": return bool(flags.get("action_agri", false)) or float(res["food"]) >= 58.0
+		"med": return bool(flags.get("visit_medical", false))
+		"roxy": return bool(flags.get("talk_roxy", false))
+		"ilya": return bool(flags.get("talk_ilya", false))
+		"parts": return float(res["parts"]) >= 35.0
+		"tomas": return bool(flags.get("talk_tomas", false))
+		"voss": return bool(flags.get("talk_voss", false))
+		"juno": return bool(flags.get("talk_juno", false))
+		"ally":
+			var any_high: bool = false
+			var all_ok: bool = true
+			for k in factions.keys():
+				if float(factions[k]) >= 65.0:
+					any_high = true
+				if float(factions[k]) < 38.0:
+					all_ok = false
+			return any_high or all_ok
+		"move": return bool(flags.get("policy_movement", false))
+		"leaders":
+			var cnt: int = 0
+			for f in ["talk_voss", "talk_mara", "talk_nia", "talk_juno", "talk_roxy"]:
+				if bool(flags.get(f, false)):
+					cnt += 1
+			return cnt >= 3
+		"reactor": return float(get_car("loco")["condition"]) >= 55.0
+		"spirit": return float(res["morale"]) >= 55.0 or float(res["order"]) >= 55.0
+		"exec": return bool(flags.get("visit_exec", false))
+	return false
+
+
+func trigger_turbulence(forced_sev: String = "", forced_cause: String = "") -> void:
+	var roll: Dictionary = DynamicEvents.roll_turbulence_event(weather_id, current_sector_label, forced_sev, forced_cause)
+	turb_severity = String(roll["severity"])
+	turb_cause_id = String(roll["cause_id"])
+	turb_cause_label = String(roll["cause_label"])
+	turb_duration = float(roll["duration"])
+	turb_time_left = turb_duration
+	turb_intensity = 0.25
+	turb_emergency_lock = (turb_severity == "severe")
+	if not sandbox:
+		for c in carriages:
+			c["condition"] = clampf(float(c["condition"]) - float(roll["wear_hit"]), 0.0, 100.0)
+		res["morale"] = clampf(float(res["morale"]) - float(roll["morale_hit"]), 0.0, 100.0)
+	if turb_severity == "severe":
+		if throttle > 0.0:
+			resume_throttle = throttle
+		throttle = 0.0
+		stop_left = maxf(stop_left, 22.0)
+		sfx_requested.emit("turbulenceSevere")
+	else:
+		sfx_requested.emit("turbulenceMild")
+	say(String(roll["headline"]))
+	state_changed.emit()
+
+
+func tick(dt: float) -> void:
+	# Drift biome gently on title screen
+	if not started:
+		_biome_manual_shift += dt * 0.22
+		_last_biome_blend = _compute_biome_blend(0.0)
+		return
+	if paused or over_reason != "":
+		return
+
+	# Auto-resolve countdown on floating decision event
+	if not active_event.is_empty():
+		event_left = maxf(0.0, event_left - dt)
+		if event_left <= 0.0:
+			var choices: Array = active_event.get("choices", [])
+			var pick_i: int = 0
+			for i in range(choices.size()):
+				var ch: Dictionary = choices[i]
+				if not (ch.has("locked_flag") and not bool(flags.get(String(ch["locked_flag"]), false))):
+					pick_i = i
+					break
+			apply_event_choice(pick_i)
+
+	if dialogue_npc_id != "":
+		return
+
+	time_elapsed += dt
+	loco_valve_spin_t = maxf(0.0, loco_valve_spin_t - dt)
+	loco_valve_cd = maxf(0.0, loco_valve_cd - dt)
+	loco_horn_pull_t = maxf(0.0, loco_horn_pull_t - dt)
+	loco_tannoy_t = maxf(0.0, loco_tannoy_t - dt)
+	loco_tannoy_cd = maxf(0.0, loco_tannoy_cd - dt)
+	loco_scan_t = maxf(0.0, loco_scan_t - dt)
+	loco_spark_t = maxf(0.0, loco_spark_t - dt)
+	if policy_cd > 0.0:
+		policy_cd = maxf(0.0, policy_cd - dt)
+
+	# Track current carriage & visit flags
+	var cur_car_i: int = get_player_car_idx()
+	if _last_car_idx >= 0 and _last_car_idx != cur_car_i:
+		sfx_requested.emit("couple")
+	_last_car_idx = cur_car_i
+	flags["visit_%s" % carriages[cur_car_i]["id"]] = true
+
+	# Wander NPCs within their assigned carriages (Loco strictly clamped by reactor core!)
+	for n in npcs:
+		if float(n["pause_t"]) > 0.0:
+			n["pause_t"] = float(n["pause_t"]) - dt
+			continue
+		var ci: int = find_car_idx(n["car"])
+		var lo: float = ci * GameData.CAR_LEN + 2.2
+		var hi: float = (ci * GameData.CAR_LEN + GameData.CAR_LEN * 0.56) if n["car"] == "loco" else ((ci + 1) * GameData.CAR_LEN - 2.2)
+		n["x"] = float(n["x"]) + float(n["dir"]) * 1.25 * dt
+		n["phase"] = float(n["phase"]) + dt * 7.0
+		if float(n["x"]) < lo:
+			n["x"] = lo
+			n["dir"] = 1.0
+			n["pause_t"] = 1.0 + randf() * 2.5
+		elif float(n["x"]) > hi:
+			n["x"] = hi
+			n["dir"] = -1.0
+			n["pause_t"] = 1.0 + randf() * 2.5
+		if randf() < dt * 0.08:
+			n["pause_t"] = 1.0 + randf() * 3.0
+
+	# Continent biome sync & transition
+	_last_biome_blend = _compute_biome_blend(distance)
+	var b_id: String = _last_biome_blend["id"]
+	if b_id != _prev_biome_id:
+		_prev_biome_id = b_id
+		sfx_requested.emit("biome")
+		var cont: Dictionary = GameData.CONTINENTS[b_id]
+		weather_state = DynamicEvents.roll_dynamic_weather(cont, weather_id)
+		weather_id = String(weather_state["id"])
+		weather_t = 30.0 + randf() * 24.0
+		weather_changed.emit(weather_id)
+		landmark_entered.emit({
+			"icon": cont["icon"],
+			"name": cont["name"],
+			"region": cont["region"],
+			"landmark": cont["landmark_name"],
+			"tagline": cont["landmark_tagline"],
+		})
+		say("Entering %s — Landmark: %s (%s, %d°C)." % [cont["name"], cont["landmark_name"], weather_state["label"], int(weather_state["temp_c"])])
+
+	# Dynamic continent-aware weather changes
+	weather_t -= dt
+	if weather_t <= 0.0:
+		var cont_w: Dictionary = GameData.CONTINENTS[b_id]
+		weather_state = DynamicEvents.roll_dynamic_weather(cont_w, weather_id)
+		weather_id = String(weather_state["id"])
+		weather_t = 32.0 + randf() * 26.0
+		weather_changed.emit(weather_id)
+		say(String(weather_state["forecast"]))
+
+	# Stopped auto-resume
+	if throttle == 0.0 and stop_left > 0.0:
+		stop_left -= dt
+		if stop_left <= 0.0:
+			stop_left = 0.0
+			throttle = resume_throttle if resume_throttle > 0.0 else 1.0
+			say("Auto-resume — the Meridian rolls again at %s." % ("cruise" if throttle == 1.0 else ("slow" if throttle < 1.0 else "fast")))
+
+	# Turbulence envelope & random rolls
+	if turb_severity != "none":
+		turb_time_left = maxf(0.0, turb_time_left - dt)
+		var elapsed: float = turb_duration - turb_time_left
+		var attack: float = clampf(elapsed / 0.7, 0.0, 1.0)
+		var release: float = clampf(turb_time_left / 1.4, 0.0, 1.0)
+		turb_intensity = minf(attack, release)
+		if turb_time_left <= 0.0:
+			var was_sev: bool = (turb_severity == "severe")
+			turb_severity = "none"
+			turb_cause_id = ""
+			turb_cause_label = ""
+			turb_intensity = 0.0
+			turb_emergency_lock = false
+			turb_next_in = 26.0 + randf() * 28.0
+			if was_sev:
+				say("Turbulence cleared — brakes unlocked. You may resume throttle.")
+	elif throttle_cur > 0.08:
+		turb_next_in -= dt
+		if turb_next_in <= 0.0:
+			trigger_turbulence()
+
+	var brake_rate: float = 2.8 if (turb_severity == "severe" and throttle == 0.0) else 0.9
+	throttle_cur += (throttle - throttle_cur) * (1.0 - exp(-dt * brake_rate))
+	if absf(throttle - throttle_cur) < 0.004:
+		throttle_cur = throttle
+	steam_t += dt * throttle_cur
+
+	# Stopped health drain in normal mode
+	if throttle == 0.0 and not sandbox:
+		health = clampf(health - dt * GameData.STOP_HEALTH_DRAIN_PER_SEC, 0.0, 100.0)
+
+	# Systems economy
+	var brownout_now: bool = is_brownout()
+	if brownout_now and not _prev_brownout:
+		sfx_requested.emit("brownout")
+	_prev_brownout = brownout_now
+
+	var labour_mult: float = 1.16 if policies["labour"] == "conscription" else (0.88 if policies["labour"] == "rest" else 1.0)
+	var eff = func(car_id: String) -> float:
+		var c: Dictionary = get_car(car_id)
+		var pw: int = int(c["power"])
+		var pm: float = 0.15 if pw == 0 else (0.6 if pw == 1 else (1.0 if pw == 2 else 1.35))
+		return pm * (0.35 + float(c["condition"]) / 130.0) * (0.65 if brownout_now else 1.0) * labour_mult * float(get_crew_stats(car_id)["mult"])
+	var up = func(car_id: String, idx: int) -> float:
+		var c: Dictionary = get_car(car_id)
+		return 1.0 if (bool(c["upgrades"][idx]["bought"]) and int(c["power"]) > 0) else 0.0
+
+	var loco_eff: float = eff.call("loco")
+	var mild_drag: float = (1.0 - 0.14 * turb_intensity) if turb_severity == "mild" else 1.0
+	pace = (0.075 + 0.115 * loco_eff) * (1.7 if speed_boost > 0.0 else 1.0) * float(weather_state.get("speed_mult", 1.0)) * (1.0 + 0.12 * up.call("loco", 1)) * throttle_cur * mild_drag
+	distance += pace * dt
+	day = 1 + int(floor(distance / 6.0))
+	if speed_boost > 0.0:
+		speed_boost = maxf(0.0, speed_boost - dt)
+
+	var exec_d: float = float(get_crew_stats("exec")["delta"])
+	var home_d: float = float(get_crew_stats("residential")["delta"])
+	var rear_d: float = float(get_crew_stats("rear")["delta"])
+	var eng_d: float = float(get_crew_stats("engineering")["delta"])
+
+	var ration_food: float = 0.07 if policies["ration"] == "austerity" else (-0.05 if policies["ration"] == "equal" else 0.0)
+	res["food"] = clampf(float(res["food"]) + (0.68 * eff.call("agri") * (1.0 + 0.3 * up.call("agri", 0) + 0.2 * up.call("agri", 1)) - 0.62 + ration_food) * dt, 0.0, 100.0)
+	res["water"] = clampf(float(res["water"]) + (0.66 * eff.call("water") * (1.0 + 0.3 * up.call("water", 0) + 0.2 * up.call("water", 1)) - 0.55) * dt, 0.0, 100.0)
+	res["heat"] = clampf(float(res["heat"]) + (0.50 * loco_eff + 0.15 * eff.call("engineering") + 0.10 * up.call("loco", 0) + 0.06 * up.call("rear", 0) - 0.68 - float(weather_state.get("heat_drain", 0.0))) * dt, 0.0, 100.0)
+	res["medicine"] = clampf(float(res["medicine"]) + (0.18 * eff.call("medical") * (1.0 + 0.6 * up.call("medical", 0)) - 0.16) * dt, 0.0, 100.0)
+	res["parts"] = clampf(float(res["parts"]) + (0.38 * eff.call("industrial") * (1.0 + 0.3 * up.call("industrial", 0) + 0.2 * up.call("industrial", 1)) - 0.14) * dt, 0.0, 100.0)
+
+	var avg_fac: float = 0.0
+	for k in factions.keys():
+		avg_fac += float(factions[k])
+	avg_fac /= 5.0
+	var shortage: float = (1.0 if float(res["food"]) < 25.0 else 0.0) + (1.0 if float(res["water"]) < 25.0 else 0.0) + (1.0 if float(res["heat"]) < 25.0 else 0.0)
+	var pol_morale: float = (0.035 if policies["ration"] == "equal" else (-0.045 if policies["ration"] == "austerity" else 0.0)) \
+		+ (0.03 if policies["movement"] == "open" else (-0.035 if policies["movement"] == "curfew" else 0.0)) \
+		+ (0.035 if policies["labour"] == "rest" else (-0.04 if policies["labour"] == "conscription" else 0.0)) \
+		+ 0.02 * up.call("residential", 0) + 0.015 * up.call("rear", 1) + 0.015 * up.call("agri", 1) \
+		+ home_d * 0.014 + rear_d * 0.01 + exec_d * 0.005 + float(weather_state.get("morale_delta", 0.0))
+	res["morale"] = clampf(float(res["morale"]) + ((avg_fac - 50.0) * 0.006 - shortage * 0.16 + pol_morale) * dt, 0.0, 100.0)
+
+	var pol_order: float = (0.04 if policies["movement"] == "curfew" else (-0.03 if policies["movement"] == "open" else 0.0)) \
+		+ 0.02 * up.call("exec", 0) + 0.015 * up.call("security", 0) + 0.015 * up.call("exec", 1) + exec_d * 0.014
+	res["order"] = clampf(float(res["order"]) + ((float(res["morale"]) - 48.0) * 0.008 + 0.18 * eff.call("security") - 0.16 + pol_order) * dt, 0.0, 100.0)
+
+	# Decree faction drift
+	if policies["ration"] == "equal":
+		factions["commons"] = clampf(float(factions["commons"]) + 0.02 * dt, 0.0, 100.0)
+		factions["rear"] = clampf(float(factions["rear"]) + 0.02 * dt, 0.0, 100.0)
+		factions["directorate"] = clampf(float(factions["directorate"]) - 0.015 * dt, 0.0, 100.0)
+	elif policies["ration"] == "austerity":
+		factions["commons"] = clampf(float(factions["commons"]) - 0.015 * dt, 0.0, 100.0)
+		factions["rear"] = clampf(float(factions["rear"]) - 0.015 * dt, 0.0, 100.0)
+	if policies["movement"] == "open":
+		factions["rear"] = clampf(float(factions["rear"]) + 0.015 * dt, 0.0, 100.0)
+		factions["directorate"] = clampf(float(factions["directorate"]) - 0.01 * dt, 0.0, 100.0)
+	elif policies["movement"] == "curfew":
+		factions["directorate"] = clampf(float(factions["directorate"]) + 0.015 * dt, 0.0, 100.0)
+		factions["rear"] = clampf(float(factions["rear"]) - 0.02 * dt, 0.0, 100.0)
+	if policies["labour"] == "conscription":
+		factions["commons"] = clampf(float(factions["commons"]) - 0.02 * dt, 0.0, 100.0)
+		factions["guild"] = clampf(float(factions["guild"]) + 0.01 * dt, 0.0, 100.0)
+	elif policies["labour"] == "rest":
+		factions["commons"] = clampf(float(factions["commons"]) + 0.015 * dt, 0.0, 100.0)
+	if rear_d > 0.0:
+		factions["rear"] = clampf(float(factions["rear"]) + rear_d * 0.008 * dt, 0.0, 100.0)
+
+	# Carriage wear
+	var wear_mult: float = clampf(1.0 - 0.35 * up.call("engineering", 0) - maxf(0.0, eng_d) * 0.06, 0.45, 1.2) * float(weather_state.get("wear_mult", 1.0))
+	for c in carriages:
+		var baf: float = 0.6 if (c["id"] == "loco" and bool(c["upgrades"][1]["bought"])) else 1.0
+		c["condition"] = clampf(float(c["condition"]) - dt * (0.025 + float(c["power"]) * 0.013) * wear_mult * baf, 0.0, 100.0)
+
+	if float(res["food"]) <= 1.0 or float(res["water"]) <= 1.0 or float(res["heat"]) <= 1.0:
+		pop = maxf(0.0, pop - dt * 14.0)
+	elif float(res["morale"]) > 55.0 and float(res["food"]) > 40.0:
+		pop = minf(8600.0, pop + dt * 1.2)
+
+	if sandbox:
+		_apply_sandbox_sustain(dt, false)
+		over_reason = ""
+	else:
+		var loco_c: Dictionary = get_car("loco")
+		if float(loco_c["condition"]) <= 1.0:
+			over_reason = "The reactor failed. The Meridian slowed, shuddered, and stopped — and the cold came in through every seam."
+		elif pop < 5200.0:
+			over_reason = "Too many bunks stand empty. There are no longer enough hands to run a civilisation, only enough to mourn one."
+		elif float(res["order"]) <= 1.0:
+			over_reason = "The couplings were cut in the night. By dawn the Meridian was three trains, then none."
+		elif float(res["morale"]) <= 1.0:
+			over_reason = "No one reported for their shift. Then no one reported for anything. A train of 8,000 people, silent."
+		elif health <= 0.0:
+			over_reason = "The Meridian stood still too long. The cold came through the hull, and one by one the people aboard stopped waking."
+
+	# Story progression
+	if over_reason == "" and active_event.is_empty() and phase == "objectives" and chapter_idx < GameData.CHAPTERS.size():
+		var ch: Dictionary = GameData.CHAPTERS[chapter_idx]
+		var all_done: bool = true
+		for o in ch["objectives"]:
+			if not check_objective(String(o["id"])):
+				all_done = false
+				break
+		if all_done:
+			res["morale"] = clampf(float(res["morale"]) + 4.0, 0.0, 100.0)
+			say("Objectives complete. The chapter turns.")
+			open_chapter_event(chapter_idx, "climax")
+		elif not sandbox and distance >= float(ch["cap"]):
+			say("Time runs out. The chapter decides without you being ready.")
+			open_chapter_event(chapter_idx, "climax")
+
+	# Random / dynamic / faction-demand events
+	if over_reason == "" and active_event.is_empty() and phase == "objectives" and not sandbox:
+		next_event_in -= dt
+		if next_event_in <= 0.0:
+			next_event_in = 46.0 + randf() * 30.0
+			var hostile: Array = []
+			for f in GameData.FACTIONS:
+				if float(factions[f["key"]]) < 32.0:
+					hostile.append(f)
+			if not hostile.is_empty() and randf() < 0.42:
+				var hf: Dictionary = hostile[randi() % hostile.size()]
+				var hk: String = String(hf["key"])
+				raise_event({
+					"kicker": "A demand arrives",
+					"title": "%s demand an audience" % hf["name"],
+					"body": "%s waits in the coupling with a written list. %s Their patience is not on the list." % [hf["leader"], hf["note"]],
+					"choices": [
+						{"label": "Meet the demand", "detail": "Concessions, supplies, respect", "res": {"food": -5, "heat": -4, "morale": 4}, "faction": {hk: 12}},
+						{"label": "Promise, vaguely", "detail": "Words are cheaper than soup", "res": {"order": -2}, "faction": {hk: 3}},
+						{"label": "Refuse, publicly", "detail": "No faction dictates to command", "res": {"order": 5, "morale": -4}, "faction": {hk: -9, "directorate": 3}},
+					],
+				}, "demand")
+			elif randf() < 0.72:
+				var low_k: String = "heat"
+				var low_v: float = 999.0
+				for rk in GameData.RES_KEYS:
+					if float(res[rk]) < low_v:
+						low_v = float(res[rk])
+						low_k = rk
+				var worst_car: Dictionary = carriages[0]
+				for c in carriages:
+					if float(c["condition"]) < float(worst_car["condition"]):
+						worst_car = c
+				var h_arg: Dictionary = hostile[0] if not hostile.is_empty() else {}
+				var dyn_ev: Dictionary = DynamicEvents.generate_dynamic_event(
+					GameData.CONTINENTS[b_id], weather_state, low_k, String(worst_car["name"]), h_arg, seen_event_seeds
+				)
+				raise_event(dyn_ev, "random")
+			else:
+				raise_event(GameData.RANDOM_EVENTS[randi() % GameData.RANDOM_EVENTS.size()].duplicate(true), "random")
+
+
+func _apply_sandbox_sustain(dt: float, snap: bool) -> void:
+	var k: float = 1.0 if snap else minf(1.0, dt * 1.4)
+	for rk in GameData.RES_KEYS:
+		var v: float = float(res[rk])
+		if v < GameData.SANDBOX_RES_FLOOR:
+			v = clampf(v + (GameData.SANDBOX_RES_FLOOR - v) * k + dt * 2.0, 0.0, 100.0)
+		if v < GameData.SANDBOX_RES_FLOOR - 8.0:
+			v = GameData.SANDBOX_RES_FLOOR - 8.0
+		res[rk] = v
+	for c in carriages:
+		var cv: float = float(c["condition"])
+		if cv < GameData.SANDBOX_COND_FLOOR:
+			c["condition"] = clampf(cv + (GameData.SANDBOX_COND_FLOOR - cv) * k + dt * 2.0, 0.0, 100.0)
+	for fk in factions.keys():
+		var fv: float = float(factions[fk])
+		if fv < GameData.SANDBOX_FACTION_FLOOR:
+			factions[fk] = clampf(fv + (GameData.SANDBOX_FACTION_FLOOR - fv) * k, 0.0, 100.0)
+	if pop < GameData.SANDBOX_POP_FLOOR:
+		pop = GameData.SANDBOX_POP_FLOOR
+	health = 100.0 if snap else minf(100.0, health + (100.0 - health) * k + dt * 2.0)
+
+
+# --- 7-Continent Biome Logic (ported from src/biomes.ts) ---
+func _loop_order(loop_i: int) -> Array[String]:
+	if loop_i <= 0:
+		return GameData.CONTINENT_ORDER.duplicate()
+	var arr: Array[String] = GameData.CONTINENT_ORDER.duplicate()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _run_seed + loop_i * 7919
+	for i in range(arr.size() - 1, 0, -1):
+		var j: int = rng.randi_range(0, i)
+		var tmp: String = arr[i]
+		arr[i] = arr[j]
+		arr[j] = tmp
+	var prev_last: String = _loop_order(loop_i - 1).back()
+	if arr[0] == prev_last:
+		var t2: String = arr[0]
+		arr[0] = arr[1]
+		arr[1] = t2
+	return arr
+
+
+func _compute_biome_blend(km: float) -> Dictionary:
+	var d: float = maxf(0.0, km) + _biome_manual_shift
+	var count: int = GameData.CONTINENT_ORDER.size()
+	var loop_len: float = SEG_KM * float(count)
+	var loop_i: int = int(floor(d / loop_len))
+	var within: float = d - float(loop_i) * loop_len
+	var seg: int = mini(count - 1, int(floor(within / SEG_KM)))
+	var local: float = within - float(seg) * SEG_KM
+	var order: Array[String] = _loop_order(loop_i)
+	var from_id: String = order[seg]
+	var to_id: String = from_id
+	var k: float = 0.0
+	if local > SEG_KM - FADE_KM:
+		k = smoothstep(0.0, 1.0, (local - (SEG_KM - FADE_KM)) / FADE_KM)
+		to_id = order[seg + 1] if seg < count - 1 else _loop_order(loop_i + 1)[0]
+	var active_id: String = to_id if k > 0.5 else from_id
+	var cf: Dictionary = GameData.CONTINENTS[from_id]
+	var ct: Dictionary = GameData.CONTINENTS[to_id]
+	return {
+		"id": active_id,
+		"from": from_id,
+		"to": to_id,
+		"k": k,
+		"local_progress": clampf(local / SEG_KM, 0.0, 1.0),
+		"aurora_base": lerpf(float(cf["aurora_base"]), float(ct["aurora_base"]), k),
+		"sky_top": (cf["sky_top"] as Color).lerp(ct["sky_top"] as Color, k),
+		"sky_mid": (cf["sky_mid"] as Color).lerp(ct["sky_mid"] as Color, k),
+		"sky_horizon": (cf["sky_horizon"] as Color).lerp(ct["sky_horizon"] as Color, k),
+		"haze": (cf["haze"] as Color).lerp(ct["haze"] as Color, k),
+		"ground0": (cf["ground"][0] as Color).lerp(ct["ground"][0] as Color, k),
+	}
+
+
+func get_biome_blend() -> Dictionary:
+	if _last_biome_blend.is_empty():
+		_last_biome_blend = _compute_biome_blend(distance)
+	return _last_biome_blend
+
+
+func get_biome_hud() -> Dictionary:
+	var b: Dictionary = get_biome_blend()
+	var c: Dictionary = GameData.CONTINENTS[b["id"]]
+	return {
+		"id": b["id"],
+		"icon": c["icon"],
+		"label": c["name"],
+		"region": c["region"],
+		"landmark_name": c["landmark_name"],
+		"landmark_tagline": c["landmark_tagline"],
+		"local_progress": b["local_progress"],
+	}
+
+
+func cycle_biome() -> void:
+	var d: float = maxf(0.0, distance) + _biome_manual_shift
+	var next_d: float = (floor(d / SEG_KM) + 1.0) * SEG_KM + SEG_KM * 0.36
+	_biome_manual_shift += maxf(0.05, next_d - d)
+	_last_biome_blend = _compute_biome_blend(distance)
+	sfx_requested.emit("biome")
+	state_changed.emit()
+
+
+# --- Cross-platform persistence (localStorage on Web, user://meridian.cfg on desktop) ---
+func read_pref_str(key: String, default_val: String) -> String:
+	if OS.has_feature("web"):
+		var js: String = "try{window.localStorage.getItem('%s')??'';}catch(e){'';}" % key
+		var res_val = JavaScriptBridge.eval(js)
+		if res_val != null and String(res_val) != "":
+			return String(res_val)
+		return default_val
+	var cfg := ConfigFile.new()
+	if cfg.load("user://meridian.cfg") == OK:
+		return String(cfg.get_value("prefs", key, default_val))
+	return default_val
+
+
+func write_pref_str(key: String, value: String) -> void:
+	if OS.has_feature("web"):
+		var safe: String = value.replace("'", "")
+		JavaScriptBridge.eval("try{window.localStorage.setItem('%s','%s');}catch(e){}" % [key, safe])
+		return
+	var cfg := ConfigFile.new()
+	cfg.load("user://meridian.cfg")
+	cfg.set_value("prefs", key, value)
+	cfg.save("user://meridian.cfg")
+
+
+func read_pref_bool(key: String, default_val: bool) -> bool:
+	var raw: String = read_pref_str(key, "1" if default_val else "0")
+	return raw == "1" or raw == "true"
+
+
+func write_pref_bool(key: String, val: bool) -> void:
+	write_pref_str(key, "1" if val else "0")
