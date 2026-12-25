@@ -1,7 +1,7 @@
 class_name NpcManager
 extends Node3D
 
-# Loads commander.glb + all 16 named NPC GLBs + background crowd matching CAR_CROWD
+# Loads commander.glb + all 16 named NPC GLBs + background crowd (bespoke GLB per CAR_CROWD sprite id) matching CAR_CROWD
 # density gradient across all 10 carriages, animated along the curved rail spline.
 
 var _hero_node: Node3D
@@ -159,9 +159,21 @@ func _build_crowd() -> void:
 		for si in range(specs.size()):
 			var sp: Dictionary = specs[si]
 			var root := Node3D.new()
-			var model := _load_glb("res://models/characters/sef.glb")
-			_tint_character(model, String(sp["coat"]), ci * 7 + si)
-			model.scale = Vector3.ONE * float(sp["scale"])
+			# Load this crowd member's own bespoke GLB by sprite id (guard_1, child_1, ...);
+			# fall back to the tinted sef.glb only if that GLB has not been baked yet.
+			var sprite_id: String = String(sp.get("sprite", "sef"))
+			var sprite_path: String = "res://models/characters/%s.glb" % sprite_id
+			var bespoke: bool = sprite_id != "" and ResourceLoader.exists(sprite_path)
+			var model := _load_glb(sprite_path if bespoke else "res://models/characters/sef.glb")
+			var crowd_scale: float = float(sp["scale"])
+			if bespoke:
+				# Bespoke GLBs carry their own palette (and children are already ~0.68x),
+				# so skip the legacy coat tint and the extra child shrink.
+				if sprite_id.begins_with("child_"):
+					crowd_scale = 1.0
+			else:
+				_tint_character(model, String(sp["coat"]), ci * 7 + si)
+			model.scale = Vector3.ONE * crowd_scale
 			root.add_child(model)
 			var limbs: Dictionary = {}
 			_find_limbs(model, limbs)
@@ -186,7 +198,12 @@ func _animate_limbs(limbs: Dictionary, walk_amp: float, phase: float) -> void:
 	if limbs.has("ArmL"): (limbs["ArmL"] as Node3D).rotation.z = -swing * 0.72
 	if limbs.has("ArmR"): (limbs["ArmR"] as Node3D).rotation.z = swing * 0.72
 	if limbs.has("Pelvis"):
-		(limbs["Pelvis"] as Node3D).position.y = 0.68 + absf(sin(phase)) * walk_amp * 0.06
+		var pelvis := limbs["Pelvis"] as Node3D
+		# Bob around each model's own rest height (adults 0.68, kids ~0.46) instead of
+		# forcing 0.68, which would lift the shorter child GLBs off the floor.
+		if not pelvis.has_meta("rest_y"):
+			pelvis.set_meta("rest_y", pelvis.position.y)
+		pelvis.position.y = float(pelvis.get_meta("rest_y")) + absf(sin(phase)) * walk_amp * 0.06
 
 
 func get_hero_lantern_world_pos() -> Vector3:
