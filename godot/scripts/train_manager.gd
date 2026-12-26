@@ -375,12 +375,33 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 			door_r.position.z = GameData.DOOR_HALF_Z * 0.5
 			interior_grp.add_child(door_l)
 			interior_grp.add_child(door_r)
+			# Bulkhead lock indicator lamps (one each side of the gangway) — glow red/amber when sealed
+			var lock_mat := StandardMaterial3D.new()
+			lock_mat.albedo_color = Color(0.12, 0.10, 0.08)
+			lock_mat.emission_enabled = true
+			lock_mat.emission = Color("#ff3b2a")
+			lock_mat.emission_energy_multiplier = 0.0
+			var lock_lamps: Array[MeshInstance3D] = []
+			for lside in [-1.0, 1.0]:
+				var lamp := MeshInstance3D.new()
+				var lm := BoxMesh.new()
+				lm.size = Vector3(0.10, 0.16, 0.34)
+				lamp.mesh = lm
+				lamp.material_override = lock_mat
+				lamp.position = Vector3(GameData.CAR_LEN + lside * 0.10, dy + 1.62, 0.0)
+				lamp.layers = door_l.layers
+				interior_grp.add_child(lamp)
+				lock_lamps.append(lamp)
 			_doors.append({
 				"world_x": float(idx + 1) * GameData.CAR_LEN,
+				"junction": idx,
 				"floor": fl,
 				"left": door_l,
 				"right": door_r,
 				"open": 0.0,
+				"lock_mat": lock_mat,
+				"lock_lamps": lock_lamps,
+				"sealed_vis": false,
 			})
 
 	# Permanent Armored Openable Rear Door + Open-Air Observation Walkway on REAR (idx == 0)
@@ -1057,6 +1078,12 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		0.0,
 	]
 	var l_colors: Array[Color] = [act_col, act_col, act_col, act_col]
+	# Frost tint: interior lighting turns cool blue as a carriage drops below 0°C
+	var frost_act: float = clampf(-gs.get_carriage_temp(active_car) / 15.0, 0.0, 1.0) * 0.72
+	if frost_act > 0.0:
+		var frost_col := Color(0.55, 0.74, 1.0)
+		for fi in range(3):
+			l_colors[fi] = act_col.lerp(frost_col, frost_act)
 
 	if active_car == 0 and gs.started and gs.player_x < 5.5:
 		l_positions[3] = track.local_to_world(-0.45, act_fl_y + 2.55, 0.0)
@@ -1072,6 +1099,9 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		l_positions[3] = track.local_to_world(adj_x, act_fl_y + 2.42, 0.0)
 		l_ranges[3] = 13.0
 		l_colors[3] = Color("#ff6848") if float(adj_c["condition"]) < 38.0 else Color(String(adj_c["glow"]))
+		var frost_adj: float = clampf(-gs.get_carriage_temp(adj_ci) / 15.0, 0.0, 1.0) * 0.72
+		if frost_adj > 0.0:
+			l_colors[3] = (l_colors[3] as Color).lerp(Color(0.55, 0.74, 1.0), frost_adj)
 		l_energies[3] = ((0.64 + float(adj_c["power"]) * 0.18) * adj_flick * adj_tf) if int(adj_c["power"]) > 0 else 0.18
 
 	for i in range(_interior_lights.size()):
@@ -1157,10 +1187,21 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 	# Sliding gangway doors
 	for d in _doors:
 		var dist: float = absf(gs.player_x - float(d["world_x"]))
-		var want: float = 1.0 if (gs.started and int(d["floor"]) == gs.floor_idx and dist < 4.2) else 0.0
+		var sealed_d: bool = gs.started and gs.is_bulkhead_sealed(int(d.get("junction", -1)))
+		var want: float = 1.0 if (gs.started and not sealed_d and int(d["floor"]) == gs.floor_idx and dist < 4.2) else 0.0
 		var prev_op: float = float(d["open"])
+		if d.has("lock_mat"):
+			var lmat_d: StandardMaterial3D = d["lock_mat"]
+			if sealed_d:
+				lmat_d.emission = Color("#ff3b2a") if int(d["floor"]) == 0 else Color("#ff9a2e")
+				lmat_d.emission_energy_multiplier = 2.2 + 0.9 * sin(t * 4.0)
+				lmat_d.albedo_color = Color(0.55, 0.12, 0.08)
+			elif bool(d.get("sealed_vis", false)) or lmat_d.emission_energy_multiplier != 0.0:
+				lmat_d.emission_energy_multiplier = 0.0
+				lmat_d.albedo_color = Color(0.12, 0.10, 0.08)
+			d["sealed_vis"] = sealed_d
 		if absf(want - prev_op) > 0.002:
-			var op: float = lerpf(prev_op, want, 0.14)
+			var op: float = lerpf(prev_op, want, 0.22 if sealed_d else 0.14)
 			d["open"] = op
 			(d["left"] as MeshInstance3D).position.z = -GameData.DOOR_HALF_Z * 0.5 - op * 1.05
 			(d["right"] as MeshInstance3D).position.z = GameData.DOOR_HALF_Z * 0.5 + op * 1.05

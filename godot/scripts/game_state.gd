@@ -83,6 +83,17 @@ var active_log_id: String = ""
 var unlocked_logs: Dictionary = {}
 var rear_door_open: Array[bool] = [false, false]
 
+# Phase 1 survival: per-carriage thermal zones, sealable bulkheads, reactor overdrive
+var sealed_bulkheads: Array[bool] = [false, false, false, false, false, false, false, false, false]
+var overdrive_on: bool = false
+var core_stress: float = 0.0
+var scram_cd: float = 0.0
+var vent_cd: float = 0.0
+var bulkhead_hint_t: float = 0.0
+var _thermal_warn_cd: float = 0.0
+var _thermal_was_cold: bool = false
+var _seal_penalty_done: Dictionary = {}
+
 # Locomotive interactive state
 var headlight_mode: int = 0 # 0=STD, 1=HIGH, 2=AMBER FOG
 var loco_valve_spin_t: float = 0.0
@@ -170,6 +181,16 @@ func reset_state(start_immediately: bool) -> void:
 	turning = false
 	climb_active = false
 	rear_door_open = [false, false]
+	sealed_bulkheads = [false, false, false, false, false, false, false, false, false]
+	overdrive_on = false
+	core_stress = 0.0
+	scram_cd = 0.0
+	vent_cd = 0.0
+	bulkhead_hint_t = 0.0
+	_thermal_warn_cd = 0.0
+	_thermal_was_cold = false
+	_seal_penalty_done = {}
+	_init_carriage_temps()
 	chapter_idx = 0
 	phase = "intro"
 	flags = {}
@@ -325,6 +346,250 @@ func toggle_rear_door(fl: int) -> void:
 	state_changed.emit()
 
 
+# --- Phase 1 survival loop: thermal zones, bulkheads, reactor overdrive ---
+
+const START_TEMPS: Dictionary = {
+	"rear": 9.0, "security": 9.0, "residential": 14.0, "engineering": 12.0, "industrial": 12.0,
+	"water": 12.0, "agri": 14.0, "medical": 14.0, "exec": 18.0, "loco": 18.0,
+}
+
+
+func _init_carriage_temps() -> void:
+	for c in carriages:
+		c["temp"] = float(START_TEMPS.get(String(c["id"]), 12.0))
+
+
+func get_thermal_tier(temp: float) -> Dictionary:
+	if temp >= 16.0:
+		return {"name": "Comfortable", "label": "Comfortable", "color": "#f2c14e", "level": 0}
+	elif temp >= 6.0:
+		return {"name": "Livable", "label": "Livable", "color": "#a8d88a", "level": 1}
+	elif temp >= -4.0:
+		return {"name": "Chilly", "label": "Chilly", "color": "#9fd4e8", "level": 2}
+	elif temp >= -15.0:
+		return {"name": "Cold", "label": "Cold", "color": "#4f86d9", "level": 3}
+	return {"name": "Freezing", "label": "FREEZING", "color": "#7ff3ff", "level": 4}
+
+
+func get_carriage_temp(idx: int) -> float:
+	if idx < 0 or idx >= carriages.size():
+		return 12.0
+	return float(carriages[idx].get("temp", 12.0))
+
+
+func format_temp(temp: float) -> String:
+	var tier: Dictionary = get_thermal_tier(temp)
+	return "%d°C · %s" % [int(round(temp)), tier["label"]]
+
+
+func grid_capacity() -> int:
+	return 20 if overdrive_on else 16
+
+
+func is_bulkhead_sealed(j: int) -> bool:
+	return j >= 0 and j < sealed_bulkheads.size() and sealed_bulkheads[j]
+
+
+func nearest_bulkhead(max_dist: float = 2.2) -> int:
+	if player_x < 0.4:
+		return -1
+	var best: int = -1
+	var best_d: float = max_dist
+	for j in range(sealed_bulkheads.size()):
+		var jx: float = float(j + 1) * GameData.CAR_LEN
+		var d: float = absf(player_x - jx)
+		if d <= best_d:
+			best_d = d
+			best = j
+	return best
+
+
+func toggle_bulkhead(junction_idx: int) -> void:
+	if junction_idx < 0 or junction_idx >= sealed_bulkheads.size():
+		return
+	var a: Dictionary = carriages[junction_idx]
+	var b: Dictionary = carriages[junction_idx + 1]
+	sealed_bulkheads[junction_idx] = not sealed_bulkheads[junction_idx]
+	sfx_requested.emit("power")
+	if sealed_bulkheads[junction_idx]:
+		say("Bulkhead %s ↔ %s sealed — steel blast doors locked, heat stays put." % [a["short"], b["short"]])
+		# Sealing off a freezing populated carriage traps people in the cold
+		for side in [junction_idx, junction_idx + 1]:
+			var c: Dictionary = carriages[side]
+			var cid: String = String(c["id"])
+			if cid in ["rear", "residential"] and float(c.get("temp", 12.0)) < -4.0 and not bool(_seal_penalty_done.get(cid, false)) and not sandbox:
+				_seal_penalty_done[cid] = true
+				res["morale"] = clampf(float(res["morale"]) - 3.0, 0.0, 100.0)
+				var fk: String = "rear" if cid == "rear" else "commons"
+				factions[fk] = clampf(float(factions[fk]) - 4.0, 0.0, 100.0)
+				say("People are sealed inside the freezing %s — morale dips, and they won't forget it." % c["short"])
+	else:
+		say("Bulkhead %s ↔ %s opened — passage and heat flow restored." % [a["short"], b["short"]])
+	state_changed.emit()
+
+
+func unseal_path_to(car_idx: int) -> void:
+	var from_i: int = get_player_car_idx()
+	var lo: int = mini(from_i, car_idx)
+	var hi: int = maxi(from_i, car_idx)
+	var opened: int = 0
+	for j in range(lo, hi):
+		if j >= 0 and j < sealed_bulkheads.size() and sealed_bulkheads[j]:
+			sealed_bulkheads[j] = false
+			opened += 1
+	if opened > 0:
+		say("Crew unsealed %d bulkhead%s on the way to %s." % [opened, "" if opened == 1 else "s", carriages[car_idx]["short"]])
+		state_changed.emit()
+
+
+func toggle_overdrive() -> void:
+	if overdrive_on:
+		overdrive_on = false
+		sfx_requested.emit("steam")
+		say("Reactor Overdrive disengaged — core stress bleeding off.")
+	elif scram_cd > 0.0:
+		sfx_requested.emit("deny")
+		say("Reactor SCRAM lockout — overdrive unavailable for %ds." % int(ceil(scram_cd)))
+		return
+	else:
+		overdrive_on = true
+		sfx_requested.emit("horn")
+		say("REACTOR OVERDRIVE engaged — +4 grid capacity, +14°C train-wide. Watch core stress!")
+	state_changed.emit()
+
+
+func vent_reactor() -> void:
+	if vent_cd > 0.0:
+		sfx_requested.emit("deny")
+		say("Emergency steam vent recharging (%ds)." % int(ceil(vent_cd)))
+		return
+	if core_stress <= 0.5:
+		sfx_requested.emit("deny")
+		say("Core stress already at zero — nothing to vent.")
+		return
+	var before: float = core_stress
+	core_stress = maxf(0.0, core_stress - 25.0)
+	vent_cd = 8.0
+	loco_valve_spin_t = 2.6
+	sfx_requested.emit("steam")
+	say("Emergency steam vent blasted — core stress %d%% → %d%%." % [int(round(before)), int(round(core_stress))])
+	state_changed.emit()
+
+
+func _tick_reactor(dt: float) -> void:
+	scram_cd = maxf(0.0, scram_cd - dt)
+	vent_cd = maxf(0.0, vent_cd - dt)
+	bulkhead_hint_t = maxf(0.0, bulkhead_hint_t - dt)
+	var fast: bool = throttle_cur >= 1.3
+	if overdrive_on:
+		core_stress += (3.0 if fast else 4.5) * dt
+	else:
+		core_stress -= (6.5 if fast else 3.0) * dt
+	core_stress = clampf(core_stress, 0.0, 100.0)
+	if sandbox:
+		core_stress = minf(core_stress, 85.0)
+	elif core_stress >= 100.0:
+		overdrive_on = false
+		core_stress = 60.0
+		scram_cd = 15.0
+		var loco: Dictionary = get_car("loco")
+		loco["condition"] = clampf(float(loco["condition"]) - 12.0, 0.0, 100.0)
+		loco_valve_spin_t = 2.6
+		sfx_requested.emit("brownout")
+		say("[!] EMERGENCY SCRAM — core stress hit 100%%! Overdrive cut, Loco integrity -12%%, 15s lockout.")
+		state_changed.emit()
+
+
+func _carriage_target_temp(i: int) -> float:
+	var c: Dictionary = carriages[i]
+	var outside: float = float(weather_state.get("temp_c", -35))
+	var pw: int = int(c["power"])
+	var cond: float = float(c["condition"]) / 100.0
+	var base: float = 6.0 + float(pw) * 2.2 + (cond - 0.5) * 6.0 + float(i) * 0.45
+	base += 0.16 * (outside + 35.0)
+	base += (float(res.get("heat", 50.0)) - 50.0) * 0.05
+	# Insulation upgrades hold heat
+	var ups: Array = c["upgrades"]
+	if ups.size() > 0 and bool(ups[0]["bought"]) and String(c["id"]) in ["rear", "loco"]:
+		base += 3.0
+	# Kinetic bogie heat actuators — motion makes heat; the tail loses it first when slow/stopped
+	var spd: float = throttle_cur
+	var kinetic: float = 0.0
+	if i <= 3:
+		if spd < 0.08:
+			kinetic = -24.0
+		elif spd < 0.75:
+			kinetic = -7.0
+		else:
+			kinetic = 2.0 + 2.5 * clampf((spd - 1.0) / 0.65, 0.0, 1.0)
+	else:
+		if spd < 0.08:
+			kinetic = -3.5
+		elif spd < 0.75:
+			kinetic = -1.5
+		else:
+			kinetic = 1.5 + 1.5 * clampf((spd - 1.0) / 0.65, 0.0, 1.0)
+	if i >= 8:
+		base += 3.0 # direct reactor heat for Exec / Loco
+	base += kinetic
+	if overdrive_on:
+		base += 14.0
+	return base
+
+
+func _tick_thermal(dt: float) -> void:
+	var n: int = carriages.size()
+	if n == 0:
+		return
+	var k: float = 1.0 - exp(-dt * 0.10)
+	for i in range(n):
+		var cur: float = float(carriages[i].get("temp", 12.0))
+		carriages[i]["temp"] = cur + (_carriage_target_temp(i) - cur) * k
+	# Neighbour conduction through open gangways (sealed bulkheads block it completely)
+	var kc: float = minf(0.5, dt * 0.16)
+	var snap: Array[float] = []
+	for i in range(n):
+		snap.append(float(carriages[i]["temp"]))
+	for j in range(n - 1):
+		if is_bulkhead_sealed(j):
+			continue
+		var flow: float = (snap[j] - snap[j + 1]) * kc
+		carriages[j]["temp"] = float(carriages[j]["temp"]) - flow
+		carriages[j + 1]["temp"] = float(carriages[j + 1]["temp"]) + flow
+	if sandbox:
+		for i in range(n):
+			if float(carriages[i]["temp"]) < 10.0:
+				carriages[i]["temp"] = lerpf(float(carriages[i]["temp"]), 10.0, minf(1.0, dt * 0.8))
+				if float(carriages[i]["temp"]) < 4.0:
+					carriages[i]["temp"] = 4.0
+		return
+	# Consequences (normal mode only)
+	var cold_n: int = 0
+	var frz_n: int = 0
+	var worst_i: int = -1
+	for i in range(n):
+		var tv: float = float(carriages[i]["temp"])
+		if tv < -15.0:
+			frz_n += 1
+			if worst_i < 0 or tv < float(carriages[worst_i]["temp"]):
+				worst_i = i
+		elif tv < -4.0:
+			cold_n += 1
+			if worst_i < 0 or tv < float(carriages[worst_i]["temp"]):
+				worst_i = i
+	if cold_n + frz_n > 0:
+		health = clampf(health - dt * (0.035 * float(cold_n) + 0.09 * float(frz_n)), 0.0, 100.0)
+		res["morale"] = clampf(float(res["morale"]) - dt * (0.03 * float(cold_n) + 0.07 * float(frz_n)), 0.0, 100.0)
+		_thermal_warn_cd -= dt
+		if not _thermal_was_cold or _thermal_warn_cd <= 0.0:
+			_thermal_warn_cd = 45.0
+			var wc: Dictionary = carriages[worst_i]
+			say("[!] %s is %s — cold carriages are draining health and morale. Seal bulkheads, add power, or speed up." % [wc["short"], format_temp(float(wc["temp"]))])
+		_thermal_was_cold = true
+	else:
+		_thermal_was_cold = false
+
+
 func total_power() -> int:
 	var total: int = 0
 	for c in carriages:
@@ -333,7 +598,7 @@ func total_power() -> int:
 
 
 func is_brownout() -> bool:
-	return total_power() > 16 and not sandbox
+	return total_power() > grid_capacity() and not sandbox
 
 
 func get_crew_stats(car_id: String) -> Dictionary:
@@ -587,8 +852,9 @@ func interact_loco_object(obj_id: String) -> void:
 			say("Cryo-coolant flushed — reactor stabilized (+6% core, +4 heat).")
 		"breaker_panel":
 			var tp: int = total_power()
-			if tp > 16 and not sandbox:
-				var excess: int = tp - 16
+			var cap_b: int = grid_capacity()
+			if tp > cap_b and not sandbox:
+				var excess: int = tp - cap_b
 				for c in carriages:
 					if excess <= 0 or c["id"] == "loco" or int(c["power"]) <= 0:
 						continue
@@ -596,7 +862,7 @@ func interact_loco_object(obj_id: String) -> void:
 					c["power"] = int(c["power"]) - take
 					excess -= take
 				sfx_requested.emit("power")
-				say("Master Breakers tripped — shed excess load down to 16/16.")
+				say("Master Breakers tripped — shed excess load down to %d/%d." % [cap_b, cap_b])
 			else:
 				sfx_requested.emit("power")
 				say("Grid Master Breakers — load %d/16 nominal." % tp)
@@ -938,6 +1204,9 @@ func tick(dt: float) -> void:
 	if absf(throttle - throttle_cur) < 0.004:
 		throttle_cur = throttle
 	steam_t += dt * throttle_cur
+
+	_tick_reactor(dt)
+	_tick_thermal(dt)
 
 	# Stopped health drain in normal mode
 	if throttle == 0.0 and not sandbox:

@@ -101,10 +101,43 @@ func _rear_door_has_priority(nn: Dictionary) -> bool:
 	return _gs.player_x < 1.55 or absf(_gs.player_x) <= npc_d
 
 
+func _find_near_loco_control() -> String:
+	# Physical reactor controls in 10 · Loco (lower deck)
+	if not _gs.started or _gs.floor_idx != 0:
+		return ""
+	var loco_i: int = _gs.find_car_idx("loco")
+	var base_x: float = float(loco_i) * GameData.CAR_LEN
+	var best: String = ""
+	var best_d: float = 2.3
+	for entry in GameData.LOCO_INTERACTABLES:
+		var oid: String = String(entry["id"])
+		if oid != "reactor_overdrive" and oid != "coolant_valve":
+			continue
+		if int(entry["floor"]) != _gs.floor_idx:
+			continue
+		var d: float = Vector2(base_x + float(entry["stand_x"]) - _gs.player_x, float(entry["stand_z"]) - _gs.player_z).length()
+		if d < best_d:
+			best_d = d
+			best = oid
+	return best
+
+
 func _do_interact() -> void:
 	if not _gs.started or _gs.over_reason != "" or _gs.dialogue_npc_id != "" or _gs.active_log_id != "":
 		return
 	var nn: Dictionary = _find_near_npc()
+	if not _rear_door_has_priority(nn):
+		var loco_ctl: String = _find_near_loco_control()
+		if loco_ctl == "reactor_overdrive":
+			_gs.toggle_overdrive()
+			return
+		elif loco_ctl == "coolant_valve":
+			_gs.vent_reactor()
+			return
+		var bj: int = _gs.nearest_bulkhead(2.2)
+		if bj >= 0 and nn.is_empty():
+			_gs.toggle_bulkhead(bj)
+			return
 	if _rear_door_has_priority(nn):
 		_gs.toggle_rear_door(_gs.floor_idx)
 		return
@@ -207,10 +240,29 @@ func _process(delta: float) -> void:
 
 	var nn: Dictionary = _find_near_npc()
 	var rear_prio: bool = _rear_door_has_priority(nn)
-	var nl: Dictionary = _find_near_log() if (nn.is_empty() and not rear_prio) else {}
+	var loco_ctl: String = "" if rear_prio else _find_near_loco_control()
+	var bj: int = -1
+	if not rear_prio and loco_ctl == "" and nn.is_empty():
+		bj = _gs.nearest_bulkhead(2.2)
+	var nl: Dictionary = _find_near_log() if (nn.is_empty() and not rear_prio and loco_ctl == "" and bj < 0) else {}
+	var prompt_kind: String = ""
 	var anchor_w: Vector3
 	var vis_p: bool = false
-	if _gs.started and rear_prio:
+	if _gs.started and loco_ctl != "":
+		var loco_base: float = float(_gs.find_car_idx("loco")) * GameData.CAR_LEN
+		var lx_off: float = 9.0 if loco_ctl == "reactor_overdrive" else 12.2
+		var lz_off: float = 1.55 if loco_ctl == "reactor_overdrive" else -1.55
+		anchor_w = _track.local_to_world(loco_base + lx_off, GameData.deck_base_y(0) + 1.8, lz_off)
+		vis_p = not _player.camera.is_position_behind(anchor_w)
+		if loco_ctl == "reactor_overdrive":
+			prompt_kind = "overdrive_off" if _gs.overdrive_on else "overdrive_on"
+		else:
+			prompt_kind = "vent"
+	elif _gs.started and bj >= 0:
+		anchor_w = _track.local_to_world(float(bj + 1) * GameData.CAR_LEN, GameData.deck_base_y(_gs.floor_idx) + 1.7, 0.0)
+		vis_p = not _player.camera.is_position_behind(anchor_w)
+		prompt_kind = "bulkhead_open" if _gs.is_bulkhead_sealed(bj) else "bulkhead_seal"
+	elif _gs.started and rear_prio:
 		anchor_w = _track.local_to_world(0.0, GameData.deck_base_y(_gs.floor_idx) + 1.62, 0.0)
 		vis_p = not _player.camera.is_position_behind(anchor_w)
 	elif _gs.started and not nn.is_empty():
@@ -224,4 +276,4 @@ func _process(delta: float) -> void:
 		anchor_w = _track.local_to_world(_gs.player_x, GameData.deck_base_y(_gs.floor_idx) + 2.05, _gs.player_z)
 		vis_p = false
 	var sp: Vector2 = _player.camera.unproject_position(anchor_w) if vis_p else Vector2.ZERO
-	_ui.update_ui(dt, t, nn, nl, sp, vis_p, rear_prio)
+	_ui.update_ui(dt, t, nn, nl, sp, vis_p, rear_prio, prompt_kind)

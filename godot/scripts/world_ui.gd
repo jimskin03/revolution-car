@@ -81,6 +81,19 @@ var _flash_timer: float = 0.0
 var _prompt_btn: Button
 var _car_bar_btns: Array[Button] = []
 var _car_bar_bars: Array[ColorRect] = []
+var _car_bar_thermal: Array[ColorRect] = []
+
+# Phase 1 survival HUD
+var _thermal_panel: PanelContainer
+var _thermal_lbl: Label
+var _overdrive_btn: Button
+var _stress_panel: PanelContainer
+var _stress_lbl: Label
+var _stress_bar: ColorRect
+var _cold_badge: PanelContainer
+var _cold_lbl: Label
+var _bulk_hint: PanelContainer
+var _bulk_hint_lbl: Label
 
 # Right Command Drawer
 var _drawer_open: bool = false
@@ -454,6 +467,48 @@ func _build_hud() -> void:
 	_cmd_btn.pressed.connect(func(): toggle_drawer("car"))
 	row2.add_child(_cmd_btn)
 
+	# Current carriage temperature + tier
+	_thermal_panel = PanelContainer.new()
+	_thermal_panel.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), Color(1, 1, 1, 0.15), 1, 10, 6, 2))
+	_thermal_lbl = _mk_lbl("14°C · Livable", 10, C_PAPER)
+	_thermal_panel.add_child(_thermal_lbl)
+	_thermal_panel.tooltip_text = "Temperature of the carriage you are in"
+	row2.add_child(_thermal_panel)
+
+	# Reactor Overdrive toggle + core stress bar
+	_overdrive_btn = _mk_btn("OVERDRIVE", Color(1, 1, 1, 0.18), Color(0, 0, 0, 0.5), 10)
+	_overdrive_btn.name = "HudOverdriveBtn"
+	_overdrive_btn.tooltip_text = "Reactor Overdrive: +4 grid capacity, +14°C train-wide, builds core stress"
+	_overdrive_btn.pressed.connect(func(): _gs.toggle_overdrive())
+	row2.add_child(_overdrive_btn)
+
+	_stress_panel = PanelContainer.new()
+	_stress_panel.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), Color(1, 1, 1, 0.15), 1, 10, 6, 2))
+	_stress_panel.custom_minimum_size = Vector2(86, 0)
+	var stv := VBoxContainer.new()
+	stv.add_theme_constant_override("separation", 1)
+	_stress_lbl = _mk_lbl("CORE 0%", 9, C_MUTED)
+	stv.add_child(_stress_lbl)
+	var st_track := Control.new()
+	st_track.custom_minimum_size = Vector2(74, 4)
+	var st_bg := ColorRect.new()
+	st_bg.color = Color(1, 1, 1, 0.12)
+	st_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	st_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	st_track.add_child(st_bg)
+	_stress_bar = ColorRect.new()
+	_stress_bar.color = C_GREEN
+	_stress_bar.anchor_top = 0.0
+	_stress_bar.anchor_bottom = 1.0
+	_stress_bar.anchor_left = 0.0
+	_stress_bar.anchor_right = 0.0
+	_stress_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	st_track.add_child(_stress_bar)
+	stv.add_child(st_track)
+	_stress_panel.add_child(stv)
+	_stress_panel.tooltip_text = "Reactor core stress — 100% triggers an emergency SCRAM"
+	row2.add_child(_stress_panel)
+
 	# Objective chip
 	_obj_btn = _mk_btn("0/4 · Objective", Color(0.88, 0.60, 0.18, 0.45), Color(0, 0, 0, 0.56), 10)
 	_obj_btn.pressed.connect(func(): toggle_drawer("story"))
@@ -493,6 +548,22 @@ func _build_hud() -> void:
 	_stop_badge.add_child(_stop_lbl)
 	_stop_badge.visible = false
 	top_vb.add_child(_stop_badge)
+
+	_cold_badge = PanelContainer.new()
+	_cold_badge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_cold_badge.add_theme_stylebox_override("panel", _style(Color(0.03, 0.08, 0.18, 0.88), Color("#4f86d9"), 1, 5, 10, 4))
+	_cold_lbl = _mk_lbl("", 10, Color("#bfe6ff"))
+	_cold_badge.add_child(_cold_lbl)
+	_cold_badge.visible = false
+	top_vb.add_child(_cold_badge)
+
+	_bulk_hint = PanelContainer.new()
+	_bulk_hint.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_bulk_hint.add_theme_stylebox_override("panel", _style(Color(0.18, 0.05, 0.04, 0.88), C_RED, 1, 5, 10, 4))
+	_bulk_hint_lbl = _mk_lbl("Bulkhead sealed — press [E] to unseal", 10, Color("#ffb3a8"))
+	_bulk_hint.add_child(_bulk_hint_lbl)
+	_bulk_hint.visible = false
+	top_vb.add_child(_bulk_hint)
 
 	_flash_panel = PanelContainer.new()
 	_flash_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -537,6 +608,15 @@ func _build_hud() -> void:
 		bar.color = C_GREEN
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cb.add_child(bar)
+		var tbar := ColorRect.new()
+		tbar.anchor_left = 0.08
+		tbar.anchor_right = 0.92
+		tbar.anchor_top = 0.06
+		tbar.anchor_bottom = 0.14
+		tbar.color = Color("#f2c14e")
+		tbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cb.add_child(tbar)
+		_car_bar_thermal.append(tbar)
 		cbh.add_child(cb)
 		_car_bar_btns.append(cb)
 		_car_bar_bars.append(bar)
@@ -629,9 +709,33 @@ func _populate_car_tab() -> void:
 	var cs: Dictionary = _gs.get_crew_stats(c["id"])
 	_drawer_body.add_child(_mk_lbl(String(c["name"]), 18, C_PAPER))
 	_drawer_body.add_child(_mk_lbl("%d pop · cond %d%% · %d crew · power %d/3" % [int(c["pop"]), int(round(c["condition"])), int(cs["assigned"]), int(c["power"])], 11, C_MUTED))
+	var ctemp: float = _gs.get_carriage_temp(ci)
+	var ctier: Dictionary = _gs.get_thermal_tier(ctemp)
+	_drawer_body.add_child(_mk_lbl("Temperature: %s" % _gs.format_temp(ctemp), 12, Color(String(ctier["color"]))))
 	var d := _mk_lbl(String(c["desc"]), 11, Color("#c8cfd4"))
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_drawer_body.add_child(d)
+
+	# Bulkhead controls for the gangways at either end of this carriage
+	_drawer_body.add_child(_mk_lbl("BULKHEAD DOORS", 10, C_MUTED))
+	for bj in [ci - 1, ci]:
+		if bj < 0 or bj >= _gs.sealed_bulkheads.size():
+			continue
+		var sealed_b: bool = _gs.is_bulkhead_sealed(bj)
+		var j_idx: int = bj
+		var bb := _mk_btn("%s ↔ %s · %s" % [_gs.carriages[bj]["short"], _gs.carriages[bj + 1]["short"], "SEALED — Open" if sealed_b else "OPEN — Seal"], C_RED if sealed_b else C_LINE, Color(0.18, 0.05, 0.04, 0.6) if sealed_b else Color(0, 0, 0, 0.4), 10)
+		bb.pressed.connect(func(): _gs.toggle_bulkhead(j_idx); _dirty_drawer = true; _rebuild_drawer_content())
+		_drawer_body.add_child(bb)
+
+	# Reactor overdrive controls
+	var od := _mk_btn("OVERDRIVE: %s%s" % ["ON" if _gs.overdrive_on else "OFF", (" · SCRAM %ds" % int(ceil(_gs.scram_cd))) if _gs.scram_cd > 0.0 else ""], C_RED if _gs.overdrive_on else C_AMBER, Color(0.22, 0.05, 0.04, 0.7) if _gs.overdrive_on else Color(0, 0, 0, 0.45), 11)
+	od.pressed.connect(func(): _gs.toggle_overdrive(); _dirty_drawer = true; _rebuild_drawer_content())
+	_drawer_body.add_child(od)
+	_drawer_body.add_child(_mk_lbl("Core stress %d%%%s · Grid %d/%d" % [int(round(_gs.core_stress)), " (sandbox cap 85%)" if _gs.sandbox else "", _gs.total_power(), _gs.grid_capacity()], 10, C_RED if _gs.core_stress >= 80.0 else C_MUTED))
+	if c["id"] == "loco":
+		var vb2 := _mk_btn("EMERGENCY STEAM VENT (-25% stress)%s" % ((" · %ds" % int(ceil(_gs.vent_cd))) if _gs.vent_cd > 0.0 else ""), C_LINE, Color(0, 0, 0, 0.45), 10)
+		vb2.pressed.connect(func(): _gs.vent_reactor(); _dirty_drawer = true; _rebuild_drawer_content())
+		_drawer_body.add_child(vb2)
 
 	var a: Dictionary = c["action"]
 	var ab := _mk_btn("ACTION: %s" % a["label"], C_AMBER, Color("#1f160a"), 11)
@@ -643,7 +747,7 @@ func _populate_car_tab() -> void:
 	_drawer_body.add_child(rb)
 
 	var p_row := HBoxContainer.new()
-	p_row.add_child(_mk_lbl("Grid Power (%d/16 total):" % _gs.total_power(), 11, C_AMBER if _gs.is_brownout() else C_PAPER))
+	p_row.add_child(_mk_lbl("Grid Power (%d/%d total):" % [_gs.total_power(), _gs.grid_capacity()], 11, C_AMBER if _gs.is_brownout() else C_PAPER))
 	var pm := _mk_btn("−", C_LINE, Color(0, 0, 0, 0.5), 11)
 	pm.pressed.connect(func(): _gs.set_power(ci, -1))
 	var pp := _mk_btn("+", C_LINE, Color(0, 0, 0, 0.5), 11)
@@ -1149,7 +1253,7 @@ func _fmt_clock(sec: float) -> String:
 	return "%d:%02d" % [s / 60, s % 60]
 
 
-func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool, near_rear_door: bool = false) -> void:
+func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool, near_rear_door: bool = false, prompt_kind: String = "") -> void:
 	if _flash_timer > 0.0:
 		_flash_timer -= dt
 		if _flash_timer <= 0.0:
@@ -1190,7 +1294,17 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 	# Floating prompt button
 	if prompt_visible and _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == "" and _player.camera_mode != "fulltrain":
 		_prompt_btn.visible = true
-		if near_rear_door:
+		if prompt_kind == "bulkhead_seal":
+			_prompt_btn.text = "[E] Seal Bulkhead"
+		elif prompt_kind == "bulkhead_open":
+			_prompt_btn.text = "[E] Open Bulkhead"
+		elif prompt_kind == "overdrive_on":
+			_prompt_btn.text = "[E] Engage Reactor Overdrive"
+		elif prompt_kind == "overdrive_off":
+			_prompt_btn.text = "[E] Disengage Reactor Overdrive"
+		elif prompt_kind == "vent":
+			_prompt_btn.text = "[E] Emergency Steam Vent (-25% stress)"
+		elif near_rear_door:
 			_prompt_btn.text = "[E] Close Rear Door" if _gs.is_rear_door_open(_gs.floor_idx) else "[E] Open Rear Door"
 		elif not near_npc.is_empty():
 			_prompt_btn.text = "[E] Talk · %s" % String(near_npc["name"]).split(" ")[0]
@@ -1287,6 +1401,8 @@ func refresh_hud() -> void:
 	if _stop_badge.visible:
 		_stop_lbl.text = ("STOPPED · SAFE · AUTO %s" % _fmt_clock(_gs.stop_left)) if _gs.sandbox else ("FREEZING -10%%/m · HP %d · AUTO %s" % [int(round(_gs.health)), _fmt_clock(_gs.stop_left)])
 
+	_refresh_survival_hud(float(Time.get_ticks_msec()) / 1000.0)
+
 	var cur_car: int = _gs.get_player_car_idx()
 	for i in range(_car_bar_btns.size()):
 		var c: Dictionary = _gs.carriages[i]
@@ -1295,6 +1411,13 @@ func refresh_hud() -> void:
 		b.add_theme_stylebox_override("normal", _style(Color("#241b0e") if sel else Color(0, 0, 0, 0.62), C_AMBER if sel else Color(1, 1, 1, 0.14), 1, 5, 4, 2))
 		var cond: float = float(c["condition"])
 		_car_bar_bars[i].color = C_GREEN if cond > 55.0 else (C_AMBER if cond > 30.0 else C_RED)
+		if i < _car_bar_thermal.size():
+			var tier_i: Dictionary = _gs.get_thermal_tier(_gs.get_carriage_temp(i))
+			var tcol := Color(String(tier_i["color"]))
+			if int(tier_i["level"]) == 4:
+				tcol = Color("#7ff3ff").lerp(C_RED, 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) / 1000.0 * 6.0))
+			_car_bar_thermal[i].color = tcol
+			b.tooltip_text = "%s · %s" % [c["name"], _gs.format_temp(_gs.get_carriage_temp(i))]
 		_car_bar_bars[i].anchor_right = 0.08 + 0.84 * clampf(cond / 100.0, 0.0, 1.0)
 
 	if _drawer_open and _dirty_drawer:
@@ -1307,3 +1430,45 @@ func refresh_hud() -> void:
 		_over_title.text = _gs.ending_title if _gs.ending_title != "" else "The Broken Meridian"
 		_over_body.text = ("After %d days and %.0f km, %d people arrive at a future you chose." % [_gs.day, _gs.distance, int(round(_gs.pop))]) if _gs.ending_title != "" else _gs.over_reason
 		_over_stats.text = "%.1f km · %d survivors · Day %d" % [_gs.distance, int(round(_gs.pop)), _gs.day]
+
+
+func _refresh_survival_hud(t: float) -> void:
+	if _thermal_lbl == null:
+		return
+	var ci: int = _gs.get_player_car_idx()
+	var tv: float = _gs.get_carriage_temp(ci)
+	var tier: Dictionary = _gs.get_thermal_tier(tv)
+	var tcol := Color(String(tier["color"]))
+	if int(tier["level"]) == 4:
+		tcol = Color("#7ff3ff").lerp(C_RED, 0.5 + 0.5 * sin(t * 6.0))
+	_thermal_lbl.text = "%s · %s" % [_gs.carriages[ci]["short"], _gs.format_temp(tv)]
+	_thermal_lbl.add_theme_color_override("font_color", tcol)
+	_thermal_panel.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), tcol if int(tier["level"]) >= 3 else Color(1, 1, 1, 0.15), 1, 10, 6, 2))
+
+	var od_on: bool = _gs.overdrive_on
+	var lock: bool = _gs.scram_cd > 0.0 and not od_on
+	_overdrive_btn.text = ("OVERDRIVE ON" if od_on else ("SCRAM %ds" % int(ceil(_gs.scram_cd)))) if (od_on or lock) else "OVERDRIVE"
+	_overdrive_btn.add_theme_stylebox_override("normal", _style(Color(0.42, 0.08, 0.05, 0.85) if od_on else Color(0, 0, 0, 0.5), C_RED if od_on else (C_AMBER if not lock else C_LINE), 1, 6, 8, 4))
+	_overdrive_btn.add_theme_color_override("font_color", Color.WHITE if od_on else C_AMBER2)
+
+	var st: float = clampf(_gs.core_stress, 0.0, 100.0)
+	_stress_lbl.text = "CORE %d%%" % int(round(st))
+	_stress_bar.anchor_right = st / 100.0
+	var scol: Color = C_GREEN if st < 55.0 else (C_AMBER if st < 80.0 else C_RED)
+	_stress_bar.color = scol
+	_stress_lbl.add_theme_color_override("font_color", scol if st >= 55.0 else C_MUTED)
+
+	var cold_names: Array[String] = []
+	var any_frz: bool = false
+	for i in range(_gs.carriages.size()):
+		var ctv: float = _gs.get_carriage_temp(i)
+		if ctv < -4.0:
+			cold_names.append("%s %d°C" % [_gs.carriages[i]["short"], int(round(ctv))])
+			if ctv < -15.0:
+				any_frz = true
+	_cold_badge.visible = (not cold_names.is_empty()) and _gs.over_reason == "" and not _gs.sandbox
+	if _cold_badge.visible:
+		_cold_lbl.text = "%s %s" % ["[!] FREEZING:" if any_frz else "[!] COLD:", " · ".join(cold_names)]
+		_cold_badge.add_theme_stylebox_override("panel", _style(Color(0.03, 0.08, 0.18, 0.88), C_RED if any_frz else Color("#4f86d9"), 1, 5, 10, 4))
+
+	_bulk_hint.visible = _gs.bulkhead_hint_t > 0.0 and _gs.over_reason == ""

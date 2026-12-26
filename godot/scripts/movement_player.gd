@@ -97,8 +97,28 @@ func zoom_by(dir: float) -> void:
 			camera_mode_changed.emit("follow")
 
 
+const BULKHEAD_GAP: float = 0.62
+
+
+func _sealed_block(gs: GameState, prev_x: float, new_x: float) -> float:
+	# Clamp movement just short of any sealed inter-carriage bulkhead
+	var x: float = new_x
+	for j in range(gs.sealed_bulkheads.size()):
+		if not gs.sealed_bulkheads[j]:
+			continue
+		var jx: float = float(j + 1) * GameData.CAR_LEN
+		if prev_x <= jx - BULKHEAD_GAP * 0.5 and x > jx - BULKHEAD_GAP:
+			x = jx - BULKHEAD_GAP
+			gs.bulkhead_hint_t = 1.6
+		elif prev_x >= jx + BULKHEAD_GAP * 0.5 and x < jx + BULKHEAD_GAP:
+			x = jx + BULKHEAD_GAP
+			gs.bulkhead_hint_t = 1.6
+	return x
+
+
 func jump_to_carriage(gs: GameState, car_idx: int) -> void:
 	var ci: int = clampi(car_idx, 0, gs.carriages.size() - 1)
+	gs.unseal_path_to(ci)
 	var target_x: float = (float(ci) + 0.5) * GameData.CAR_LEN
 	if absf(gs.player_x - target_x) < 1.2:
 		_auto_walk_active = false
@@ -210,9 +230,15 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 				var step_x: float = signf(dx) * minf(absf(dx), 8.4 * dt)
 				var door_open_aw: bool = gs.is_rear_door_open(gs.floor_idx)
 				var min_aw_x: float = -2.12 if (door_open_aw or gs.player_x < 0.35) else 0.68
-				gs.player_x = clampf(gs.player_x + step_x, min_aw_x, GameData.TRAIN_TOTAL_LEN - 3.6)
-				gs.walking = true
-				gs.sprinting = true
+				var prev_aw_x: float = gs.player_x
+				gs.player_x = _sealed_block(gs, prev_aw_x, clampf(gs.player_x + step_x, min_aw_x, GameData.TRAIN_TOTAL_LEN - 3.6))
+				if absf(gs.player_x - prev_aw_x) < 0.0001 and absf(dx) > 0.45:
+					_auto_walk_active = false
+					gs.walking = false
+					gs.sprinting = false
+				else:
+					gs.walking = true
+					gs.sprinting = true
 				gs.turning = false
 		else:
 			var vx: float = 0.0
@@ -259,7 +285,7 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 					var loc_x: float = fposmod(wx, GameData.CAR_LEN)
 					if wx > 3.0 and (loc_x < 0.75 or loc_x > GameData.CAR_LEN - 0.75):
 						wz = clampf(wz, -(GameData.DOOR_HALF_Z - 0.14), GameData.DOOR_HALF_Z - 0.14)
-				gs.player_x = wx
+				gs.player_x = _sealed_block(gs, gs.player_x, wx)
 				gs.player_z = wz
 
 	# Update Camera
