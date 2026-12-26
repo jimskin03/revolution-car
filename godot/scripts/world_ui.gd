@@ -142,6 +142,11 @@ var _dlg_text: Label
 var _dlg_listen_btn: Button
 var _dlg_help_btn: Button
 var _dlg_tech_btn: Button
+var _dlg_triage_btn: Button
+var _sick_panel: PanelContainer
+var _sick_lbl: Label
+var _carry_panel: PanelContainer
+var _carry_lbl: Label
 var _dlg_open_log_btn: Button
 var _dlg_role_opt: OptionButton
 
@@ -533,6 +538,23 @@ func _build_hud() -> void:
 	_stress_panel.add_child(stv)
 	_stress_panel.tooltip_text = "Reactor core stress — 100% triggers an emergency SCRAM"
 	row2.add_child(_stress_panel)
+
+	# Sickness readout (shown beside MED when anyone is sick)
+	_sick_panel = PanelContainer.new()
+	_sick_panel.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), Color(1, 1, 1, 0.15), 1, 10, 6, 2))
+	_sick_lbl = _mk_lbl("SICK 0", 10, C_PAPER)
+	_sick_panel.add_child(_sick_lbl)
+	_sick_panel.tooltip_text = "Sick + gravely ill patients vs beds in 08 · MED"
+	_sick_panel.visible = false
+	row2.add_child(_sick_panel)
+
+	# Carrying badge
+	_carry_panel = PanelContainer.new()
+	_carry_panel.add_theme_stylebox_override("panel", _style(Color(0.03, 0.20, 0.14, 0.85), C_EMERALD, 1, 10, 8, 2))
+	_carry_lbl = _mk_lbl("CARRYING: HERB CRATE → MED", 10, C_EMERALD)
+	_carry_panel.add_child(_carry_lbl)
+	_carry_panel.visible = false
+	row2.add_child(_carry_panel)
 
 	# Objective chip
 	_obj_btn = _mk_btn("0/4 · Objective", Color(0.88, 0.60, 0.18, 0.45), Color(0, 0, 0, 0.56), 10)
@@ -1050,6 +1072,14 @@ func _build_dialogue_modal() -> void:
 	_dlg_open_log_btn.visible = false
 	vb.add_child(_dlg_open_log_btn)
 
+	_dlg_triage_btn = _mk_btn("Cycle triage policy", C_EMERALD, Color(0.04, 0.16, 0.12, 0.72), 12)
+	_dlg_triage_btn.pressed.connect(func():
+		_gs.cycle_triage_policy()
+		_dlg_triage_btn.text = "Triage: %s (Cycle)" % _gs.triage_label()
+	)
+	_dlg_triage_btn.visible = false
+	vb.add_child(_dlg_triage_btn)
+
 	_dlg_help_btn = _mk_btn("Help", C_LINE, Color(0, 0, 0, 0.45), 12)
 	_dlg_help_btn.pressed.connect(_on_dlg_help)
 	vb.add_child(_dlg_help_btn)
@@ -1093,6 +1123,9 @@ func open_dialogue(npc_id: String) -> void:
 	_dlg_text.text = "\"%s\"" % n["voice"]
 	_dlg_listen_btn.disabled = (int(n["listened_ch"]) == _gs.chapter_idx)
 	_dlg_help_btn.text = String(n["help_label"])
+	if _dlg_triage_btn != null:
+		_dlg_triage_btn.visible = npc_id == "amara"
+		_dlg_triage_btn.text = "Triage: %s (Cycle)" % _gs.triage_label()
 	_dlg_help_btn.disabled = (int(n["helped_ch"]) == _gs.chapter_idx or not _gs.can_afford(n["help_cost"]))
 
 	var has_tech: bool = n.has("tech_log_id") and n.has("tech_btn")
@@ -1371,6 +1404,22 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 			_prompt_btn.text = "[E] Disengage Reactor Overdrive"
 		elif prompt_kind == "vent":
 			_prompt_btn.text = "Hold [E] Spin Steam Vent (-25% stress)"
+		elif prompt_kind == "med_herb":
+			if _gs.carrying_crate != "":
+				_prompt_btn.text = "[E] Already Carrying a Crate"
+			elif _gs.herb_crate_ready:
+				_prompt_btn.text = "[E] Pick Up Herb Crate"
+			elif int(_gs.get_car("agri")["power"]) <= 0:
+				_prompt_btn.text = "Herbs regrowing... (AGRI unpowered)"
+			else:
+				_prompt_btn.text = "Herbs regrowing... %ds" % int(ceil(_gs.herb_crate_cd))
+		elif prompt_kind == "med_locker":
+			if _gs.carrying_crate == "herb_crate":
+				_prompt_btn.text = "[E] Deliver Herb Crate (+12 MED, Treat Ward)"
+			else:
+				_prompt_btn.text = "[E] Supply Locker · Bring a Herb Crate from 07 · AGRI"
+		elif prompt_kind == "med_triage":
+			_prompt_btn.text = "[E] Triage: %s (Cycle)" % _gs.triage_label()
 		elif near_rear_door:
 			_prompt_btn.text = "[E] Close Rear Door" if _gs.is_rear_door_open(_gs.floor_idx) else "[E] Open Rear Door"
 		elif not near_npc.is_empty():
@@ -1444,6 +1493,22 @@ func refresh_hud() -> void:
 		(_res_panels[rk] as PanelContainer).add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), C_RED if danger else Color(1, 1, 1, 0.15), 1, 10, 6, 2))
 
 	_health_lbl.text = "HP %d" % int(round(_gs.health))
+	if _sick_panel != null:
+		var pts: int = _gs.sick + _gs.gravely_ill
+		_sick_panel.visible = pts > 0
+		if pts > 0:
+			var beds_h: int = _gs.get_med_beds()
+			var full: bool = pts > beds_h
+			if full:
+				_sick_lbl.text = "WARD FULL! %d/%d" % [pts, beds_h]
+			elif _gs.gravely_ill > 0:
+				_sick_lbl.text = "SICK %d · GRAVE %d" % [_gs.sick, _gs.gravely_ill]
+			else:
+				_sick_lbl.text = "SICK %d" % _gs.sick
+			_sick_lbl.add_theme_color_override("font_color", C_RED if (full or _gs.gravely_ill > 0) else C_AMBER)
+			_sick_panel.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), C_RED if full else C_AMBER, 1, 10, 6, 2))
+	if _carry_panel != null:
+		_carry_panel.visible = _gs.carrying_crate == "herb_crate"
 	_health_lbl.add_theme_color_override("font_color", C_RED if _gs.health < 25.0 else (C_AMBER if _gs.health < 60.0 else C_PAPER))
 
 	var ci_ch: int = mini(_gs.chapter_idx, GameData.CHAPTERS.size() - 1)

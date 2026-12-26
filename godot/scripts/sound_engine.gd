@@ -217,6 +217,9 @@ func _ensure_web_audio() -> void:
           else if (name === 'bulkheadOpen') { burst(0.45, 0.10, 2400, 0.5); tone('triangle', 150, 90, 0.22, 0.09); burst(0.12, 0.12, 700, 1.4); }
           else if (name === 'ventRoar') { burst(1.25, 0.22, 1900, 0.45); tone('sawtooth', 70, 42, 0.9, 0.06); }
           else if (name === 'radiatorHiss') { burst(0.9, 0.12, 3200, 0.4); tone('sine', 220, 180, 0.5, 0.03); }
+          else if (name === 'cratePickup') { burst(0.14, 0.10, 900, 1.2); tone('triangle', 330, 494, 0.14, 0.055); }
+          else if (name === 'crateDeliver') { tone('sine', 659.25, 659.25, 0.16, 0.055); tone('sine', 987.77, 1318.5, 0.30, 0.045); burst(0.10, 0.08, 2400, 1.0); }
+          else if (name === 'triageSwitch') { tone('triangle', 740, 740, 0.05, 0.045); tone('sine', 1108.7, 1108.7, 0.09, 0.035); }
           else if (name === 'weldHit') { burst(0.18, 0.16, 4200, 1.2); tone('triangle', 1400, 700, 0.08, 0.05); }
           else if (name === 'weldMiss') { burst(0.10, 0.08, 1800, 1.5); tone('sawtooth', 240, 150, 0.12, 0.04); }
           else if (name === 'weldDone') { burst(0.22, 0.16, 3800, 1.2); tone('triangle', 210, 140, 0.15, 0.08); tone('sine', 523, 784, 0.22, 0.05); }
@@ -409,6 +412,16 @@ func play(sfx_name: String) -> void:
 			_add_tone_voice(70.0, 42.0, 0.9, 0.06, "saw")
 		"radiatorHiss":
 			_add_noise_voice(0.9, 0.12)
+		"cratePickup":
+			_add_noise_voice(0.14, 0.10)
+			_add_tone_voice(330.0, 494.0, 0.14, 0.06, "tri")
+		"crateDeliver":
+			_add_tone_voice(659.25, 659.25, 0.16, 0.06, "sine")
+			_add_tone_voice(987.77, 1318.5, 0.30, 0.05, "sine")
+			_add_noise_voice(0.10, 0.08)
+		"triageSwitch":
+			_add_tone_voice(740.0, 740.0, 0.05, 0.05, "tri")
+			_add_tone_voice(1108.7, 1108.7, 0.09, 0.04, "sine")
 		"weldHit":
 			_add_noise_voice(0.18, 0.16)
 			_add_tone_voice(1400.0, 700.0, 0.08, 0.05, "tri")

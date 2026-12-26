@@ -120,6 +120,19 @@ var repair_flash_t: float = 0.0
 var repair_flash_ok: bool = false
 var repair_misses: int = 0
 
+# Medical sickness & triage (Phase 2)
+var sick: int = 0
+var gravely_ill: int = 0
+var triage_policy: String = "treat_all"
+var carrying_crate: String = "" # "" | "herb_crate"
+var herb_crate_ready: bool = true
+var herb_crate_cd: float = 0.0
+var med_ward_pulse_t: float = 0.0
+var _sick_onset_acc: float = 0.0
+var _sick_treat_acc: float = 0.0
+var _sick_esc_acc: float = 0.0
+var _med_warn_cd: float = 0.0
+
 # Locomotive interactive state
 var headlight_mode: int = 0 # 0=STD, 1=HIGH, 2=AMBER FOG
 var loco_valve_spin_t: float = 0.0
@@ -230,6 +243,17 @@ func reset_state(start_immediately: bool) -> void:
 	_prev_turb_sev = "none"
 	repair_active = false
 	repair_hazard_id = -1
+	sick = 0
+	gravely_ill = 0
+	triage_policy = "treat_all"
+	carrying_crate = ""
+	herb_crate_ready = true
+	herb_crate_cd = 0.0
+	med_ward_pulse_t = 0.0
+	_sick_onset_acc = 0.0
+	_sick_treat_acc = 0.0
+	_sick_esc_acc = 0.0
+	_med_warn_cd = 0.0
 	_init_carriage_temps()
 	chapter_idx = 0
 	phase = "intro"
@@ -1256,6 +1280,7 @@ func tick(dt: float) -> void:
 	_tick_reactor(dt)
 	_tick_interactive(dt)
 	_tick_thermal(dt)
+	_tick_medical_sickness(dt)
 
 	# Stopped health drain in normal mode
 	if throttle == 0.0 and not sandbox:
@@ -1272,7 +1297,7 @@ func tick(dt: float) -> void:
 		var c: Dictionary = get_car(car_id)
 		var pw: int = int(c["power"])
 		var pm: float = 0.15 if pw == 0 else (0.6 if pw == 1 else (1.0 if pw == 2 else 1.35))
-		return pm * (0.35 + float(c["condition"]) / 130.0) * (0.65 if brownout_now else 1.0) * labour_mult * float(get_crew_stats(car_id)["mult"])
+		return pm * (0.35 + float(c["condition"]) / 130.0) * (0.65 if brownout_now else 1.0) * labour_mult * float(get_crew_stats(car_id)["mult"]) * sickness_work_penalty(car_id)
 	var up = func(car_id: String, idx: int) -> float:
 		var c: Dictionary = get_car(car_id)
 		return 1.0 if (bool(c["upgrades"][idx]["bought"]) and int(c["power"]) > 0) else 0.0
@@ -1811,7 +1836,7 @@ func _tick_interactive(dt: float) -> void:
 		if find_hazard(repair_hazard_id).is_empty():
 			cancel_repair()
 		else:
-			var spd: float = 0.85 if repair_helper else 1.15
+			var spd: float = (0.85 if repair_helper else 1.15) * sickness_repair_mult()
 			repair_needle += repair_dir * spd * dt
 			if repair_needle >= 1.0:
 				repair_needle = 1.0
@@ -1852,3 +1877,291 @@ func _tick_interactive(dt: float) -> void:
 				spawn_hazard("rear" if randf() < 0.5 else "security")
 			else:
 				spawn_hazard("")
+
+
+# --- Medical Sickness & Triage (Phase 2) -------------------------------------
+const TRIAGE_POLICIES: Array[String] = ["treat_all", "workers_first", "ration_meds"]
+const TRIAGE_LABELS: Dictionary = {"treat_all": "Treat All", "workers_first": "Essential Crew First", "ration_meds": "Ration Medicine"}
+const HERB_TABLE_LX: float = 10.0
+const HERB_TABLE_LZ: float = -2.35
+const MED_TRIAGE_LX: float = 2.3
+const MED_TRIAGE_LZ: float = -2.45
+const MED_LOCKER_LX: float = 15.3
+const MED_LOCKER_LZ: float = -2.40
+const HERB_CRATE_REGEN: float = 25.0
+
+
+func get_med_beds() -> int:
+	var med: Dictionary = get_car("medical")
+	var ups: Array = med.get("upgrades", [])
+	for u in ups:
+		if bool((u as Dictionary).get("bought", false)):
+			return 20
+	return 12
+
+
+func triage_label(policy: String = "") -> String:
+	var p: String = triage_policy if policy == "" else policy
+	return String(TRIAGE_LABELS.get(p, p))
+
+
+func med_patients() -> int:
+	return sick + gravely_ill
+
+
+func med_ward_overflow() -> bool:
+	return med_patients() > get_med_beds()
+
+
+func set_triage_policy(policy: String) -> void:
+	if not (policy in TRIAGE_POLICIES):
+		return
+	triage_policy = policy
+	sfx_requested.emit("triageSwitch")
+	match policy:
+		"treat_all":
+			say("Triage policy: TREAT ALL — fastest recovery, Commons & Rear approve, medicine burns faster.")
+		"workers_first":
+			say("Triage policy: ESSENTIAL CREW FIRST — engineers, machinists and reactor crew treated first; the Rear resents the queue.")
+		"ration_meds":
+			say("Triage policy: RATION MEDICINE — medicine lasts twice as long, recovery slows, more patients turn gravely ill.")
+	state_changed.emit()
+
+
+func cycle_triage_policy() -> void:
+	var i: int = TRIAGE_POLICIES.find(triage_policy)
+	set_triage_policy(TRIAGE_POLICIES[(i + 1) % TRIAGE_POLICIES.size()])
+
+
+func _med_prop_pos(car_id: String, lx: float, lz: float) -> Vector2:
+	return Vector2(float(find_car_idx(car_id)) * GameData.CAR_LEN + lx, lz)
+
+
+func herb_table_pos() -> Vector2:
+	return _med_prop_pos("agri", HERB_TABLE_LX, HERB_TABLE_LZ)
+
+
+func med_triage_pos() -> Vector2:
+	return _med_prop_pos("medical", MED_TRIAGE_LX, MED_TRIAGE_LZ)
+
+
+func med_locker_pos() -> Vector2:
+	return _med_prop_pos("medical", MED_LOCKER_LX, MED_LOCKER_LZ)
+
+
+func _near_med_prop(p: Vector2, max_dist: float) -> bool:
+	if not started or floor_idx != 0:
+		return false
+	return Vector2(p.x - player_x, p.y - player_z).length() <= max_dist
+
+
+func near_herb_table(max_dist: float = 2.2) -> bool:
+	return _near_med_prop(herb_table_pos(), max_dist)
+
+
+func near_med_triage(max_dist: float = 2.2) -> bool:
+	return _near_med_prop(med_triage_pos(), max_dist)
+
+
+func near_med_locker(max_dist: float = 2.2) -> bool:
+	return _near_med_prop(med_locker_pos(), max_dist)
+
+
+func nearest_medical_prop(max_dist: float = 2.2) -> String:
+	# Returns "herb" | "triage" | "locker" | "" for the closest medical prop on the lower deck
+	var best: String = ""
+	var best_d: float = max_dist + 0.001
+	var opts: Array = [["herb", herb_table_pos()], ["triage", med_triage_pos()], ["locker", med_locker_pos()]]
+	if not started or floor_idx != 0:
+		return ""
+	for o in opts:
+		var p: Vector2 = o[1]
+		var d: float = Vector2(p.x - player_x, p.y - player_z).length()
+		if d < best_d:
+			best_d = d
+			best = String(o[0])
+	return best
+
+
+func medical_prop_pos(kind: String) -> Vector2:
+	match kind:
+		"herb": return herb_table_pos()
+		"triage": return med_triage_pos()
+		"locker": return med_locker_pos()
+	return Vector2.ZERO
+
+
+func pickup_herb_crate() -> bool:
+	if carrying_crate != "":
+		sfx_requested.emit("deny")
+		say("Your hands are already full — deliver the herb crate to 08 · MED first.")
+		return false
+	if not herb_crate_ready:
+		sfx_requested.emit("deny")
+		var agri_p: int = int(get_car("agri")["power"])
+		if agri_p <= 0:
+			say("The herb beds are dark — 07 · AGRI has no power, so no crate is growing.")
+		else:
+			say("Herbs regrowing... next medical crate in %ds." % int(ceil(herb_crate_cd)))
+		return false
+	carrying_crate = "herb_crate"
+	herb_crate_ready = false
+	herb_crate_cd = HERB_CRATE_REGEN
+	sfx_requested.emit("cratePickup")
+	say("Herb crate lifted — carry it forward through the gangway to the supply locker in 08 · MED.")
+	state_changed.emit()
+	return true
+
+
+func deliver_herb_crate() -> bool:
+	if carrying_crate != "herb_crate":
+		sfx_requested.emit("deny")
+		say("The supply locker is waiting for a herb crate from 07 · AGRI.")
+		return false
+	carrying_crate = ""
+	res["medicine"] = clampf(float(res["medicine"]) + 12.0, 0.0, 100.0)
+	var cured_s: int = mini(4, sick)
+	sick -= cured_s
+	var cured_g: int = mini(2, gravely_ill)
+	gravely_ill -= cured_g
+	med_ward_pulse_t = 1.6
+	sfx_requested.emit("crateDeliver")
+	say("Herb crate delivered — +12 MED, %d sick and %d gravely ill treated. The ward breathes easier." % [cured_s, cured_g])
+	state_changed.emit()
+	return true
+
+
+func interact_medical_prop(kind: String) -> void:
+	match kind:
+		"herb":
+			pickup_herb_crate()
+		"triage":
+			cycle_triage_policy()
+		"locker":
+			deliver_herb_crate()
+
+
+func _tick_medical_sickness(dt: float) -> void:
+	med_ward_pulse_t = maxf(0.0, med_ward_pulse_t - dt)
+
+	# Herb crate regrowth (only while 07 · AGRI is powered)
+	if not herb_crate_ready:
+		if int(get_car("agri")["power"]) > 0:
+			herb_crate_cd = maxf(0.0, herb_crate_cd - dt)
+			if herb_crate_cd <= 0.0:
+				herb_crate_ready = true
+
+	# --- Onset ---
+	var cold_n: int = 0
+	for c in carriages:
+		if float(c.get("temp", 12.0)) < 5.0:
+			cold_n += 1
+	var onset: float = 0.020 * float(cold_n)
+	if float(res["food"]) < 25.0:
+		onset += 0.030
+	if float(res["water"]) < 25.0:
+		onset += 0.030
+	var labour: String = String(policies.get("labour", "standard"))
+	if labour == "overtime" or labour == "conscription":
+		onset += 0.022
+	if sandbox:
+		onset *= 0.35
+	_sick_onset_acc += onset * dt
+	# Natural mild recovery when nothing is making people sick
+	if onset <= 0.0 and sick > 0:
+		_sick_onset_acc -= 0.010 * dt
+	while _sick_onset_acc >= 1.0:
+		_sick_onset_acc -= 1.0
+		sick += 1
+	if _sick_onset_acc < -1.0:
+		_sick_onset_acc = 0.0
+		sick = maxi(0, sick - 1)
+
+	# --- Treatment ---
+	var beds: int = get_med_beds()
+	var med_powered: bool = int(get_car("medical")["power"]) > 0
+	var has_meds: bool = float(res["medicine"]) > 0.05
+	var patients: int = sick + gravely_ill
+	var capacity: int = beds if (med_powered and has_meds) else 0
+	var treated: int = mini(patients, capacity)
+	var overflow: int = patients - treated
+	var rec_mult: float = 1.0
+	var burn_mult: float = 1.0
+	var esc_mult: float = 1.0
+	match triage_policy:
+		"treat_all":
+			rec_mult = 1.25
+			burn_mult = 1.3
+		"workers_first":
+			rec_mult = 1.0
+			burn_mult = 1.0
+		"ration_meds":
+			rec_mult = 0.65
+			burn_mult = 0.5
+			esc_mult = 1.7
+	if treated > 0:
+		_sick_treat_acc += 0.075 * rec_mult * float(treated) * dt
+		res["medicine"] = clampf(float(res["medicine"]) - 0.010 * burn_mult * float(treated) * dt, 0.0, 100.0)
+		while _sick_treat_acc >= 1.0:
+			_sick_treat_acc -= 1.0
+			if gravely_ill > 0 and (sick == 0 or randf() < 0.4):
+				gravely_ill -= 1
+			elif sick > 0:
+				sick -= 1
+			elif gravely_ill > 0:
+				gravely_ill -= 1
+	if triage_policy == "treat_all" and treated > 0:
+		res["morale"] = clampf(float(res["morale"]) + 0.010 * dt, 0.0, 100.0)
+		factions["commons"] = clampf(float(factions["commons"]) + 0.006 * dt, 0.0, 100.0)
+		factions["rear"] = clampf(float(factions["rear"]) + 0.006 * dt, 0.0, 100.0)
+
+	# --- Escalation: untreated sick -> gravely ill ---
+	var untreated_sick: int = mini(sick, overflow)
+	if untreated_sick > 0:
+		_sick_esc_acc += 0.030 * esc_mult * float(untreated_sick) * dt
+		while _sick_esc_acc >= 1.0:
+			_sick_esc_acc -= 1.0
+			if sick > 0:
+				sick -= 1
+				gravely_ill += 1
+	if triage_policy == "workers_first" and overflow > 0 and not sandbox:
+		factions["rear"] = clampf(float(factions["rear"]) - (0.15 / 60.0) * dt, 0.0, 100.0)
+
+	# --- Gravely ill drain ---
+	if gravely_ill > 0 and not sandbox:
+		health = clampf(health - 0.010 * float(gravely_ill) * dt, 0.0, 100.0)
+		res["morale"] = clampf(float(res["morale"]) - 0.018 * float(gravely_ill) * dt, 0.0, 100.0)
+
+	# --- Sandbox safety ---
+	if sandbox:
+		sick = mini(sick, 2)
+		gravely_ill = 0
+
+	# Warnings
+	_med_warn_cd = maxf(0.0, _med_warn_cd - dt)
+	if not sandbox and _med_warn_cd <= 0.0:
+		if sick + gravely_ill > beds:
+			_med_warn_cd = 60.0
+			say("[!] 08 · MED ward is full (%d patients, %d beds) — untreated sick are turning gravely ill. Bring herb crates from 07 · AGRI." % [sick + gravely_ill, beds])
+		elif gravely_ill > 0:
+			_med_warn_cd = 75.0
+			say("[!] %d gravely ill in 08 · MED — deliver herb crates from 07 · AGRI." % gravely_ill)
+
+
+func sickness_work_penalty(car_id: String) -> float:
+	# Sick crews slow production; "workers_first" keeps the working carriages protected
+	var burden: float = float(sick) + 2.0 * float(gravely_ill)
+	if burden <= 0.0:
+		return 1.0
+	if triage_policy == "workers_first" and car_id in ["engineering", "industrial", "loco"]:
+		return 1.0
+	return clampf(1.0 - 0.012 * burden, 0.80, 1.0)
+
+
+func sickness_repair_mult() -> float:
+	# Needle sweep multiplier for the repair minigame: sickness makes repairs fiddlier
+	# (faster needle) unless Essential Crew First keeps the repair crews healthy
+	if triage_policy == "workers_first":
+		return 1.0
+	var burden: float = float(sick) + 2.0 * float(gravely_ill)
+	return clampf(1.0 + 0.02 * burden, 1.0, 1.35)
