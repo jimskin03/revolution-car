@@ -308,6 +308,7 @@ func start_game() -> void:
 	started = true
 	if sandbox:
 		_apply_sandbox_sustain(1.0, true)
+		clear_sandbox_crises()
 	sfx_requested.emit("horn")
 	var bh: Dictionary = get_biome_hud()
 	landmark_entered.emit({
@@ -329,11 +330,58 @@ func restart_game() -> void:
 	state_changed.emit()
 
 
+func is_crisis_message(msg: String) -> bool:
+	# Survival hazard / turbulence / crisis alert lines shown as flash toasts
+	if msg.begins_with("[!]"):
+		return true
+	if msg.begins_with("Emergency brake lock"):
+		return true
+	for c in GameData.TURBULENCE_CAUSES:
+		if msg == String(c["mild_line"]) or msg == String(c["severe_line"]):
+			return true
+	return false
+
+
+func clear_sandbox_crises() -> void:
+	# Sandbox Mode: wipe every active survival hazard, turbulence event, repair minigame,
+	# sickness and crisis alert so only stress-free play remains.
+	active_hazards = []
+	repair_active = false
+	repair_hazard_id = -1
+	repair_hits = 0
+	repair_misses = 0
+	repair_flash_t = 0.0
+	_hazard_roll_in = 28.0
+	var was_locked: bool = turb_emergency_lock
+	turb_severity = "none"
+	turb_cause_id = ""
+	turb_cause_label = ""
+	turb_intensity = 0.0
+	turb_time_left = 0.0
+	turb_duration = 0.0
+	turb_emergency_lock = false
+	turb_next_in = maxf(turb_next_in, 22.0)
+	if was_locked and throttle == 0.0:
+		throttle = resume_throttle if resume_throttle > 0.0 else 1.0
+		stop_left = 0.0
+	sick = 0
+	gravely_ill = 0
+	_sick_onset_acc = 0.0
+	_sick_treat_acc = 0.0
+	_sick_esc_acc = 0.0
+	_med_warn_cd = 0.0
+	_thermal_was_cold = false
+	if is_crisis_message(flash_text):
+		flash_text = ""
+		log_message.emit("")
+
+
 func toggle_sandbox(force_on: int = -1) -> void:
 	sandbox = (not sandbox) if force_on < 0 else (force_on == 1)
 	write_pref_bool(GameData.SANDBOX_KEY, sandbox)
 	if sandbox:
 		_apply_sandbox_sustain(1.0, true)
+		clear_sandbox_crises()
 		if over_reason != "":
 			over_reason = ""
 			ending_title = ""
@@ -1107,6 +1155,8 @@ func check_objective(obj_id: String) -> bool:
 
 
 func trigger_turbulence(forced_sev: String = "", forced_cause: String = "") -> void:
+	if sandbox:
+		return
 	if not catastrophe_events and forced_sev == "":
 		return
 	var roll: Dictionary = DynamicEvents.roll_turbulence_event(weather_id, current_sector_label, forced_sev, forced_cause)
@@ -1122,7 +1172,7 @@ func trigger_turbulence(forced_sev: String = "", forced_cause: String = "") -> v
 			c["condition"] = clampf(float(c["condition"]) - float(roll["wear_hit"]), 0.0, 100.0)
 		res["morale"] = clampf(float(res["morale"]) - float(roll["morale_hit"]), 0.0, 100.0)
 	if turb_severity == "severe":
-		if started and (not sandbox or randf() < 0.35):
+		if started:
 			spawn_hazard("")
 		if throttle > 0.0:
 			resume_throttle = throttle
@@ -1266,7 +1316,7 @@ func tick(dt: float) -> void:
 			turb_next_in = 26.0 + randf() * 28.0
 			if was_sev:
 				say("Turbulence cleared — brakes unlocked. You may resume throttle.")
-	elif catastrophe_events and throttle_cur > 0.08:
+	elif catastrophe_events and not sandbox and throttle_cur > 0.08:
 		turb_next_in -= dt
 		if turb_next_in <= 0.0:
 			trigger_turbulence()
@@ -1712,6 +1762,8 @@ func carriage_has_hazard(car_idx: int) -> bool:
 
 
 func spawn_hazard(car_id: String = "", floor_pref: int = -1) -> Dictionary:
+	if sandbox:
+		return {}
 	if active_hazards.size() >= 2:
 		return {}
 	var candidates: Array[String] = []
@@ -1754,6 +1806,8 @@ func hazard_helper_nearby(h: Dictionary) -> bool:
 
 
 func start_repair(hid: int) -> bool:
+	if sandbox:
+		return false
 	var h: Dictionary = find_hazard(hid)
 	if h.is_empty() or repair_active:
 		return false
@@ -1850,22 +1904,29 @@ func _tick_interactive(dt: float) -> void:
 			if Vector2(hp.x - player_x, hp.y - player_z).length() > 3.4 or int(hh["floor"]) != floor_idx:
 				cancel_repair()
 
-	# Hazard ageing: ignored hazards slowly wear their carriage (never lethal; gentle in sandbox)
+	if sandbox:
+		# Sandbox Mode: no in-carriage hazards, no hazard wear, no repair minigame
+		if not active_hazards.is_empty() or repair_active:
+			active_hazards = []
+			repair_active = false
+			repair_hazard_id = -1
+		return
+
+	# Hazard ageing: ignored hazards slowly wear their carriage (never lethal)
 	for h in active_hazards:
 		h["age"] = float(h["age"]) + dt
 		if float(h["age"]) > 35.0:
 			var c: Dictionary = carriages[int(h["car_idx"])]
-			var rate: float = 0.05 if sandbox else 0.22
-			c["condition"] = clampf(float(c["condition"]) - rate * dt, 5.0 if sandbox else 0.0, 100.0)
-			c["temp"] = float(c.get("temp", 12.0)) - (0.02 if sandbox else 0.08) * dt
+			c["condition"] = clampf(float(c["condition"]) - 0.22 * dt, 0.0, 100.0)
+			c["temp"] = float(c.get("temp", 12.0)) - 0.08 * dt
 
 	# Spawn rolls: cold snaps, high core stress, labour strain
 	_hazard_roll_in -= dt
 	if _hazard_roll_in <= 0.0:
-		_hazard_roll_in = (70.0 + randf() * 50.0) if sandbox else (28.0 + randf() * 22.0)
-		var chance: float = 0.12 if sandbox else 0.30
+		_hazard_roll_in = 28.0 + randf() * 22.0
+		var chance: float = 0.30
 		if weather_id in ["coldsnap", "icestorm", "whiteout"]:
-			chance += 0.30 if not sandbox else 0.08
+			chance += 0.30
 		if core_stress > 70.0:
 			chance += 0.25
 		if String(policies.get("labour", "standard")) in ["conscription"]:
@@ -2065,7 +2126,13 @@ func _tick_medical_sickness(dt: float) -> void:
 	if labour == "overtime" or labour == "conscription":
 		onset += 0.022
 	if sandbox:
-		onset *= 0.35
+		# Sandbox Mode: nobody falls ill, no escalation, no outbreak alerts
+		sick = 0
+		gravely_ill = 0
+		_sick_onset_acc = 0.0
+		_sick_treat_acc = 0.0
+		_sick_esc_acc = 0.0
+		return
 	_sick_onset_acc += onset * dt
 	# Natural mild recovery when nothing is making people sick
 	if onset <= 0.0 and sick > 0:
@@ -2131,11 +2198,6 @@ func _tick_medical_sickness(dt: float) -> void:
 	if gravely_ill > 0 and not sandbox:
 		health = clampf(health - 0.010 * float(gravely_ill) * dt, 0.0, 100.0)
 		res["morale"] = clampf(float(res["morale"]) - 0.018 * float(gravely_ill) * dt, 0.0, 100.0)
-
-	# --- Sandbox safety ---
-	if sandbox:
-		sick = mini(sick, 2)
-		gravely_ill = 0
 
 	# Warnings
 	_med_warn_cd = maxf(0.0, _med_warn_cd - dt)

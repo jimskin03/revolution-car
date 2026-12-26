@@ -1322,7 +1322,7 @@ func _show_flash(msg: String) -> void:
 	if _flash_lbl == null:
 		return
 	_flash_lbl.text = msg
-	_flash_panel.visible = true
+	_flash_panel.visible = (msg != "")
 	_flash_timer = 5.0
 
 
@@ -1352,7 +1352,7 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 			_landmark_banner.visible = false
 
 	# Smooth pulsing red vignette during severe turbulence
-	var sev: bool = (_gs.started and _gs.over_reason == "" and _gs.turb_severity == "severe")
+	var sev: bool = (_gs.started and _gs.over_reason == "" and _gs.turb_severity == "severe" and not _gs.sandbox)
 	_turb_vignette.visible = sev
 	if sev:
 		_turb_vignette.color.a = 0.08 + 0.14 * (0.5 + 0.5 * sin(t * 5.8))
@@ -1495,7 +1495,7 @@ func refresh_hud() -> void:
 	_health_lbl.text = "HP %d" % int(round(_gs.health))
 	if _sick_panel != null:
 		var pts: int = _gs.sick + _gs.gravely_ill
-		_sick_panel.visible = pts > 0
+		_sick_panel.visible = pts > 0 and not _gs.sandbox
 		if pts > 0:
 			var beds_h: int = _gs.get_med_beds()
 			var full: bool = pts > beds_h
@@ -1525,7 +1525,7 @@ func refresh_hud() -> void:
 	if _obj_btn.visible:
 		_obj_btn.text = "%d/%d · %s" % [done_cnt, objs.size(), next_lbl]
 
-	_turb_banner.visible = (_gs.turb_severity != "none")
+	_turb_banner.visible = (_gs.turb_severity != "none") and not _gs.sandbox
 	if _turb_banner.visible:
 		var sev_t: bool = (_gs.turb_severity == "severe")
 		_turb_banner.add_theme_stylebox_override("panel", _style(Color(0.22, 0.04, 0.04, 0.92) if sev_t else Color(0.14, 0.09, 0.03, 0.88), C_RED if sev_t else C_AMBER, 1, 6, 14, 6))
@@ -1607,9 +1607,9 @@ func _refresh_survival_hud(t: float) -> void:
 
 	_bulk_hint.visible = _gs.bulkhead_hint_t > 0.0 and _gs.over_reason == ""
 	for i in range(_car_bar_hazard.size()):
-		_car_bar_hazard[i].visible = _gs.carriage_has_hazard(i) and (0.5 + 0.5 * sin(t * 7.0)) > 0.25
+		_car_bar_hazard[i].visible = _gs.carriage_has_hazard(i) and not _gs.sandbox and (0.5 + 0.5 * sin(t * 7.0)) > 0.25
 	if _hazard_banner != null:
-		var show_hb: bool = (not _gs.active_hazards.is_empty()) and _gs.started and _gs.over_reason == "" and not _gs.repair_active
+		var show_hb: bool = (not _gs.active_hazards.is_empty()) and _gs.started and _gs.over_reason == "" and not _gs.repair_active and not _gs.sandbox
 		_hazard_banner.visible = show_hb
 		if show_hb:
 			var parts_txt: Array[String] = []
@@ -1707,7 +1707,7 @@ func _update_interactive_ui(t: float) -> void:
 			"radiator": _hold_bar_lbl.text = "Purging radiator... %d%%" % int(round(_gs.hold_progress * 100.0))
 	if _repair_panel == null:
 		return
-	_repair_panel.visible = _gs.repair_active and _gs.started and _gs.over_reason == ""
+	_repair_panel.visible = _gs.repair_active and _gs.started and _gs.over_reason == "" and not _gs.sandbox
 	if _repair_panel.visible:
 		var h: Dictionary = _gs.find_hazard(_gs.repair_hazard_id)
 		if not h.is_empty():
