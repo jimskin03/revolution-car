@@ -94,6 +94,32 @@ var _thermal_warn_cd: float = 0.0
 var _thermal_was_cold: bool = false
 var _seal_penalty_done: Dictionary = {}
 
+# Interactive survival: hold-to-crank progress, radiator boosts, Phase 2 hazards & repair minigame
+var hold_kind: String = "" # "" | "bulkhead" | "vent" | "radiator"
+var hold_progress: float = 0.0 # 0..1
+var hold_target: int = -1
+var camera_thud_t: float = 0.0
+var vent_burst_t: float = 0.0
+var radiator_boost: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+var radiator_fx_t: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+var bulkhead_slam_t: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+var active_hazards: Array[Dictionary] = []
+var _hazard_next_id: int = 1
+var _hazard_roll_in: float = 26.0
+var _prev_turb_sev: String = "none"
+var repair_active: bool = false
+var repair_hazard_id: int = -1
+var repair_hits: int = 0
+var repair_needed: int = 3
+var repair_needle: float = 0.0
+var repair_dir: float = 1.0
+var repair_zone_c: float = 0.5
+var repair_zone_half: float = 0.09
+var repair_helper: bool = false
+var repair_flash_t: float = 0.0
+var repair_flash_ok: bool = false
+var repair_misses: int = 0
+
 # Locomotive interactive state
 var headlight_mode: int = 0 # 0=STD, 1=HIGH, 2=AMBER FOG
 var loco_valve_spin_t: float = 0.0
@@ -190,6 +216,20 @@ func reset_state(start_immediately: bool) -> void:
 	_thermal_warn_cd = 0.0
 	_thermal_was_cold = false
 	_seal_penalty_done = {}
+	hold_kind = ""
+	hold_progress = 0.0
+	hold_target = -1
+	camera_thud_t = 0.0
+	vent_burst_t = 0.0
+	radiator_boost = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	radiator_fx_t = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	bulkhead_slam_t = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	active_hazards = []
+	_hazard_next_id = 1
+	_hazard_roll_in = 26.0
+	_prev_turb_sev = "none"
+	repair_active = false
+	repair_hazard_id = -1
 	_init_carriage_temps()
 	chapter_idx = 0
 	phase = "intro"
@@ -410,7 +450,9 @@ func toggle_bulkhead(junction_idx: int) -> void:
 	var a: Dictionary = carriages[junction_idx]
 	var b: Dictionary = carriages[junction_idx + 1]
 	sealed_bulkheads[junction_idx] = not sealed_bulkheads[junction_idx]
-	sfx_requested.emit("power")
+	bulkhead_slam_t[junction_idx] = 0.55
+	camera_thud_t = 0.42
+	sfx_requested.emit("bulkheadSlam" if sealed_bulkheads[junction_idx] else "bulkheadOpen")
 	if sealed_bulkheads[junction_idx]:
 		say("Bulkhead %s ↔ %s sealed — steel blast doors locked, heat stays put." % [a["short"], b["short"]])
 		# Sealing off a freezing populated carriage traps people in the cold
@@ -471,7 +513,9 @@ func vent_reactor() -> void:
 	core_stress = maxf(0.0, core_stress - 25.0)
 	vent_cd = 8.0
 	loco_valve_spin_t = 2.6
-	sfx_requested.emit("steam")
+	vent_burst_t = 3.0
+	camera_thud_t = 0.3
+	sfx_requested.emit("ventRoar")
 	say("Emergency steam vent blasted — core stress %d%% → %d%%." % [int(round(before)), int(round(core_stress))])
 	state_changed.emit()
 
@@ -534,6 +578,8 @@ func _carriage_target_temp(i: int) -> float:
 	base += kinetic
 	if overdrive_on:
 		base += 14.0
+	if i < radiator_boost.size():
+		base += radiator_boost[i]
 	return base
 
 
@@ -1052,6 +1098,8 @@ func trigger_turbulence(forced_sev: String = "", forced_cause: String = "") -> v
 			c["condition"] = clampf(float(c["condition"]) - float(roll["wear_hit"]), 0.0, 100.0)
 		res["morale"] = clampf(float(res["morale"]) - float(roll["morale_hit"]), 0.0, 100.0)
 	if turb_severity == "severe":
+		if started and (not sandbox or randf() < 0.35):
+			spawn_hazard("")
 		if throttle > 0.0:
 			resume_throttle = throttle
 		throttle = 0.0
@@ -1206,6 +1254,7 @@ func tick(dt: float) -> void:
 	steam_t += dt * throttle_cur
 
 	_tick_reactor(dt)
+	_tick_interactive(dt)
 	_tick_thermal(dt)
 
 	# Stopped health drain in normal mode
@@ -1561,3 +1610,245 @@ func read_pref_bool(key: String, default_val: bool) -> bool:
 
 func write_pref_bool(key: String, val: bool) -> void:
 	write_pref_str(key, "1" if val else "0")
+
+
+# --- Interactive survival: radiators, hold progress, Phase 2 hazards & timing-bar repairs ---
+
+const RADIATOR_LOCAL_X: float = 6.2
+const RADIATOR_Z: float = 3.12
+const HAZARD_KINDS: Dictionary = {
+	"engineering": {"kind": "sparking_junction", "label": "Sparking Junction Box"},
+	"water": {"kind": "frozen_pipe", "label": "Frozen Burst Pipe"},
+	"agri": {"kind": "cracked_dome", "label": "Cracked Dome Glass"},
+	"industrial": {"kind": "steam_rupture", "label": "Steam Line Rupture"},
+	"rear": {"kind": "frost_breach", "label": "Frost Hull Breach"},
+	"security": {"kind": "frost_breach", "label": "Frost Hull Breach"},
+	"loco": {"kind": "condenser_fault", "label": "Cryo-Condenser Fault"},
+	"residential": {"kind": "sparking_junction", "label": "Sparking Heater Conduit"},
+	"medical": {"kind": "frozen_pipe", "label": "Frozen Steriliser Line"},
+	"exec": {"kind": "sparking_junction", "label": "Sparking Command Relay"},
+}
+
+
+func radiator_world_pos(car_idx: int) -> Vector2:
+	return Vector2(float(car_idx) * GameData.CAR_LEN + RADIATOR_LOCAL_X, RADIATOR_Z)
+
+
+func nearest_radiator(max_dist: float = 2.0) -> int:
+	var ci: int = get_player_car_idx()
+	var rp: Vector2 = radiator_world_pos(ci)
+	if Vector2(rp.x - player_x, rp.y - player_z).length() <= max_dist:
+		return ci
+	return -1
+
+
+func purge_radiator(car_idx: int) -> void:
+	if car_idx < 0 or car_idx >= carriages.size():
+		return
+	var c: Dictionary = carriages[car_idx]
+	radiator_boost[car_idx] = 8.0
+	radiator_fx_t[car_idx] = 4.0
+	c["temp"] = float(c.get("temp", 12.0)) + 3.0
+	sfx_requested.emit("radiatorHiss")
+	say("%s radiator purged — ice cleared, local heat +8°C and climbing." % c["short"])
+	state_changed.emit()
+
+
+func hazard_world_pos(h: Dictionary) -> Vector2:
+	return Vector2(float(int(h["car_idx"])) * GameData.CAR_LEN + float(h["fx"]), float(h["fz"]))
+
+
+func nearest_hazard(max_dist: float = 2.3) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d: float = max_dist
+	for h in active_hazards:
+		if int(h["floor"]) != floor_idx:
+			continue
+		var hp: Vector2 = hazard_world_pos(h)
+		var d: float = Vector2(hp.x - player_x, hp.y - player_z).length()
+		if d <= best_d:
+			best_d = d
+			best = h
+	return best
+
+
+func find_hazard(hid: int) -> Dictionary:
+	for h in active_hazards:
+		if int(h["id"]) == hid:
+			return h
+	return {}
+
+
+func carriage_has_hazard(car_idx: int) -> bool:
+	for h in active_hazards:
+		if int(h["car_idx"]) == car_idx:
+			return true
+	return false
+
+
+func spawn_hazard(car_id: String = "", floor_pref: int = -1) -> Dictionary:
+	if active_hazards.size() >= 2:
+		return {}
+	var candidates: Array[String] = []
+	if car_id != "":
+		candidates.append(car_id)
+	else:
+		candidates = ["engineering", "water", "agri", "industrial", "rear", "security", "loco", "residential", "medical", "exec"]
+		candidates.shuffle()
+	for cid in candidates:
+		var ci: int = find_car_idx(cid)
+		if carriage_has_hazard(ci):
+			continue
+		var info: Dictionary = HAZARD_KINDS.get(cid, {"kind": "sparking_junction", "label": "Sparking Conduit"})
+		var fl: int = floor_pref if floor_pref >= 0 else (0 if randf() < 0.7 else 1)
+		if cid == "loco":
+			fl = 0
+		var h: Dictionary = {
+			"id": _hazard_next_id, "car_idx": ci, "floor": fl,
+			"fx": 10.6 if cid != "loco" else 4.4, "fz": -2.35,
+			"kind": String(info["kind"]), "label": String(info["label"]),
+			"progress": 0, "max_hits": 3, "age": 0.0, "warned": false,
+		}
+		_hazard_next_id += 1
+		active_hazards.append(h)
+		sfx_requested.emit("alert")
+		say("[!] %s in %s (%s deck) — get there and repair it before it spreads!" % [h["label"], carriages[ci]["short"], "upper" if fl == 1 else "lower"])
+		state_changed.emit()
+		return h
+	return {}
+
+
+func hazard_helper_nearby(h: Dictionary) -> bool:
+	var ci: int = int(h["car_idx"])
+	for n in npcs:
+		if find_car_idx(String(n["car"])) != ci or int(n["floor"]) != int(h["floor"]):
+			continue
+		if Vector2(float(n["x"]) - player_x, float(n["z"]) - player_z).length() <= 5.0:
+			return true
+	return false
+
+
+func start_repair(hid: int) -> bool:
+	var h: Dictionary = find_hazard(hid)
+	if h.is_empty() or repair_active:
+		return false
+	repair_active = true
+	repair_hazard_id = hid
+	repair_helper = hazard_helper_nearby(h)
+	repair_needed = 2 if repair_helper else 3
+	h["max_hits"] = repair_needed
+	repair_hits = int(h["progress"])
+	repair_misses = 0
+	repair_needle = 0.0
+	repair_dir = 1.0
+	repair_zone_c = 0.35 + randf() * 0.3
+	repair_zone_half = 0.15 if repair_helper else 0.085
+	repair_flash_t = 0.0
+	sfx_requested.emit("confirm")
+	state_changed.emit()
+	return true
+
+
+func cancel_repair() -> void:
+	repair_active = false
+	repair_hazard_id = -1
+	state_changed.emit()
+
+
+func repair_strike() -> void:
+	if not repair_active:
+		return
+	var h: Dictionary = find_hazard(repair_hazard_id)
+	if h.is_empty():
+		cancel_repair()
+		return
+	if absf(repair_needle - repair_zone_c) <= repair_zone_half:
+		repair_hits += 1
+		h["progress"] = repair_hits
+		repair_flash_ok = true
+		repair_flash_t = 0.45
+		repair_zone_c = 0.25 + randf() * 0.5
+		sfx_requested.emit("weldHit")
+		if repair_hits >= repair_needed:
+			_complete_repair(h)
+	else:
+		repair_misses += 1
+		repair_flash_ok = false
+		repair_flash_t = 0.45
+		sfx_requested.emit("weldMiss")
+
+
+func _complete_repair(h: Dictionary) -> void:
+	var ci: int = int(h["car_idx"])
+	var c: Dictionary = carriages[ci]
+	var cost: float = 3.0
+	if not sandbox:
+		res["parts"] = clampf(float(res["parts"]) - minf(cost, float(res["parts"])), 0.0, 100.0)
+	c["condition"] = clampf(float(c["condition"]) + 12.0, 0.0, 100.0)
+	c["temp"] = float(c.get("temp", 12.0)) + 6.0
+	counters["repairs"] = int(counters.get("repairs", 0)) + 1
+	active_hazards.erase(h)
+	repair_active = false
+	repair_hazard_id = -1
+	camera_thud_t = 0.25
+	sfx_requested.emit("weldDone")
+	say("%s repaired in %s — +12%% condition, +6°C%s." % [h["label"], c["short"], "" if sandbox else ", -3 parts"])
+	state_changed.emit()
+
+
+func _tick_interactive(dt: float) -> void:
+	camera_thud_t = maxf(0.0, camera_thud_t - dt)
+	vent_burst_t = maxf(0.0, vent_burst_t - dt)
+	repair_flash_t = maxf(0.0, repair_flash_t - dt)
+	for j in range(bulkhead_slam_t.size()):
+		bulkhead_slam_t[j] = maxf(0.0, bulkhead_slam_t[j] - dt)
+	for i in range(radiator_boost.size()):
+		radiator_boost[i] = maxf(0.0, radiator_boost[i] - dt * 0.22)
+		radiator_fx_t[i] = maxf(0.0, radiator_fx_t[i] - dt)
+
+	# Repair minigame needle sweep
+	if repair_active:
+		if find_hazard(repair_hazard_id).is_empty():
+			cancel_repair()
+		else:
+			var spd: float = 0.85 if repair_helper else 1.15
+			repair_needle += repair_dir * spd * dt
+			if repair_needle >= 1.0:
+				repair_needle = 1.0
+				repair_dir = -1.0
+			elif repair_needle <= 0.0:
+				repair_needle = 0.0
+				repair_dir = 1.0
+			# Walking away abandons the repair
+			var hh: Dictionary = find_hazard(repair_hazard_id)
+			var hp: Vector2 = hazard_world_pos(hh)
+			if Vector2(hp.x - player_x, hp.y - player_z).length() > 3.4 or int(hh["floor"]) != floor_idx:
+				cancel_repair()
+
+	# Hazard ageing: ignored hazards slowly wear their carriage (never lethal; gentle in sandbox)
+	for h in active_hazards:
+		h["age"] = float(h["age"]) + dt
+		if float(h["age"]) > 35.0:
+			var c: Dictionary = carriages[int(h["car_idx"])]
+			var rate: float = 0.05 if sandbox else 0.22
+			c["condition"] = clampf(float(c["condition"]) - rate * dt, 5.0 if sandbox else 0.0, 100.0)
+			c["temp"] = float(c.get("temp", 12.0)) - (0.02 if sandbox else 0.08) * dt
+
+	# Spawn rolls: cold snaps, high core stress, labour strain
+	_hazard_roll_in -= dt
+	if _hazard_roll_in <= 0.0:
+		_hazard_roll_in = (70.0 + randf() * 50.0) if sandbox else (28.0 + randf() * 22.0)
+		var chance: float = 0.12 if sandbox else 0.30
+		if weather_id in ["coldsnap", "icestorm", "whiteout"]:
+			chance += 0.30 if not sandbox else 0.08
+		if core_stress > 70.0:
+			chance += 0.25
+		if String(policies.get("labour", "standard")) in ["conscription"]:
+			chance += 0.15
+		if randf() < chance:
+			if core_stress > 70.0 and randf() < 0.5:
+				spawn_hazard("loco", 0)
+			elif weather_id in ["coldsnap", "icestorm", "whiteout"] and randf() < 0.5:
+				spawn_hazard("rear" if randf() < 0.5 else "security")
+			else:
+				spawn_hazard("")

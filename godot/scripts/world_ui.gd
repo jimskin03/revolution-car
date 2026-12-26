@@ -15,6 +15,9 @@ signal biome_cycle_requested
 signal track_cycle_requested
 signal carriage_clicked(idx: int)
 signal interact_clicked
+signal interact_hold_changed(pressed: bool)
+signal repair_strike_requested
+signal repair_cancel_requested
 signal climb_clicked
 signal pause_toggled
 signal mute_toggled
@@ -95,6 +98,24 @@ var _cold_lbl: Label
 var _bulk_hint: PanelContainer
 var _bulk_hint_lbl: Label
 
+# Interactive survival UI
+var _hold_bar_bg: ColorRect
+var _hold_bar_fill: ColorRect
+var _hold_bar_lbl: Label
+var _frost_cur: float = 0.2
+var _car_bar_hazard: Array[Label] = []
+var _repair_panel: PanelContainer
+var _repair_title: Label
+var _repair_info: Label
+var _repair_track: Control
+var _repair_zone: ColorRect
+var _repair_needle: ColorRect
+var _repair_hits_lbl: Label
+var _repair_btn: Button
+var _repair_cancel_btn: Button
+var _hazard_banner: PanelContainer
+var _hazard_banner_lbl: Label
+
 # Right Command Drawer
 var _drawer_open: bool = false
 var _drawer_tab: String = "car"
@@ -151,6 +172,7 @@ func setup(gs: GameState, player: MeridianPlayerController, track: TrackSpline, 
 	_sound = snd
 
 	_build_ui()
+	_build_interactive_ui()
 	_gs.state_changed.connect(func(): _dirty_drawer = true; refresh_hud())
 	_gs.log_message.connect(func(msg: String): _show_flash(msg))
 	_gs.event_raised.connect(func(ev: Dictionary, _k: String): _render_event_card(ev))
@@ -479,7 +501,10 @@ func _build_hud() -> void:
 	_overdrive_btn = _mk_btn("OVERDRIVE", Color(1, 1, 1, 0.18), Color(0, 0, 0, 0.5), 10)
 	_overdrive_btn.name = "HudOverdriveBtn"
 	_overdrive_btn.tooltip_text = "Reactor Overdrive: +4 grid capacity, +14°C train-wide, builds core stress"
-	_overdrive_btn.pressed.connect(func(): _gs.toggle_overdrive())
+	_overdrive_btn.disabled = true
+	_overdrive_btn.focus_mode = Control.FOCUS_NONE
+	_overdrive_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overdrive_btn.tooltip_text = "Reactor Overdrive status — pull the 3D lever in 10 · LOCO to toggle"
 	row2.add_child(_overdrive_btn)
 
 	_stress_panel = PanelContainer.new()
@@ -576,6 +601,28 @@ func _build_hud() -> void:
 	# Floating world interaction prompt
 	_prompt_btn = _mk_btn("[E] Interact", C_AMBER, Color(0, 0, 0, 0.78), 11)
 	_prompt_btn.pressed.connect(func(): interact_clicked.emit())
+	_prompt_btn.button_down.connect(func(): interact_hold_changed.emit(true))
+	_prompt_btn.button_up.connect(func(): interact_hold_changed.emit(false))
+
+	# Hold-to-crank progress bar shown above the prompt
+	_hold_bar_bg = ColorRect.new()
+	_hold_bar_bg.color = Color(0, 0, 0, 0.72)
+	_hold_bar_bg.size = Vector2(150, 12)
+	_hold_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hold_bar_bg.visible = false
+	_hud_layer.add_child(_hold_bar_bg)
+	_hold_bar_fill = ColorRect.new()
+	_hold_bar_fill.color = Color("#ffb84d")
+	_hold_bar_fill.position = Vector2(2, 2)
+	_hold_bar_fill.size = Vector2(0, 8)
+	_hold_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hold_bar_bg.add_child(_hold_bar_fill)
+	_hold_bar_lbl = _mk_lbl("", 10, C_AMBER2)
+	_hold_bar_lbl.position = Vector2(0, -17)
+	_hold_bar_lbl.size = Vector2(150, 16)
+	_hold_bar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hold_bar_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hold_bar_bg.add_child(_hold_bar_lbl)
 	_prompt_btn.visible = false
 	_hud_layer.add_child(_prompt_btn)
 
@@ -617,6 +664,12 @@ func _build_hud() -> void:
 		tbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cb.add_child(tbar)
 		_car_bar_thermal.append(tbar)
+		var hz := _mk_lbl("[!]", 11, Color("#ff5a2a"))
+		hz.position = Vector2(38, -9)
+		hz.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hz.visible = false
+		cb.add_child(hz)
+		_car_bar_hazard.append(hz)
 		cbh.add_child(cb)
 		_car_bar_btns.append(cb)
 		_car_bar_bars.append(bar)
@@ -723,19 +776,21 @@ func _populate_car_tab() -> void:
 			continue
 		var sealed_b: bool = _gs.is_bulkhead_sealed(bj)
 		var j_idx: int = bj
-		var bb := _mk_btn("%s ↔ %s · %s" % [_gs.carriages[bj]["short"], _gs.carriages[bj + 1]["short"], "SEALED — Open" if sealed_b else "OPEN — Seal"], C_RED if sealed_b else C_LINE, Color(0.18, 0.05, 0.04, 0.6) if sealed_b else Color(0, 0, 0, 0.4), 10)
-		bb.pressed.connect(func(): _gs.toggle_bulkhead(j_idx); _dirty_drawer = true; _rebuild_drawer_content())
-		_drawer_body.add_child(bb)
+		var badge := PanelContainer.new()
+		badge.add_theme_stylebox_override("panel", _style(Color(0.18, 0.05, 0.04, 0.6) if sealed_b else Color(0, 0, 0, 0.4), C_RED if sealed_b else C_LINE, 1, 6, 8, 4))
+		var bl := _mk_lbl("%s ↔ %s · %s" % [_gs.carriages[bj]["short"], _gs.carriages[bj + 1]["short"], "Bulkhead: SEALED — walk to gangway to open" if sealed_b else "Bulkhead: OPEN — walk to gangway crank to seal"], 10, Color("#ff9a86") if sealed_b else C_PAPER)
+		bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		badge.add_child(bl)
+		_drawer_body.add_child(badge)
 
 	# Reactor overdrive controls
-	var od := _mk_btn("OVERDRIVE: %s%s" % ["ON" if _gs.overdrive_on else "OFF", (" · SCRAM %ds" % int(ceil(_gs.scram_cd))) if _gs.scram_cd > 0.0 else ""], C_RED if _gs.overdrive_on else C_AMBER, Color(0.22, 0.05, 0.04, 0.7) if _gs.overdrive_on else Color(0, 0, 0, 0.45), 11)
-	od.pressed.connect(func(): _gs.toggle_overdrive(); _dirty_drawer = true; _rebuild_drawer_content())
-	_drawer_body.add_child(od)
+	var od_badge := PanelContainer.new()
+	od_badge.add_theme_stylebox_override("panel", _style(Color(0.22, 0.05, 0.04, 0.7) if _gs.overdrive_on else Color(0, 0, 0, 0.45), C_RED if _gs.overdrive_on else C_AMBER, 1, 6, 8, 4))
+	od_badge.add_child(_mk_lbl("OVERDRIVE: %s%s · lever in 10 · LOCO" % ["ON" if _gs.overdrive_on else "OFF", (" · SCRAM %ds" % int(ceil(_gs.scram_cd))) if _gs.scram_cd > 0.0 else ""], 10, C_PAPER))
+	_drawer_body.add_child(od_badge)
 	_drawer_body.add_child(_mk_lbl("Core stress %d%%%s · Grid %d/%d" % [int(round(_gs.core_stress)), " (sandbox cap 85%)" if _gs.sandbox else "", _gs.total_power(), _gs.grid_capacity()], 10, C_RED if _gs.core_stress >= 80.0 else C_MUTED))
 	if c["id"] == "loco":
-		var vb2 := _mk_btn("EMERGENCY STEAM VENT (-25% stress)%s" % ((" · %ds" % int(ceil(_gs.vent_cd))) if _gs.vent_cd > 0.0 else ""), C_LINE, Color(0, 0, 0, 0.45), 10)
-		vb2.pressed.connect(func(): _gs.vent_reactor(); _dirty_drawer = true; _rebuild_drawer_content())
-		_drawer_body.add_child(vb2)
+		_drawer_body.add_child(_mk_lbl("Steam vent wheel: hold [E] at the brass wheel in LOCO%s" % ((" · recharging %ds" % int(ceil(_gs.vent_cd))) if _gs.vent_cd > 0.0 else ""), 10, C_MUTED))
 
 	var a: Dictionary = c["action"]
 	var ab := _mk_btn("ACTION: %s" % a["label"], C_AMBER, Color("#1f160a"), 11)
@@ -1284,7 +1339,15 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 				frost_want = minf(0.88, frost_want + 0.28)
 			if _gs.player_x < -0.20:
 				frost_want = minf(0.88, frost_want + 0.20)
-		(_frost_vignette.material as ShaderMaterial).set_shader_parameter("u_frost", frost_want)
+		if _gs.started and _gs.player_x >= -0.2 and _player.camera_mode != "fulltrain":
+			var ctemp_f: float = _gs.get_carriage_temp(_gs.get_player_car_idx())
+			if ctemp_f < 5.0:
+				var cold_f: float = clampf((5.0 - ctemp_f) / 10.0, 0.0, 1.0)
+				if ctemp_f < -5.0:
+					cold_f = minf(1.0, cold_f + clampf((-5.0 - ctemp_f) / 15.0, 0.0, 1.0) * 0.35)
+				frost_want = maxf(frost_want, 0.30 + 0.66 * cold_f)
+		_frost_cur = lerpf(_frost_cur, frost_want, minf(1.0, dt * 1.6))
+		(_frost_vignette.material as ShaderMaterial).set_shader_parameter("u_frost", _frost_cur)
 
 	# Event countdown bar
 	if _event_card.visible and not _gs.active_event.is_empty():
@@ -1295,15 +1358,19 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 	if prompt_visible and _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == "" and _player.camera_mode != "fulltrain":
 		_prompt_btn.visible = true
 		if prompt_kind == "bulkhead_seal":
-			_prompt_btn.text = "[E] Seal Bulkhead"
+			_prompt_btn.text = "Hold [E] Crank Bulkhead Shut"
 		elif prompt_kind == "bulkhead_open":
-			_prompt_btn.text = "[E] Open Bulkhead"
+			_prompt_btn.text = "Hold [E] Crank Bulkhead Open"
+		elif prompt_kind == "radiator":
+			_prompt_btn.text = "Hold [E] Purge Radiator (+8°C)"
+		elif prompt_kind == "hazard":
+			_prompt_btn.text = "[E] Repair Hazard"
 		elif prompt_kind == "overdrive_on":
 			_prompt_btn.text = "[E] Engage Reactor Overdrive"
 		elif prompt_kind == "overdrive_off":
 			_prompt_btn.text = "[E] Disengage Reactor Overdrive"
 		elif prompt_kind == "vent":
-			_prompt_btn.text = "[E] Emergency Steam Vent (-25% stress)"
+			_prompt_btn.text = "Hold [E] Spin Steam Vent (-25% stress)"
 		elif near_rear_door:
 			_prompt_btn.text = "[E] Close Rear Door" if _gs.is_rear_door_open(_gs.floor_idx) else "[E] Open Rear Door"
 		elif not near_npc.is_empty():
@@ -1315,6 +1382,8 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 		_prompt_btn.position = Vector2(clampf(prompt_screen_pos.x - 65.0, 80.0, 1080.0), clampf(prompt_screen_pos.y - 36.0, 72.0, 620.0))
 	else:
 		_prompt_btn.visible = false
+
+	_update_interactive_ui(t)
 
 	_ui_acc += dt
 	if _ui_acc >= 0.15:
@@ -1472,3 +1541,125 @@ func _refresh_survival_hud(t: float) -> void:
 		_cold_badge.add_theme_stylebox_override("panel", _style(Color(0.03, 0.08, 0.18, 0.88), C_RED if any_frz else Color("#4f86d9"), 1, 5, 10, 4))
 
 	_bulk_hint.visible = _gs.bulkhead_hint_t > 0.0 and _gs.over_reason == ""
+	for i in range(_car_bar_hazard.size()):
+		_car_bar_hazard[i].visible = _gs.carriage_has_hazard(i) and (0.5 + 0.5 * sin(t * 7.0)) > 0.25
+	if _hazard_banner != null:
+		var show_hb: bool = (not _gs.active_hazards.is_empty()) and _gs.started and _gs.over_reason == "" and not _gs.repair_active
+		_hazard_banner.visible = show_hb
+		if show_hb:
+			var parts_txt: Array[String] = []
+			for h in _gs.active_hazards:
+				parts_txt.append("%s · %s (%s)" % [h["label"], _gs.carriages[int(h["car_idx"])]["short"], "upper" if int(h["floor"]) == 1 else "lower"])
+			_hazard_banner_lbl.text = "[!] HAZARD: " + "  |  ".join(parts_txt)
+
+
+func _build_interactive_ui() -> void:
+	# Hazard banner (top centre)
+	_hazard_banner = PanelContainer.new()
+	_hazard_banner.anchor_left = 0.5
+	_hazard_banner.anchor_right = 0.5
+	_hazard_banner.anchor_top = 0.0
+	_hazard_banner.offset_left = -260.0
+	_hazard_banner.offset_right = 260.0
+	_hazard_banner.offset_top = 118.0
+	_hazard_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hazard_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hazard_banner.add_theme_stylebox_override("panel", _style(Color(0.20, 0.05, 0.02, 0.86), Color("#ff5a2a"), 1, 6, 12, 4))
+	_hazard_banner_lbl = _mk_lbl("", 11, Color("#ffb08a"))
+	_hazard_banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hazard_banner.add_child(_hazard_banner_lbl)
+	_hazard_banner.visible = false
+	_hud_layer.add_child(_hazard_banner)
+
+	# Timing-bar repair minigame overlay
+	_repair_panel = PanelContainer.new()
+	_repair_panel.anchor_left = 0.5
+	_repair_panel.anchor_right = 0.5
+	_repair_panel.anchor_top = 1.0
+	_repair_panel.anchor_bottom = 1.0
+	_repair_panel.offset_left = -210.0
+	_repair_panel.offset_right = 210.0
+	_repair_panel.offset_top = -250.0
+	_repair_panel.offset_bottom = -118.0
+	_repair_panel.add_theme_stylebox_override("panel", _style(Color(0.03, 0.05, 0.07, 0.92), C_AMBER, 2, 8, 12, 8))
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	_repair_panel.add_child(vb)
+	_repair_title = _mk_lbl("REPAIR", 13, C_AMBER2)
+	_repair_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_repair_title)
+	_repair_track = Control.new()
+	_repair_track.custom_minimum_size = Vector2(396, 26)
+	_repair_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(_repair_track)
+	var trk_bg := ColorRect.new()
+	trk_bg.color = Color(1, 1, 1, 0.10)
+	trk_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	trk_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_repair_track.add_child(trk_bg)
+	_repair_zone = ColorRect.new()
+	_repair_zone.color = Color(0.35, 0.95, 0.45, 0.55)
+	_repair_zone.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_repair_track.add_child(_repair_zone)
+	_repair_needle = ColorRect.new()
+	_repair_needle.color = Color(1.0, 0.98, 0.9, 1.0)
+	_repair_needle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_repair_track.add_child(_repair_needle)
+	_repair_hits_lbl = _mk_lbl("", 11, C_PAPER)
+	_repair_hits_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_repair_hits_lbl)
+	_repair_info = _mk_lbl("Press SPACE / E or tap WELD when the needle is in the green zone", 10, C_MUTED)
+	_repair_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_repair_info)
+	var rb_row := HBoxContainer.new()
+	rb_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	rb_row.add_theme_constant_override("separation", 10)
+	vb.add_child(rb_row)
+	_repair_btn = _mk_btn("WELD / FIX", C_GREEN, Color(0.08, 0.22, 0.10, 0.95), 13)
+	_repair_btn.custom_minimum_size = Vector2(150, 34)
+	_repair_btn.focus_mode = Control.FOCUS_NONE
+	_repair_btn.pressed.connect(func(): repair_strike_requested.emit())
+	rb_row.add_child(_repair_btn)
+	_repair_cancel_btn = _mk_btn("Step away", C_LINE, Color(0, 0, 0, 0.6), 11)
+	_repair_cancel_btn.focus_mode = Control.FOCUS_NONE
+	_repair_cancel_btn.pressed.connect(func(): repair_cancel_requested.emit())
+	rb_row.add_child(_repair_cancel_btn)
+	_repair_panel.visible = false
+	_hud_layer.add_child(_repair_panel)
+
+
+func _update_interactive_ui(t: float) -> void:
+	if _hold_bar_bg == null:
+		return
+	var holding: bool = _gs.hold_kind != "" and _prompt_btn.visible
+	_hold_bar_bg.visible = holding
+	if holding:
+		_hold_bar_bg.position = _prompt_btn.position + Vector2(_prompt_btn.size.x * 0.5 - 75.0, -24.0)
+		_hold_bar_fill.size.x = 146.0 * clampf(_gs.hold_progress, 0.0, 1.0)
+		match _gs.hold_kind:
+			"bulkhead": _hold_bar_lbl.text = "Cranking bulkhead... %d%%" % int(round(_gs.hold_progress * 100.0))
+			"vent": _hold_bar_lbl.text = "Spinning vent wheel... %d%%" % int(round(_gs.hold_progress * 100.0))
+			"radiator": _hold_bar_lbl.text = "Purging radiator... %d%%" % int(round(_gs.hold_progress * 100.0))
+	if _repair_panel == null:
+		return
+	_repair_panel.visible = _gs.repair_active and _gs.started and _gs.over_reason == ""
+	if _repair_panel.visible:
+		var h: Dictionary = _gs.find_hazard(_gs.repair_hazard_id)
+		if not h.is_empty():
+			_repair_title.text = "REPAIR · %s" % String(h["label"]).to_upper()
+		var w: float = maxf(10.0, _repair_track.size.x)
+		var hgt: float = maxf(10.0, _repair_track.size.y)
+		_repair_zone.position = Vector2((_gs.repair_zone_c - _gs.repair_zone_half) * w, 0.0)
+		_repair_zone.size = Vector2(_gs.repair_zone_half * 2.0 * w, hgt)
+		_repair_needle.position = Vector2(_gs.repair_needle * w - 2.0, -3.0)
+		_repair_needle.size = Vector2(4.0, hgt + 6.0)
+		var dots: String = ""
+		for k in range(_gs.repair_needed):
+			dots += "●" if k < _gs.repair_hits else "○"
+		_repair_hits_lbl.text = "Welds %s  %d/%d%s" % [dots, _gs.repair_hits, _gs.repair_needed, "  · crew assisting (wider zone)" if _gs.repair_helper else ""]
+		if _gs.repair_flash_t > 0.0:
+			_repair_needle.color = Color("#7dff8a") if _gs.repair_flash_ok else Color("#ff5a4a")
+			_repair_info.text = "Good weld!" if _gs.repair_flash_ok else "Missed — try the swing again"
+		else:
+			_repair_needle.color = Color(1.0, 0.98, 0.9, 1.0)
+			_repair_info.text = "Press SPACE / E or tap WELD when the needle is in the green zone"

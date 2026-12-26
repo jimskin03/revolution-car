@@ -7,6 +7,7 @@ extends Control
 signal move_key_changed(key_name: String, pressed: bool)
 signal climb_requested
 signal interact_requested
+signal interact_hold_changed(pressed: bool)
 signal look_dragged(rel: Vector2)
 
 var _look_touch: int = -1
@@ -88,7 +89,8 @@ func _build_pad() -> void:
 	hbox.add_child(right_col)
 
 	var be := _make_btn("E · ACT", Vector2(74, 30))
-	be.pressed.connect(func(): interact_requested.emit())
+	be.button_down.connect(func(): interact_hold_changed.emit(true))
+	be.button_up.connect(func(): interact_hold_changed.emit(false))
 	right_col.add_child(be)
 
 	var bdeck := _make_btn("DECK", Vector2(74, 30))

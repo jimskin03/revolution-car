@@ -12,6 +12,12 @@ var _player: MeridianPlayerController
 var _ui: MeridianWorldUI
 var _mobile: MobileTouchControls
 
+# Hold-to-interact state (keyboard E, on-screen E, floating prompt)
+var _hold_sources: Dictionary = {}
+var _hold_time: float = 0.0
+var _hold_need: float = 1.0
+var _hold_lockout: bool = false
+
 
 func _ready() -> void:
 	_gs = get_node("GameState") as GameState
@@ -39,7 +45,10 @@ func _ready() -> void:
 	_ui.biome_cycle_requested.connect(func(): _sound.unlock(); _gs.cycle_biome())
 	_ui.track_cycle_requested.connect(func(): _sound.unlock(); _cycle_track())
 	_ui.carriage_clicked.connect(func(idx: int): _sound.unlock(); _player.jump_to_carriage(_gs, idx))
-	_ui.interact_clicked.connect(func(): _sound.unlock(); _do_interact())
+	_ui.interact_clicked.connect(func(): _sound.unlock())
+	_ui.interact_hold_changed.connect(func(p: bool): _sound.unlock(); _set_hold_source("prompt", p))
+	_ui.repair_strike_requested.connect(func(): _sound.unlock(); if _gs.repair_active: _gs.repair_strike())
+	_ui.repair_cancel_requested.connect(func(): _gs.cancel_repair())
 	_ui.climb_clicked.connect(func(): _sound.unlock(); _player.try_climb(_gs, 1 if _gs.floor_idx == 0 else 0))
 	_ui.pause_toggled.connect(func(): _gs.paused = not _gs.paused; _ui.refresh_hud())
 	_ui.mute_toggled.connect(func(): _sound.unlock(); _sound.set_muted(not _sound.muted); _ui.refresh_hud())
@@ -47,7 +56,7 @@ func _ready() -> void:
 
 	_mobile.move_key_changed.connect(func(k: String, p: bool): _player.set_touch_key(k, p))
 	_mobile.climb_requested.connect(func(): _sound.unlock(); _player.try_climb(_gs, 1 if _gs.floor_idx == 0 else 0))
-	_mobile.interact_requested.connect(func(): _sound.unlock(); _do_interact())
+	_mobile.interact_hold_changed.connect(func(p: bool): _sound.unlock(); _set_hold_source("touch", p))
 	_mobile.look_dragged.connect(func(rel: Vector2): _player.apply_look_drag(rel))
 
 
@@ -127,17 +136,21 @@ func _do_interact() -> void:
 		return
 	var nn: Dictionary = _find_near_npc()
 	if not _rear_door_has_priority(nn):
+		var hz: Dictionary = _gs.nearest_hazard(2.3)
+		if not hz.is_empty() and _hazard_beats_npc(hz, nn):
+			_gs.start_repair(int(hz["id"]))
+			return
 		var loco_ctl: String = _find_near_loco_control()
 		if loco_ctl == "reactor_overdrive":
 			_gs.toggle_overdrive()
 			return
 		elif loco_ctl == "coolant_valve":
-			_gs.vent_reactor()
-			return
+			return # vent is hold-to-spin
 		var bj: int = _gs.nearest_bulkhead(2.2)
 		if bj >= 0 and nn.is_empty():
-			_gs.toggle_bulkhead(bj)
-			return
+			return # bulkhead is hold-to-crank
+		if nn.is_empty() and _gs.nearest_radiator(2.0) >= 0:
+			return # radiator is hold-to-purge
 	if _rear_door_has_priority(nn):
 		_gs.toggle_rear_door(_gs.floor_idx)
 		return
@@ -149,6 +162,112 @@ func _do_interact() -> void:
 		_ui.open_engineering_log(String(nl["id"]))
 		return
 	_gs.run_carriage_action(_gs.get_player_car_idx())
+
+
+
+func _hazard_beats_npc(hz: Dictionary, nn: Dictionary) -> bool:
+	# A hazard right next to the Commander takes priority over talking, unless the NPC is clearly closer
+	if nn.is_empty():
+		return true
+	var hp: Vector2 = _gs.hazard_world_pos(hz)
+	var hd: float = Vector2(hp.x - _gs.player_x, hp.y - _gs.player_z).length()
+	var nd: float = Vector2(float(nn["x"]) - _gs.player_x, float(nn["z"]) - _gs.player_z).length()
+	return hd <= nd + 0.6
+
+
+func _hold_target() -> Dictionary:
+	# Returns {"kind": ..., "target": int, "need": float} for the hold interaction under the prompt
+	if not _gs.started or _gs.over_reason != "" or _gs.dialogue_npc_id != "" or _gs.active_log_id != "" or _gs.repair_active:
+		return {}
+	var nn: Dictionary = _find_near_npc()
+	if _rear_door_has_priority(nn):
+		return {}
+	var loco_ctl: String = _find_near_loco_control()
+	if loco_ctl == "coolant_valve":
+		return {"kind": "vent", "target": 0, "need": 1.2}
+	if loco_ctl == "reactor_overdrive":
+		return {}
+	var hz: Dictionary = _gs.nearest_hazard(2.3)
+	if not hz.is_empty() and nn.is_empty():
+		return {}
+	var bj: int = _gs.nearest_bulkhead(2.2)
+	if bj >= 0 and nn.is_empty():
+		return {"kind": "bulkhead", "target": bj, "need": 1.0}
+	if nn.is_empty():
+		var ri: int = _gs.nearest_radiator(2.0)
+		if ri >= 0:
+			return {"kind": "radiator", "target": ri, "need": 1.0}
+	return {}
+
+
+func _any_hold_source() -> bool:
+	for k in _hold_sources.keys():
+		if bool(_hold_sources[k]):
+			return true
+	return false
+
+
+func _set_hold_source(src: String, pressed: bool) -> void:
+	var was: bool = _any_hold_source()
+	_hold_sources[src] = pressed
+	var now: bool = _any_hold_source()
+	if pressed and not was:
+		if _gs.repair_active:
+			if src != "key":
+				_gs.repair_strike()
+			return
+		var ht: Dictionary = _hold_target()
+		if ht.is_empty():
+			_do_interact()
+			_hold_lockout = true
+			return
+		_hold_lockout = false
+		_hold_time = 0.0
+		_gs.hold_kind = String(ht["kind"])
+		_gs.hold_target = int(ht["target"])
+		_gs.hold_progress = 0.0
+		_hold_need = float(ht["need"])
+		if _gs.hold_kind == "vent" and (_gs.vent_cd > 0.0 or _gs.core_stress <= 0.5):
+			_gs.vent_reactor() # emits the deny message
+			_gs.hold_kind = ""
+			_hold_lockout = true
+	elif not pressed and was == false:
+		pass
+	if not now:
+		_hold_lockout = false
+		if _gs.hold_kind != "":
+			_gs.hold_kind = ""
+			_gs.hold_progress = 0.0
+			_hold_time = 0.0
+
+
+func _update_hold(dt: float) -> void:
+	if _gs.hold_kind == "":
+		return
+	if not _any_hold_source():
+		_gs.hold_kind = ""
+		_gs.hold_progress = 0.0
+		return
+	var ht: Dictionary = _hold_target()
+	if ht.is_empty() or String(ht["kind"]) != _gs.hold_kind or int(ht["target"]) != _gs.hold_target:
+		_gs.hold_kind = ""
+		_gs.hold_progress = 0.0
+		return
+	_hold_time += dt
+	_gs.hold_progress = clampf(_hold_time / _hold_need, 0.0, 1.0)
+	if _hold_time >= _hold_need:
+		var kind: String = _gs.hold_kind
+		var tgt: int = _gs.hold_target
+		_gs.hold_kind = ""
+		_gs.hold_progress = 0.0
+		_hold_time = 0.0
+		# Require release before another hold starts
+		for k in _hold_sources.keys():
+			_hold_sources[k] = false
+		match kind:
+			"bulkhead": _gs.toggle_bulkhead(tgt)
+			"vent": _gs.vent_reactor()
+			"radiator": _gs.purge_radiator(tgt)
 
 
 func _input(event: InputEvent) -> void:
@@ -165,6 +284,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and not event.pressed and (event as InputEventKey).keycode == KEY_E:
+		_set_hold_source("key", false)
 	if event is InputEventKey and event.pressed and not event.echo:
 		_sound.unlock()
 		var kc: int = (event as InputEventKey).keycode
@@ -192,10 +313,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			_ui.refresh_hud()
 			return
 		elif kc == KEY_E:
-			_do_interact()
+			if _gs.repair_active:
+				_gs.repair_strike()
+			else:
+				_set_hold_source("key", true)
 			return
 		elif kc == KEY_SPACE:
+			if _gs.repair_active:
+				_gs.repair_strike()
+				get_viewport().set_input_as_handled()
+				return
 			_player.try_climb(_gs, 1 if _gs.floor_idx == 0 else 0)
+			return
+		elif kc == KEY_ESCAPE and _gs.repair_active:
+			_gs.cancel_repair()
 			return
 		elif kc == KEY_EQUAL or kc == KEY_PLUS:
 			_player.zoom_by(-1.0)
@@ -217,6 +348,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
+	_update_hold(dt)
 	var t: float = float(Time.get_ticks_msec()) / 1000.0
 
 	_gs.current_sector_label = String(_track.get_track_hud()["label"])
@@ -241,14 +373,33 @@ func _process(delta: float) -> void:
 	var nn: Dictionary = _find_near_npc()
 	var rear_prio: bool = _rear_door_has_priority(nn)
 	var loco_ctl: String = "" if rear_prio else _find_near_loco_control()
+	var hz_near: Dictionary = {}
+	if not rear_prio and loco_ctl == "":
+		var hz_cand: Dictionary = _gs.nearest_hazard(2.3)
+		if not hz_cand.is_empty() and _hazard_beats_npc(hz_cand, nn):
+			hz_near = hz_cand
+			nn = {}
 	var bj: int = -1
-	if not rear_prio and loco_ctl == "" and nn.is_empty():
+	if not rear_prio and loco_ctl == "" and nn.is_empty() and hz_near.is_empty():
 		bj = _gs.nearest_bulkhead(2.2)
-	var nl: Dictionary = _find_near_log() if (nn.is_empty() and not rear_prio and loco_ctl == "" and bj < 0) else {}
+	var rad_i: int = -1
+	if not rear_prio and loco_ctl == "" and nn.is_empty() and hz_near.is_empty() and bj < 0:
+		rad_i = _gs.nearest_radiator(2.0)
+	var nl: Dictionary = _find_near_log() if (nn.is_empty() and not rear_prio and loco_ctl == "" and bj < 0 and hz_near.is_empty() and rad_i < 0) else {}
 	var prompt_kind: String = ""
 	var anchor_w: Vector3
 	var vis_p: bool = false
-	if _gs.started and loco_ctl != "":
+	if _gs.started and not hz_near.is_empty():
+		var hp: Vector2 = _gs.hazard_world_pos(hz_near)
+		anchor_w = _track.local_to_world(hp.x, GameData.deck_base_y(int(hz_near["floor"])) + 2.2, hp.y)
+		vis_p = not _player.camera.is_position_behind(anchor_w)
+		prompt_kind = "hazard"
+	elif _gs.started and rad_i >= 0:
+		var rp: Vector2 = _gs.radiator_world_pos(rad_i)
+		anchor_w = _track.local_to_world(rp.x, GameData.deck_base_y(_gs.floor_idx) + 1.6, rp.y - 0.3)
+		vis_p = not _player.camera.is_position_behind(anchor_w)
+		prompt_kind = "radiator"
+	elif _gs.started and loco_ctl != "":
 		var loco_base: float = float(_gs.find_car_idx("loco")) * GameData.CAR_LEN
 		var lx_off: float = 9.0 if loco_ctl == "reactor_overdrive" else 12.2
 		var lz_off: float = 1.55 if loco_ctl == "reactor_overdrive" else -1.55
