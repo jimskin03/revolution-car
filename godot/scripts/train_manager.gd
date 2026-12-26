@@ -1891,7 +1891,7 @@ func _update_survival_props(gs: GameState, track: TrackSpline, t: float, dt: flo
 		else:
 			cm.emission = Color(1.0, 0.65, 0.22)
 			cm.albedo_color = Color(1.0, 0.78, 0.36)
-	var warn: bool = gs.started and stress > 75.0
+	var warn: bool = gs.started and stress > 75.0 and not gs.sandbox
 	for s in _strobes:
 		var on: float = (0.5 + 0.5 * sin(t * 9.0 + float(s["phase"]) * PI)) if warn else 0.0
 		(s["mat"] as StandardMaterial3D).emission_energy_multiplier = 3.5 * on * on
