@@ -9,6 +9,48 @@ const FAR_SNOW_COUNT: int = 520
 const STREAK_COUNT: int = 420
 const BOGIE_SNOW_COUNT: int = 260
 
+const DUSK_LOW_MAP: Dictionary = {
+	"europe": Color(0.94, 0.70, 0.50),
+	"asia": Color(0.94, 0.66, 0.54),
+	"africa": Color(0.98, 0.68, 0.40),
+	"north_america": Color(0.92, 0.66, 0.48),
+	"south_america": Color(0.95, 0.68, 0.50),
+	"oceania": Color(0.98, 0.60, 0.42),
+	"antarctica": Color(0.76, 0.72, 0.80),
+}
+const DUSK_HIGH_MAP: Dictionary = {
+	"europe": Color(0.76, 0.56, 0.48),
+	"asia": Color(0.72, 0.54, 0.56),
+	"africa": Color(0.84, 0.58, 0.42),
+	"north_america": Color(0.70, 0.54, 0.52),
+	"south_america": Color(0.72, 0.56, 0.56),
+	"oceania": Color(0.82, 0.48, 0.44),
+	"antarctica": Color(0.46, 0.68, 0.78),
+}
+const AUR_LOW_MAP: Dictionary = {
+	"europe": Color(0.16, 0.94, 0.68),
+	"asia": Color(0.18, 0.88, 0.76),
+	"africa": Color(0.48, 0.82, 0.64),
+	"north_america": Color(0.14, 0.94, 0.66),
+	"south_america": Color(0.20, 0.92, 0.72),
+	"oceania": Color(0.26, 0.86, 0.70),
+	"antarctica": Color(0.12, 0.98, 0.70),
+}
+const AUR_HIGH_MAP: Dictionary = {
+	"europe": Color(0.36, 0.34, 0.78),
+	"asia": Color(0.42, 0.32, 0.74),
+	"africa": Color(0.56, 0.42, 0.58),
+	"north_america": Color(0.36, 0.30, 0.82),
+	"south_america": Color(0.28, 0.48, 0.80),
+	"oceania": Color(0.48, 0.30, 0.70),
+	"antarctica": Color(0.38, 0.28, 0.86),
+}
+const AUR_FLOOR_MAP: Dictionary = {
+	"europe": 0.44, "asia": 0.42, "africa": 0.24,
+	"north_america": 0.54, "south_america": 0.40,
+	"oceania": 0.36, "antarctica": 0.78,
+}
+
 var _env: Environment
 var _sky_shader_mat: ShaderMaterial
 var _sun: DirectionalLight3D
@@ -65,6 +107,9 @@ shader_type sky;
 uniform vec3 u_top : source_color = vec3(0.05, 0.09, 0.14);
 uniform vec3 u_mid : source_color = vec3(0.17, 0.24, 0.31);
 uniform vec3 u_horizon : source_color = vec3(0.42, 0.50, 0.58);
+uniform vec3 u_dusk_low : source_color = vec3(0.94, 0.70, 0.50);
+uniform vec3 u_dusk_high : source_color = vec3(0.76, 0.56, 0.48);
+uniform vec3 u_aur_sky : source_color = vec3(0.14, 0.76, 0.58);
 uniform vec3 u_moon_dir = vec3(0.596, 0.401, -0.697);
 uniform float u_cloud_cover = 0.72;
 uniform float u_aurora = 0.12;
@@ -171,12 +216,21 @@ void sky() {
 	float moon_dog = exp(-pow((ang_deg - 22.0) / 2.2, 2.0)) * alt_match * 0.24;
 	col += (vec3(0.92, 0.96, 1.0) * (moon_disc + corona) + halo_col + vec3(0.92, 0.96, 1.0) * moon_dog) * halo_vis;
 
-	// Eerie polar aurora sky glow band when active
-	float aur_band = smoothstep(0.08, 0.36, hc) * (1.0 - smoothstep(0.45, 0.78, hc));
-	col += vec3(0.12, 0.68, 0.56) * aur_band * u_aurora * (0.28 * (0.5 + 0.5 * c1));
+	// Eerie polar aurora sky glow band (biome-tinted, softly present at dusk)
+	float aur_band = smoothstep(0.08, 0.38, hc) * (1.0 - smoothstep(0.46, 0.80, hc));
+	float aur_wave = 0.5 + 0.5 * sin(atan(dir.z, dir.x) * 4.5 + u_time * 0.25);
+	col += u_aur_sky * aur_band * max(u_aurora, 0.38) * (0.30 + 0.24 * aur_wave) * (0.45 + 0.55 * c1);
+
+	// Biome-specific warm dusk horizon scatter toward the low sun/forward direction
+	vec3 dusk_dir = normalize(vec3(0.90, 0.12, -0.42));
+	float dusk_az = pow(max(0.0, dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(dusk_dir.x, 0.0, dusk_dir.z)))), 1.9);
+	float dusk_band = exp(-abs(h - 0.04) * 6.8);
+	vec3 dusk_col = mix(u_dusk_low, u_dusk_high, clamp(hc * 2.8, 0.0, 1.0));
+	col += dusk_col * dusk_az * dusk_band * 0.68;
 
 	// Horizon mist blend
-	col = mix(col, u_horizon, exp(-abs(h) * 11.0) * 0.52);
+	vec3 hor_final = mix(u_horizon, mix(u_dusk_low, u_dusk_high, 0.45) * 0.88, dusk_az * 0.44);
+	col = mix(col, hor_final, exp(-abs(h) * 9.5) * 0.54);
 
 	COLOR = max(col, vec3(0.0));
 }
@@ -366,89 +420,103 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	_current_fog_color = haze_c.lerp(Color8(12, 19, 28), _tunnel_dim * 0.65)
 	if _env != null:
 		_env.fog_light_color = _current_fog_color
-		var base_dens: float = 0.0020
+		var base_dens: float = 0.00155
 		match gs.weather_id:
-			"whiteout": base_dens = 0.0052
-			"icestorm": base_dens = 0.0038
-			"duststorm": base_dens = 0.0032
-			"coldsnap": base_dens = 0.0026
-			"clear": base_dens = 0.0011
-		var fog_scale: float = 0.62 if cam_mode == "fulltrain" else 0.96
-		var target_dens: float = minf(0.0034 if cam_mode == "fulltrain" else 0.0068, base_dens * fog_scale + _tunnel_dim * 0.0024)
+			"whiteout": base_dens = 0.0029
+			"icestorm": base_dens = 0.0024
+			"duststorm": base_dens = 0.0022
+			"coldsnap": base_dens = 0.0018
+			"clear": base_dens = 0.00095
+		var fog_scale: float = 0.60 if cam_mode == "fulltrain" else 0.92
+		var target_dens: float = minf(0.0023 if cam_mode == "fulltrain" else 0.0052, base_dens * fog_scale + _tunnel_dim * 0.0020)
 		_env.fog_density += (target_dens - _env.fog_density) * minf(1.0, dt * 2.2)
-		_env.ambient_light_color = haze_c.lightened(0.14)
-		_env.ambient_light_energy = 0.58 * light_scale
+		_env.ambient_light_color = haze_c.lightened(0.16)
+		_env.ambient_light_energy = 0.62 * light_scale
 
-	var aur_str: float = clampf(maxf(float(blend["aurora_base"]), 0.95 if gs.weather_id == "aurora_storm" else (0.25 if gs.weather_id == "clear" else 0.08)), 0.0, 1.0)
-	var cloud_cov: float = 0.94 if gs.weather_id == "whiteout" else (0.80 if gs.weather_id in ["icestorm", "snow"] else (0.44 if gs.weather_id == "clear" else 0.68))
-	var star_vis: float = 0.10 if gs.weather_id == "whiteout" else (0.95 if gs.weather_id == "clear" else (0.84 if gs.weather_id == "aurora_storm" else 0.52))
+	var c_from: String = String(blend["from"])
+	var c_to: String = String(blend["to"])
+	var c_k: float = float(blend["k"])
+
+	var dl: Color = (DUSK_LOW_MAP.get(c_from, Color(0.94, 0.70, 0.50)) as Color).lerp(DUSK_LOW_MAP.get(c_to, Color(0.94, 0.70, 0.50)) as Color, c_k)
+	var dh: Color = (DUSK_HIGH_MAP.get(c_from, Color(0.76, 0.56, 0.48)) as Color).lerp(DUSK_HIGH_MAP.get(c_to, Color(0.76, 0.56, 0.48)) as Color, c_k)
+	var al: Color = (AUR_LOW_MAP.get(c_from, Color(0.16, 0.94, 0.68)) as Color).lerp(AUR_LOW_MAP.get(c_to, Color(0.16, 0.94, 0.68)) as Color, c_k)
+	var ah: Color = (AUR_HIGH_MAP.get(c_from, Color(0.36, 0.34, 0.78)) as Color).lerp(AUR_HIGH_MAP.get(c_to, Color(0.36, 0.34, 0.78)) as Color, c_k)
+	var am: Color = al.lerp(ah, 0.48)
+	var af: float = lerpf(float(AUR_FLOOR_MAP.get(c_from, 0.42)), float(AUR_FLOOR_MAP.get(c_to, 0.42)), c_k)
+
+	var aur_str: float = clampf(maxf(float(blend["aurora_base"]), 0.95 if gs.weather_id == "aurora_storm" else (af + 0.10 if gs.weather_id == "clear" else af)), 0.0, 1.0)
+	var cloud_cov: float = 0.82 if gs.weather_id == "whiteout" else (0.70 if gs.weather_id in ["icestorm", "snow"] else (0.40 if gs.weather_id == "clear" else 0.56))
+	var star_vis: float = 0.24 if gs.weather_id == "whiteout" else (0.95 if gs.weather_id == "clear" else (0.88 if gs.weather_id == "aurora_storm" else 0.62))
 	if _sky_shader_mat != null:
 		var moon_rot := Basis(Vector3.UP, -track.world_heading_rad) * _moon_base_dir
-		_sky_shader_mat.set_shader_parameter("u_top", top_c)
-		_sky_shader_mat.set_shader_parameter("u_mid", mid_c)
-		_sky_shader_mat.set_shader_parameter("u_horizon", hor_c)
+		_sky_shader_mat.set_shader_parameter("u_top", top_c.lerp(Color(0.09, 0.16, 0.25), 0.32))
+		_sky_shader_mat.set_shader_parameter("u_mid", mid_c.lerp(Color(0.22, 0.32, 0.42), 0.32))
+		_sky_shader_mat.set_shader_parameter("u_horizon", hor_c.lerp(Color(0.56, 0.60, 0.64), 0.32))
+		_sky_shader_mat.set_shader_parameter("u_dusk_low", dl)
+		_sky_shader_mat.set_shader_parameter("u_dusk_high", dh)
+		_sky_shader_mat.set_shader_parameter("u_aur_sky", al * 0.82)
 		_sky_shader_mat.set_shader_parameter("u_moon_dir", moon_rot.normalized())
 		_sky_shader_mat.set_shader_parameter("u_cloud_cover", cloud_cov)
 		_sky_shader_mat.set_shader_parameter("u_aurora", aur_str)
 		_sky_shader_mat.set_shader_parameter("u_star_vis", star_vis)
 		_sky_shader_mat.set_shader_parameter("u_time", t)
 
-	# Biome-reactive tri-point lighting (Key Sun + SkyFill + RimLight)
-	var c_from: String = String(blend["from"])
-	var c_to: String = String(blend["to"])
-	var c_k: float = float(blend["k"])
+	# Biome-reactive polar dusk tri-point lighting (warm dusk Sun + cool SkyFill + ice RimLight)
 	var sun_map: Dictionary = {
-		"europe": Color(0.80, 0.88, 0.96),
-		"asia": Color(0.78, 0.86, 0.94),
-		"africa": Color(0.90, 0.85, 0.76),
-		"north_america": Color(0.76, 0.86, 0.96),
-		"south_america": Color(0.82, 0.89, 0.91),
-		"oceania": Color(0.88, 0.83, 0.76),
-		"antarctica": Color(0.66, 0.92, 0.90),
+		"europe": Color(1.0, 0.85, 0.68),
+		"asia": Color(0.96, 0.84, 0.70),
+		"africa": Color(1.0, 0.82, 0.62),
+		"north_america": Color(0.94, 0.86, 0.74),
+		"south_america": Color(0.96, 0.88, 0.76),
+		"oceania": Color(1.0, 0.82, 0.64),
+		"antarctica": Color(0.84, 0.94, 0.94),
 	}
 	var fill_map: Dictionary = {
-		"europe": Color(0.46, 0.58, 0.72),
-		"asia": Color(0.44, 0.54, 0.66),
-		"africa": Color(0.58, 0.56, 0.52),
-		"north_america": Color(0.42, 0.56, 0.70),
-		"south_america": Color(0.44, 0.58, 0.64),
-		"oceania": Color(0.56, 0.54, 0.56),
-		"antarctica": Color(0.32, 0.68, 0.68),
+		"europe": Color(0.42, 0.58, 0.78),
+		"asia": Color(0.40, 0.56, 0.74),
+		"africa": Color(0.54, 0.58, 0.62),
+		"north_america": Color(0.40, 0.56, 0.76),
+		"south_america": Color(0.42, 0.58, 0.72),
+		"oceania": Color(0.52, 0.56, 0.66),
+		"antarctica": Color(0.32, 0.68, 0.74),
 	}
 	var rim_map: Dictionary = {
-		"europe": Color(0.56, 0.72, 0.90),
-		"asia": Color(0.52, 0.68, 0.84),
-		"africa": Color(0.76, 0.66, 0.54),
-		"north_america": Color(0.54, 0.74, 0.92),
-		"south_america": Color(0.52, 0.76, 0.80),
-		"oceania": Color(0.74, 0.64, 0.56),
-		"antarctica": Color(0.36, 0.88, 0.82),
+		"europe": Color(0.72, 0.86, 0.98),
+		"asia": Color(0.66, 0.82, 0.96),
+		"africa": Color(0.88, 0.76, 0.64),
+		"north_america": Color(0.68, 0.84, 0.98),
+		"south_america": Color(0.64, 0.84, 0.92),
+		"oceania": Color(0.86, 0.74, 0.66),
+		"antarctica": Color(0.44, 0.92, 0.86),
 	}
 	if _sun != null:
-		var sun_tint: Color = (sun_map.get(c_from, Color(0.82, 0.90, 0.98)) as Color).lerp(sun_map.get(c_to, Color(0.82, 0.90, 0.98)) as Color, c_k)
-		var sun_energy: float = 1.48 if gs.weather_id == "clear" else (0.92 if gs.weather_id == "whiteout" else 1.24)
+		var sun_tint: Color = (sun_map.get(c_from, Color(1.0, 0.85, 0.68)) as Color).lerp(sun_map.get(c_to, Color(1.0, 0.85, 0.68)) as Color, c_k)
+		var sun_energy: float = 1.62 if gs.weather_id == "clear" else (1.02 if gs.weather_id == "whiteout" else 1.40)
 		_sun.light_color = sun_tint
 		_sun.light_energy = sun_energy * light_scale
 	if _sky_fill != null:
-		var fill_tint: Color = (fill_map.get(c_from, Color(0.46, 0.59, 0.72)) as Color).lerp(fill_map.get(c_to, Color(0.46, 0.59, 0.72)) as Color, c_k)
+		var fill_tint: Color = (fill_map.get(c_from, Color(0.42, 0.58, 0.78)) as Color).lerp(fill_map.get(c_to, Color(0.42, 0.58, 0.78)) as Color, c_k)
 		_sky_fill.light_color = fill_tint
-		_sky_fill.light_energy = (0.72 if gs.weather_id == "whiteout" else 0.54) * light_scale
+		_sky_fill.light_energy = (0.78 if gs.weather_id == "whiteout" else 0.66) * light_scale
 	if _rim_light != null:
-		var rim_tint: Color = (rim_map.get(c_from, Color(0.56, 0.74, 0.90)) as Color).lerp(rim_map.get(c_to, Color(0.56, 0.74, 0.90)) as Color, c_k)
+		var rim_tint: Color = (rim_map.get(c_from, Color(0.72, 0.86, 0.98)) as Color).lerp(rim_map.get(c_to, Color(0.72, 0.86, 0.98)) as Color, c_k)
 		if gs.weather_id == "aurora_storm":
-			rim_tint = rim_tint.lerp(Color(0.34, 0.88, 0.72), 0.55)
+			rim_tint = rim_tint.lerp(Color(0.36, 0.92, 0.74), 0.55)
 		_rim_light.light_color = rim_tint
-		_rim_light.light_energy = (0.94 if gs.weather_id == "aurora_storm" else 0.68) * light_scale
+		_rim_light.light_energy = (1.05 if gs.weather_id == "aurora_storm" else 0.82) * light_scale
 
-	# Polar Aurora ribbons
+	# Polar Aurora ribbons (always softly drifting overhead along forward dusk horizon)
 	_aurora_group.visible = aur_str > 0.14
-	_aurora_group.rotation.y = -track.world_heading_rad
+	_aurora_group.rotation.y = -track.world_heading_rad - 1.15
 	if _aurora_group.visible:
 		for i in range(_aurora_meshes.size()):
-			var wave: float = (0.56 + 0.20 * sin(t * 1.1 + i * 1.9)) if gs.weather_id == "aurora_storm" else (0.30 + 0.12 * sin(t * 0.65 + i * 2.1))
+			var wave: float = (0.68 + 0.18 * sin(t * 1.1 + i * 1.9)) if gs.weather_id == "aurora_storm" else (0.58 + 0.14 * sin(t * 0.55 + i * 2.1))
+			_aurora_mats[i].set_shader_parameter("u_color_low", al)
+			_aurora_mats[i].set_shader_parameter("u_color_mid", am)
+			_aurora_mats[i].set_shader_parameter("u_color_high", ah)
 			_aurora_mats[i].set_shader_parameter("u_time", t)
-			_aurora_mats[i].set_shader_parameter("u_strength", clampf(aur_str * wave, 0.0, 0.74))
-			_aurora_meshes[i].position.y = 340.0 + i * 56.0 + sin(t * 0.32 + i) * 16.0
+			_aurora_mats[i].set_shader_parameter("u_strength", clampf(aur_str * wave, 0.0, 0.80))
+			_aurora_meshes[i].position.y = 205.0 + i * 48.0 + sin(t * 0.32 + i) * 12.0
 
 	# Curve-safe Multi-Layer Blizzard
 	var is_gust: bool = gs.turb_cause_id in ["storm_gust", "bridge_resonance"]

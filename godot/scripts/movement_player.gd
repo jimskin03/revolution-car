@@ -61,10 +61,11 @@ func set_camera_mode(mode: String) -> void:
 		_target_dist = 15.8
 		_cam_pitch = 0.12
 	else:
-		_cam_yaw = -PI * 0.5
-		_cam_dist = 132.0
-		_target_dist = 132.0
-		_cam_pitch = 0.30
+		# Elevated hero rear-3/4 chase angle from left quarter looking forward along viaduct, aurora & dusk horizon
+		_cam_yaw = 0.28
+		_cam_dist = 66.0
+		_target_dist = 66.0
+		_cam_pitch = 0.175
 		_cam_init = false
 	camera_mode_changed.emit(mode)
 
@@ -159,11 +160,10 @@ func handle_unhandled_input(event: InputEvent) -> void:
 func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t: float) -> void:
 	if not gs.started:
 		_auto_walk_active = false
-		# Title screen sweeping cinematic orbit
-		var focus_x: float = 110.0 + sin(t * 0.14) * 32.0
-		var target_w: Vector3 = track.local_to_world(focus_x, 3.6, 0.0)
-		var orbit_a: float = t * 0.12
-		var cpos := Vector3(target_w.x + cos(orbit_a) * 36.0, target_w.y + 11.5 + sin(t * 0.15) * 3.2, target_w.z + 40.0 + sin(t * 0.18) * 6.0)
+		# Title screen sweeping elevated rear-3/4 hero chase angle down the viaduct toward dusk horizon
+		var focus_x: float = 152.0 + sin(t * 0.14) * 10.0
+		var target_w: Vector3 = track.local_to_world(focus_x, 4.4, 0.0)
+		var cpos: Vector3 = track.local_to_world(94.0 + sin(t * 0.16) * 4.0, 17.5 + sin(t * 0.18) * 1.4, -18.0 + cos(t * 0.13) * 2.5)
 		camera.global_position = cpos
 		camera.look_at(target_w, Vector3.UP)
 		return
@@ -250,14 +250,14 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 	_cam_dist += (_target_dist - _cam_dist) * (1.0 - exp(-dt * 12.0))
 	if camera_mode == "fulltrain":
 		var follow_w: float = clampf(1.0 - (_cam_dist - 40.0) / 260.0, 0.30, 1.0)
-		var focus_x: float = lerpf(GameData.TRAIN_TOTAL_LEN * 0.5, gs.player_x, follow_w)
-		var focus_y: float = lerpf(GameData.ROOF_Y * 0.48, GameData.deck_base_y(gs.floor_idx) + 1.6, follow_w * 0.5)
-		var focus_z: float = gs.player_z * follow_w * 0.35
+		var focus_x: float = lerpf(GameData.TRAIN_TOTAL_LEN * 0.72, clampf(gs.player_x + 28.0, 60.0, GameData.TRAIN_TOTAL_LEN), follow_w)
+		var focus_y: float = lerpf(GameData.ROOF_Y * 0.72, GameData.deck_base_y(gs.floor_idx) + 3.2, follow_w * 0.35)
+		var focus_z: float = gs.player_z * follow_w * 0.25
 		var t_w: Vector3 = track.local_to_world(focus_x, focus_y, focus_z)
 		var fx: float = cos(_cam_yaw)
 		var fz: float = sin(_cam_yaw)
 		var hd: float = cos(_cam_pitch) * _cam_dist
-		var des_pos := Vector3(t_w.x - fx * hd, t_w.y + sin(_cam_pitch) * _cam_dist + 4.0, t_w.z - fz * hd)
+		var des_pos := Vector3(t_w.x - fx * hd, t_w.y + sin(_cam_pitch) * _cam_dist + 3.2, t_w.z - fz * hd)
 		if not _cam_init:
 			_smooth_target = t_w
 			_smooth_pos = des_pos

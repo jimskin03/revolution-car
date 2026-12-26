@@ -159,6 +159,16 @@ const CONTINENT_TINTS: Dictionary = {
 	"antarctica": Color(0.52, 0.64, 0.72),
 }
 
+const CONTINENT_TERRAIN_PALETTES: Dictionary = {
+	"europe": [Color(0.84, 0.89, 0.95), Color(0.56, 0.66, 0.76), Color(0.28, 0.34, 0.41), Color(0.48, 0.54, 0.62), Color(0.26, 0.40, 0.52), Color(0.42, 0.56, 0.68)],
+	"asia": [Color(0.82, 0.86, 0.92), Color(0.50, 0.60, 0.72), Color(0.22, 0.25, 0.30), Color(0.40, 0.44, 0.52), Color(0.24, 0.36, 0.48), Color(0.38, 0.52, 0.64)],
+	"africa": [Color(0.84, 0.79, 0.72), Color(0.62, 0.56, 0.50), Color(0.36, 0.30, 0.25), Color(0.58, 0.50, 0.42), Color(0.38, 0.46, 0.52), Color(0.58, 0.64, 0.68)],
+	"north_america": [Color(0.82, 0.88, 0.94), Color(0.50, 0.62, 0.74), Color(0.24, 0.30, 0.38), Color(0.42, 0.49, 0.58), Color(0.22, 0.36, 0.48), Color(0.36, 0.52, 0.66)],
+	"south_america": [Color(0.84, 0.88, 0.90), Color(0.52, 0.64, 0.68), Color(0.26, 0.32, 0.34), Color(0.46, 0.52, 0.54), Color(0.22, 0.44, 0.50), Color(0.38, 0.60, 0.66)],
+	"oceania": [Color(0.82, 0.74, 0.68), Color(0.60, 0.50, 0.46), Color(0.36, 0.24, 0.22), Color(0.58, 0.40, 0.34), Color(0.36, 0.44, 0.52), Color(0.56, 0.60, 0.66)],
+	"antarctica": [Color(0.88, 0.93, 0.98), Color(0.54, 0.70, 0.82), Color(0.22, 0.36, 0.48), Color(0.44, 0.62, 0.76), Color(0.18, 0.44, 0.58), Color(0.36, 0.68, 0.80)],
+}
+
 const TURB_BOULDER_COUNT: int = 30
 const TURB_PLUME_COUNT: int = 16
 
@@ -508,6 +518,13 @@ func _make_terrain_shader() -> ShaderMaterial:
 shader_type spatial;
 render_mode cull_disabled;
 
+uniform vec3 u_snow_lit : source_color = vec3(0.84, 0.89, 0.95);
+uniform vec3 u_snow_shade : source_color = vec3(0.56, 0.66, 0.76);
+uniform vec3 u_cliff_dark : source_color = vec3(0.28, 0.34, 0.41);
+uniform vec3 u_cliff_light : source_color = vec3(0.48, 0.54, 0.62);
+uniform vec3 u_pool_dark : source_color = vec3(0.26, 0.40, 0.52);
+uniform vec3 u_pool_light : source_color = vec3(0.42, 0.56, 0.68);
+
 varying vec3 v_world_pos;
 varying vec3 v_world_nrm;
 varying vec3 v_col;
@@ -538,33 +555,49 @@ void vertex() {
 void fragment() {
 	float slope = clamp(1.0 - abs(v_world_nrm.y), 0.0, 1.0);
 	float strata = vnoise2(vec2(v_world_pos.x * 0.025 + v_world_pos.z * 0.025, v_world_pos.y * 0.24));
-	float strata_band = smoothstep(0.32, 0.72, sin(v_world_pos.y * 0.55 + strata * 4.2) * 0.5 + 0.5);
+	float strata_band = smoothstep(0.30, 0.72, sin(v_world_pos.y * 0.62 + strata * 4.2) * 0.5 + 0.5);
+	// Vertical concrete-and-ice buttress streaks on steep viaduct/canyon cliffs
+	float v_streak = vnoise2(vec2((v_world_pos.x + v_world_pos.z) * 0.19, v_world_pos.y * 0.04));
+	float v_rib = smoothstep(0.38, 0.78, sin((v_world_pos.x + v_world_pos.z) * 0.42 + v_streak * 2.4) * 0.5 + 0.5);
 
-	// Wind-carved sastrugi snow ripples on flats
-	float sastrugi = vnoise2(vec2(v_world_pos.x * 0.06, v_world_pos.z * 0.22 + sin(v_world_pos.x * 0.03) * 1.6));
-	float sastrugi_hi = vnoise2(vec2(v_world_pos.x * 0.14 + 3.1, v_world_pos.z * 0.42));
+	// Crisp wind-carved sastrugi snow ripples on flats
+	float sastrugi = vnoise2(vec2(v_world_pos.x * 0.055, v_world_pos.z * 0.20 + sin(v_world_pos.x * 0.028) * 1.6));
+	float sastrugi_hi = vnoise2(vec2(v_world_pos.x * 0.14 + 3.1, v_world_pos.z * 0.40));
+	float micro_spark = vnoise2(v_world_pos.xz * 1.25);
 
-	// Crevasse blue glacier veins in deep chasms
+	// Exposed frozen glacial blue-slate ice pools in flat low basins & deep chasms
+	float basin_mask = (1.0 - smoothstep(-2.0, 6.0, v_world_pos.y)) * (1.0 - smoothstep(0.08, 0.26, slope));
+	float ice_pool = smoothstep(0.46, 0.68, vnoise2(v_world_pos.xz * 0.022 + vec2(4.2, -1.8))) * basin_mask;
 	float deep_mask = 1.0 - smoothstep(-48.0, -14.0, v_world_pos.y);
-	float crevasse = smoothstep(0.62, 0.86, vnoise2(v_world_pos.xz * 0.075));
+	float crevasse = smoothstep(0.58, 0.84, vnoise2(v_world_pos.xz * 0.075));
+	float ice_crack = smoothstep(0.76, 0.90, vnoise2(v_world_pos.xz * 0.14));
 
 	// Dark rubble scree near valley bases
 	float scree_n = vnoise2(v_world_pos.xz * 0.36);
-	float scree_mask = smoothstep(0.10, 0.38, slope) * (1.0 - smoothstep(10.0, 48.0, v_world_pos.y));
+	float scree_mask = smoothstep(0.14, 0.42, slope) * (1.0 - smoothstep(10.0, 48.0, v_world_pos.y));
 
-	vec3 col = v_col;
-	// Steep cliff strata bands
-	col = mix(col, col * vec3(0.58, 0.62, 0.68), smoothstep(0.16, 0.52, slope) * strata_band * 0.52);
-	// Sastrugi highlights & troughs
-	col += vec3(0.06, 0.075, 0.095) * (sastrugi * 0.65 + sastrugi_hi * 0.35 - 0.5) * (1.0 - slope);
+	// Brighter, crisper alabaster snow/frost flats vs cool shaded cliff faces (biome-reactive)
+	vec3 snow_flat = mix(u_snow_shade, u_snow_lit, smoothstep(0.35, 0.78, sastrugi * 0.6 + sastrugi_hi * 0.4));
+	vec3 col = mix(v_col, snow_flat, (1.0 - smoothstep(0.08, 0.38, slope)) * 0.74);
+	// Subtle frosty drift grain
+	col += vec3(0.05, 0.06, 0.08) * (micro_spark - 0.5) * (1.0 - slope);
+	// Steep cliff strata + vertical ice/concrete/rock streaks
+	vec3 cliff_col = mix(u_cliff_dark, u_cliff_light, v_rib * 0.55 + strata_band * 0.45);
+	col = mix(col, cliff_col, smoothstep(0.24, 0.56, slope) * 0.76);
+	// Vertical dark crevice weathering on steep drop-offs
+	col = mix(col, col * vec3(0.56, 0.62, 0.70), smoothstep(0.32, 0.64, slope) * smoothstep(0.42, 0.82, v_streak) * 0.58);
 	// Dark scree rubble grit
-	col = mix(col, vec3(0.12, 0.14, 0.17), scree_mask * smoothstep(0.42, 0.80, scree_n) * 0.46);
+	col = mix(col, vec3(0.14, 0.17, 0.21), scree_mask * smoothstep(0.44, 0.82, scree_n) * 0.42);
+	// Exposed frozen lake/glacier/salt-brine sheets in flat valleys
+	vec3 pool_col = mix(u_pool_dark, u_pool_light, vnoise2(v_world_pos.xz * 0.09));
+	pool_col = mix(pool_col, mix(u_pool_light, u_snow_lit, 0.45), ice_crack * 0.48);
+	col = mix(col, pool_col, ice_pool * 0.78);
 	// Glacial crevasse blue-cyan veins
-	col = mix(col, vec3(0.18, 0.38, 0.54), deep_mask * crevasse * 0.62);
+	col = mix(col, mix(u_pool_dark, vec3(0.18, 0.38, 0.56), 0.55), deep_mask * crevasse * 0.64);
 
 	ALBEDO = clamp(col, 0.0, 1.0);
-	ROUGHNESS = mix(0.84, 0.42, deep_mask * crevasse * 0.8);
-	METALLIC = mix(0.04, 0.18, deep_mask * crevasse * 0.6);
+	ROUGHNESS = mix(mix(0.84, 0.24, ice_pool * 0.85), 0.38, deep_mask * crevasse * 0.8);
+	METALLIC = mix(mix(0.04, 0.16, ice_pool * 0.7), 0.18, deep_mask * crevasse * 0.6);
 }
 """
 	var mat := ShaderMaterial.new()
@@ -1266,7 +1299,7 @@ func _build_multimesh_props() -> void:
 		_catenary_seeds.append({"snapped": snapped, "lean": lean_ang})
 
 	var wall_box := BoxMesh.new()
-	wall_box.size = Vector3(11.5, 4.8, 1.8)
+	wall_box.size = Vector3(13.2, 3.4, 1.35)
 	var wall_mat := ShaderMaterial.new()
 	wall_mat.shader = _apoc_prop_shader
 	wall_mat.set_shader_parameter("u_has_tex", 0.0)
@@ -1294,18 +1327,53 @@ func _load_glb(path: String) -> Node3D:
 
 
 func _build_portals_and_gantries() -> void:
+	var beacon_mat := StandardMaterial3D.new()
+	beacon_mat.albedo_color = Color(1.0, 0.36, 0.18)
+	beacon_mat.emission_enabled = true
+	beacon_mat.emission = Color(1.0, 0.32, 0.14)
+	beacon_mat.emission_energy_multiplier = 4.2
+	beacon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var beacon_mesh := SphereMesh.new()
+	beacon_mesh.radius = 0.44
+	beacon_mesh.height = 0.88
+
 	for i in range(PYLON_COUNT):
 		var pylon := _load_glb("res://models/biomes/apoc_bridge_pylon.glb")
 		pylon.visible = false
+		# Weather bridge tower steel darker gunmetal-concrete so spires read cleanly against polar sky
+		var p_stack: Array = [pylon]
+		while not p_stack.is_empty():
+			var pn: Node = p_stack.pop_back()
+			if pn is MeshInstance3D:
+				var pmi := pn as MeshInstance3D
+				if pmi.mesh != null:
+					for si in range(pmi.mesh.get_surface_count()):
+						var pmat: Material = pmi.get_active_material(si)
+						if pmat is StandardMaterial3D:
+							var pd := (pmat as StandardMaterial3D).duplicate() as StandardMaterial3D
+							pd.albedo_color = pd.albedo_color * Color(0.46, 0.50, 0.56)
+							pd.roughness = 0.72
+							pd.metallic = 0.48
+							pmi.set_surface_override_material(si, pd)
+			for pch in pn.get_children():
+				p_stack.append(pch)
 		var foot := MeshInstance3D.new()
 		var fb := BoxMesh.new()
 		fb.size = Vector3(5.8, 66.0, 18.0)
 		var fm := StandardMaterial3D.new()
-		fm.albedo_color = Color8(32, 41, 51)
+		fm.albedo_color = Color8(36, 44, 54)
 		foot.mesh = fb
 		foot.material_override = fm
 		foot.position.y = -34.2
 		pylon.add_child(foot)
+		# Twin glowing aviation warning beacons locked directly onto apoc_bridge_pylon spire peaks
+		for sz_b in [-7.50, 7.50]:
+			var bcn := MeshInstance3D.new()
+			bcn.mesh = beacon_mesh
+			bcn.material_override = beacon_mat
+			bcn.position = Vector3(0.0, 39.96, sz_b)
+			bcn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			pylon.add_child(bcn)
 		add_child(pylon)
 		_bridge_pylons.append(pylon)
 
@@ -1396,11 +1464,14 @@ func _build_portals_and_gantries() -> void:
 				lmat = lamp_dead
 			else:
 				lmat = StandardMaterial3D.new()
-				lmat.albedo_color = Color8(255, 190, 92) if li == 0 else Color8(158, 212, 234)
+				lmat.albedo_color = Color(1.0, 0.78, 0.38) if li == 0 else Color(1.0, 0.88, 0.62)
+				lmat.emission_enabled = true
+				lmat.emission = lmat.albedo_color
+				lmat.emission_energy_multiplier = 3.4
 				lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			var b := MeshInstance3D.new()
 			var sm := SphereMesh.new()
-			sm.radius = 0.19
+			sm.radius = 0.28
 			b.mesh = sm
 			b.material_override = lmat
 			b.position = Vector3(-0.42, 12.0, lz)
@@ -1584,6 +1655,9 @@ func _build_mid_ruins() -> void:
 				band_scale = 2.40
 
 			var hr: Array = PROP_HEIGHT_RANGE.get(pid, [14.0, 26.0])
+			# Keep pine cones reasonably proportioned instead of oversized smooth pyramids
+			if pid == "pine_cluster" or pid.begins_with("cc0_snow_pine"):
+				band_scale = minf(band_scale, 1.15)
 			var target_h: float = lerpf(float(hr[0]), float(hr[1]), _seeded(seed_base + 3.0)) * band_scale
 			var meta: Dictionary = mesh_cache[pid]
 			var norm_s: float = target_h / float(meta["height"])
@@ -1650,15 +1724,17 @@ func _build_mid_ruins() -> void:
 			var rot_min_y: float = float(bstats["rot_min_y"])
 			var rot_h: float = float(bstats["rot_h"])
 
-			var min_safe_z: float = 26.0 + world_r * 1.18
+			var min_safe_z: float = 28.0 + world_r * 1.24
 			dist_z = maxf(dist_z, min_safe_z)
 
-			var sink_m: float = 2.4
+			var sink_m: float = 4.6
 			if cat == "building":
 				if collapse_state == 2:
-					sink_m = 2.4 + rot_h * 0.20
+					sink_m = 4.4 + rot_h * 0.24
 				elif collapse_state == 1:
-					sink_m = 2.6 + rot_h * 0.14
+					sink_m = 4.2 + rot_h * 0.18
+			elif cat == "infra":
+				sink_m = 4.8
 
 			var base_x: float = (float(i) / float(PROPS_PER_CONTINENT)) * PROP_SPAN_X - 820.0 + (_seeded(seed_base + 4.0) - 0.5) * 32.0
 			var side: float = -1.0 if (i % 2 == 0) else 1.0
@@ -2297,12 +2373,18 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 				dz = maxf(min_z, minf(dz, 0.68 / c_k))
 			var gy_mid: float = _terrain_height_ev(track, side, dz)
 			var gy_local: float = gy_mid
+			var slope_sink: float = 2.6
 			if dz < 280.0:
 				var probe: float = minf(wr * 0.7, 22.0)
-				gy_local = minf(gy_mid, minf(_terrain_height_ev(track, side, maxf(18.0, dz - probe)), _terrain_height_ev(track, side, dz + probe)))
+				var gy_in: float = _terrain_height_ev(track, side, maxf(18.0, dz - probe))
+				var gy_out: float = _terrain_height_ev(track, side, dz + probe)
+				gy_local = minf(gy_mid, minf(gy_in, gy_out))
+				slope_sink += maxf(0.0, maxf(gy_in, gy_out) - gy_local) * 0.35
 			else:
-				gy_local = minf(gy_mid, _terrain_height_ev(track, side, maxf(18.0, dz - 16.0)))
-			var gy: float = track.ev_pos.y + gy_local
+				var gy_in_f: float = _terrain_height_ev(track, side, maxf(18.0, dz - 18.0))
+				gy_local = minf(gy_mid, gy_in_f)
+				slope_sink += maxf(0.0, maxf(gy_mid, gy_in_f) - gy_local) * 0.30
+			var gy: float = track.ev_pos.y + gy_local - slope_sink
 			var pos := Vector3(track.ev_pos.x + rx * side * dz, gy + float(sl["min_y_off"]), track.ev_pos.z + rz * side * dz)
 			var parent_xf := Transform3D(sl["rot_scaled_basis"] as Basis, pos)
 			for part in parts:
@@ -2381,6 +2463,17 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		_chasm_mat.set_shader_parameter("u_fog_color", fog_color)
 		_chasm_mat.set_shader_parameter("u_fog_density", fog_density)
 
+	# Cross-blended signature dusk terrain palettes for all 7 continents
+	if _terrain_mat != null:
+		var pa: Array = CONTINENT_TERRAIN_PALETTES.get(from_id, CONTINENT_TERRAIN_PALETTES["europe"])
+		var pb: Array = CONTINENT_TERRAIN_PALETTES.get(to_id, CONTINENT_TERRAIN_PALETTES["europe"])
+		_terrain_mat.set_shader_parameter("u_snow_lit", (pa[0] as Color).lerp(pb[0] as Color, b_k))
+		_terrain_mat.set_shader_parameter("u_snow_shade", (pa[1] as Color).lerp(pb[1] as Color, b_k))
+		_terrain_mat.set_shader_parameter("u_cliff_dark", (pa[2] as Color).lerp(pb[2] as Color, b_k))
+		_terrain_mat.set_shader_parameter("u_cliff_light", (pa[3] as Color).lerp(pb[3] as Color, b_k))
+		_terrain_mat.set_shader_parameter("u_pool_dark", (pa[4] as Color).lerp(pb[4] as Color, b_k))
+		_terrain_mat.set_shader_parameter("u_pool_light", (pa[5] as Color).lerp(pb[5] as Color, b_k))
+
 	# MultiMesh sleepers
 	var sl_step: float = 4.4
 	var sl_off: float = fposmod(track.scroll_s, sl_step)
@@ -2440,18 +2533,19 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			ret_mm.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = -1.0 if (track.ev_cliff_side < -0.15 or (i & 1) == 0) else 1.0
-			var pos: Vector3 = track.ev_pos + track.ev_right * (side * 6.3) + track.ev_up * 1.3
+			var pos: Vector3 = track.ev_pos + track.ev_right * (side * 6.0) + track.ev_up * 0.15
 			var w_basis: Basis = Basis(Vector3.UP, -track.ev_yaw) * Basis.from_euler(Vector3(0.0, 0.0, _retaining_seeds[i]))
 			ret_mm.set_instance_transform(i, Transform3D(w_basis, pos))
 
-	# Suspension bridge pylons (Colab-baked GLB)
-	var pylon_step: float = 135.0
+	# Suspension bridge pylons (Colab-baked GLB) across bridges, viaducts, and high ledges
+	var pylon_step: float = 128.0
 	var pylon_off: float = fposmod(track.scroll_s, pylon_step)
 	for i in range(_bridge_pylons.size()):
 		var slot: Node3D = _bridge_pylons[i]
 		var u: float = -820.0 + float(i) * pylon_step - pylon_off
 		track.eval_frame(u)
-		if track.ev_bridge_w > 0.30 and u > -855.0 and u < 1530.0:
+		var is_ledge_or_brg: bool = track.ev_bridge_w > 0.22 or (absf(track.ev_cliff_side) > 0.45 and track.ev_tunnel_w < 0.2)
+		if is_ledge_or_brg and u > -855.0 and u < 1530.0:
 			slot.visible = true
 			var p: Vector3 = track.ev_pos
 			slot.position = Vector3(p.x, p.y - 1.0, p.z)

@@ -29,6 +29,8 @@ var _spark_seeds: Array[Vector4] = []
 var _reactor_ring_a: MeshInstance3D
 var _reactor_ring_b: MeshInstance3D
 var _reactor_core_mat: StandardMaterial3D
+var _pantograph_arc: MeshInstance3D
+var _pantograph_arc_mat: StandardMaterial3D
 
 var _interior_glass_mat: StandardMaterial3D
 var _bellows_mat: StandardMaterial3D
@@ -102,7 +104,7 @@ func _ready() -> void:
 	_build_brake_sparks()
 
 
-func _enhance_carriage_steel_materials(root: Node) -> void:
+func _enhance_carriage_steel_materials(root: Node, cid: String) -> void:
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
 		if mi.mesh != null:
@@ -110,17 +112,40 @@ func _enhance_carriage_steel_materials(root: Node) -> void:
 				var mat: Material = mi.get_active_material(si)
 				if mat is StandardMaterial3D:
 					var mname: String = mat.resource_name.to_lower()
+					# Warm sunlit golden-emerald botanical glow inside the Agri greenhouse dome
+					if cid == "agri" and ("greenhouse" in mname or "glazing" in mname or "glass" in mname):
+						var gdup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						gdup.albedo_color = Color(0.92, 0.88, 0.58, 0.72)
+						gdup.emission_enabled = true
+						gdup.emission = Color(0.96, 0.84, 0.44)
+						gdup.emission_energy_multiplier = 1.75
+						gdup.roughness = 0.16
+						gdup.metallic = 0.12
+						gdup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+						gdup.cull_mode = BaseMaterial3D.CULL_DISABLED
+						mi.set_surface_override_material(si, gdup)
+						continue
 					if ("glass" in mname) or ("glazing" in mname) or ("sightgauge" in mname) or ("glow" in mname) or ("snow" in mname) or ("foliage" in mname):
 						continue
-					if ("hull" in mname) or ("trim" in mname) or ("stripe" in mname) or ("steel" in mname) or ("rib" in mname) or ("brass" in mname):
+					if ("hull" in mname) or ("steel" in mname) or ("rib" in mname):
 						var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 						if dup.albedo_texture == null:
 							dup.albedo_texture = _steel_tex["albedo"]
+						dup.albedo_color = dup.albedo_color.lerp(Color(0.16, 0.22, 0.29), 0.55)
 						dup.roughness_texture = _steel_tex["rough"]
-						dup.metallic = maxf(dup.metallic, 0.78)
+						dup.roughness = minf(dup.roughness, 0.38)
+						dup.metallic = maxf(dup.metallic, 0.86)
 						mi.set_surface_override_material(si, dup)
+					elif ("trim" in mname) or ("stripe" in mname) or ("brass" in mname):
+						var tdup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						if tdup.albedo_texture == null:
+							tdup.albedo_texture = _steel_tex["albedo"]
+						tdup.roughness_texture = _steel_tex["rough"]
+						tdup.roughness = minf(tdup.roughness, 0.30)
+						tdup.metallic = maxf(tdup.metallic, 0.88)
+						mi.set_surface_override_material(si, tdup)
 	for ch in root.get_children():
-		_enhance_carriage_steel_materials(ch)
+		_enhance_carriage_steel_materials(ch, cid)
 
 
 func _load_glb(path: String) -> Node3D:
@@ -200,7 +225,7 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	# Colab-GPU Cycles-baked Snowpiercer GLB carriage shell (PR #28)
 	var glb := _load_glb("res://models/carriages/%s.glb" % cid)
 	_hide_glb_nodes(glb, cid)
-	_enhance_carriage_steel_materials(glb)
+	_enhance_carriage_steel_materials(glb, cid)
 	holder.add_child(glb)
 
 	var walls_pos: Array[Node3D] = []
@@ -223,14 +248,14 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	ext_seal.visible = false
 	holder.add_child(ext_seal)
 
-	# Exterior window glow material (warm amber vs cool ice-blue contrast)
+	# Exterior window glow material (cinematic warm golden amber interior glow across the train)
 	var is_cool: bool = cid in ["medical", "water", "security"]
 	var ext_win_mat := StandardMaterial3D.new()
-	ext_win_mat.albedo_color = Color8(53, 80, 100) if is_cool else Color8(75, 56, 24)
+	ext_win_mat.albedo_color = Color8(68, 80, 92) if is_cool else Color8(92, 68, 30)
 	ext_win_mat.emission_enabled = true
-	ext_win_mat.emission = Color8(204, 236, 255) if is_cool else Color8(255, 206, 112)
-	ext_win_mat.emission_energy_multiplier = 1.65 if int(c["power"]) > 0 else 0.08
-	ext_win_mat.roughness = 0.22
+	ext_win_mat.emission = Color8(245, 224, 178) if is_cool else Color8(255, 198, 102)
+	ext_win_mat.emission_energy_multiplier = 2.35 if int(c["power"]) > 0 else 0.08
+	ext_win_mat.roughness = 0.20
 	ext_win_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	# Inter-carriage bellows + sliding double-leaf gangway doors
@@ -492,6 +517,26 @@ func _build_headlights() -> void:
 	_prow_spot.shadow_enabled = false
 	add_child(_prow_spot)
 
+	# Intermittent electric overhead catenary arc flash above EXEC/LOCO pantograph
+	var arc_q := QuadMesh.new()
+	arc_q.size = Vector2(5.2, 2.8)
+	_pantograph_arc_mat = StandardMaterial3D.new()
+	_pantograph_arc_mat.albedo_texture = _steam_tex
+	_pantograph_arc_mat.albedo_color = Color(1.0, 0.90, 0.58, 0.0)
+	_pantograph_arc_mat.emission_enabled = true
+	_pantograph_arc_mat.emission = Color(1.0, 0.86, 0.48)
+	_pantograph_arc_mat.emission_energy_multiplier = 4.6
+	_pantograph_arc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_pantograph_arc_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_pantograph_arc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pantograph_arc_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_pantograph_arc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_pantograph_arc = MeshInstance3D.new()
+	_pantograph_arc.mesh = arc_q
+	_pantograph_arc.material_override = _pantograph_arc_mat
+	_pantograph_arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_pantograph_arc)
+
 
 func _build_steam_and_mist() -> void:
 	var puff_q := QuadMesh.new()
@@ -668,8 +713,8 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		if solid_ext:
 			var is_cool: bool = String(c["id"]) in ["medical", "water", "security"]
 			var emat: StandardMaterial3D = rig["ext_win_mat"]
-			emat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else (Color("#c8ecff") if is_cool else Color("#ffc868"))
-			emat.emission_energy_multiplier = ((1.55 + float(c["power"]) * 0.35) * flick * tf) if lit else 0.05
+			emat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else (Color("#f0ddb2") if is_cool else Color("#ffc464"))
+			emat.emission_energy_multiplier = ((2.25 + float(c["power"]) * 0.45) * flick * tf) if lit else 0.05
 
 		var lmat: StandardMaterial3D = rig["lamp_mat"]
 		lmat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else Color(String(c["glow"]))
@@ -726,6 +771,17 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		var aim_pos: Vector3 = track.local_to_world(GameData.TRAIN_TOTAL_LEN + 38.0, -0.5, 0.0)
 		_prow_spot.global_position = prow_pos
 		_prow_spot.look_at(aim_pos, Vector3.UP)
+
+	# Intermittent electric catenary pantograph arc sparkle near EXEC/LOCO roof
+	if _pantograph_arc != null:
+		var arc_sig: float = sin(t * 23.0) * sin(t * 7.3) * sin(t * 2.1)
+		var arc_on: bool = loco_lit and arc_sig > 0.72
+		_pantograph_arc.visible = arc_on
+		if arc_on:
+			var arc_u: float = GameData.TRAIN_TOTAL_LEN - 27.5 + sin(t * 17.0) * 8.0
+			_pantograph_arc.global_position = track.local_to_world(arc_u, GameData.ROOF_Y + 2.05, sin(t * 31.0) * 0.45)
+			_pantograph_arc_mat.albedo_color.a = clampf((arc_sig - 0.72) * 3.2, 0.0, 0.92)
+			_pantograph_arc.scale = Vector3.ONE * (0.7 + (arc_sig - 0.72) * 2.4)
 
 	# Billowing cumulus exhaust steam plumes (warm-to-cool shift + sinusoidal fade)
 	var horn_boost: float = 1.48 if gs.loco_horn_pull_t > 0.0 else 1.0
