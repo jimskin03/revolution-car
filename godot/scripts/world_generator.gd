@@ -195,6 +195,15 @@ var _mid_mat: ShaderMaterial
 var _far_tex_cache: Dictionary = {}
 var _last_far_biome: String = ""
 
+# Avalanche Tunnel (route sector "trestle_gorge") twin flanking mountain walls + alpine backdrop
+const AVALANCHE_SEG_LEN: float = 96.0
+const AVALANCHE_SLOTS_PER_SIDE: int = 28
+const AVALANCHE_SINK_M: float = 420.0
+var _avalanche_mtns: Array[Node3D] = [] # each slot holds "a" and "b" variant children
+var _avalanche_far_tex: Texture2D = null
+var _avalanche_backdrop_on: bool = false
+var _avalanche_applied_far: String = ""
+
 var _terrain_left_mi: MeshInstance3D
 var _terrain_right_mi: MeshInstance3D
 var _terrain_left_mesh: ArrayMesh
@@ -345,6 +354,7 @@ func _ready() -> void:
 	_build_valley_mist()
 	_build_landmarks()
 	_build_turbulence_vfx()
+	_build_avalanche_mountains()
 
 
 func make_soft_disc_tex() -> ImageTexture:
@@ -1195,6 +1205,116 @@ func _build_sky_cylinders() -> void:
 	if ResourceLoader.exists(mid_path):
 		_mid_mat.set_shader_parameter("u_map", load(mid_path))
 		_mid_mat.set_shader_parameter("u_has_map", 1.0)
+	var av_far_path: String = "res://assets/biomes/avalanche-tunnel-far.png"
+	if ResourceLoader.exists(av_far_path):
+		_avalanche_far_tex = load(av_far_path) as Texture2D
+
+
+# Sector weight for the Avalanche Tunnel (trestle_gorge, loop s 4500..5400): 1.0 across
+# 4560..5340, smooth fade to 0 at 4380 / 5520. Sub-Glacial Bore (9900..10800) stays untouched.
+func _avalanche_w(ws: float) -> float:
+	var s: float = fposmod(ws, TrackSpline.TRACK_CYCLE_LEN)
+	if s >= 4560.0 and s <= 5340.0:
+		return 1.0
+	if s > 4380.0 and s < 4560.0:
+		return smoothstep(4380.0, 4560.0, s)
+	if s > 5340.0 and s < 5520.0:
+		return 1.0 - smoothstep(5340.0, 5520.0, s)
+	return 0.0
+
+
+func _avalanche_mountain_material(ao_path: String) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://assets/biomes/avalanche_mountain.gdshader") as Shader
+	if ResourceLoader.exists(ao_path):
+		m.set_shader_parameter("u_ao", load(ao_path))
+		m.set_shader_parameter("u_use_ao", 1.0)
+	else:
+		m.set_shader_parameter("u_use_ao", 0.0)
+	# The right-side (+Z) GLBs were exported with inverted normals; flip them so the
+	# cliff faces toward the track catch the sun instead of rendering black.
+	m.set_shader_parameter("u_flip_normals", 1.0 if "_right_" in ao_path else 0.0)
+	return m
+
+
+func _apply_avalanche_material(n: Node, mat: ShaderMaterial) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				mi.set_surface_override_material(si, mat)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 64.0
+	for ch in n.get_children():
+		_apply_avalanche_material(ch, mat)
+
+
+func _build_avalanche_mountains() -> void:
+	var root := Node3D.new()
+	root.name = "AvalancheTunnelMountains"
+	add_child(root)
+	var mats: Dictionary = {}
+	for key in ["left_a", "left_b", "right_a", "right_b"]:
+		mats[key] = _avalanche_mountain_material("res://models/biomes/avalanche_mtn_%s_ao.png" % key)
+	for side_name in ["left", "right"]:
+		for i in range(AVALANCHE_SLOTS_PER_SIDE):
+			var slot := Node3D.new()
+			slot.name = "AvalancheMtn_%s_%d" % [side_name, i]
+			slot.visible = false
+			for variant in ["a", "b"]:
+				var key: String = "%s_%s" % [side_name, variant]
+				var path: String = "res://models/biomes/avalanche_mtn_%s.glb" % key
+				if not ResourceLoader.exists(path):
+					push_warning("Avalanche mountain missing: " + path)
+					continue
+				var inst := _load_glb(path)
+				inst.name = variant
+				_apply_avalanche_material(inst, mats[key] as ShaderMaterial)
+				slot.add_child(inst)
+			root.add_child(slot)
+			_avalanche_mtns.append(slot)
+
+
+func _update_avalanche_mountains(track: TrackSpline) -> void:
+	if _avalanche_mtns.is_empty():
+		return
+	var step: float = AVALANCHE_SEG_LEN
+	var off: float = fposmod(track.scroll_s, step)
+	for i in range(_avalanche_mtns.size()):
+		var slot: Node3D = _avalanche_mtns[i]
+		var k: int = i % AVALANCHE_SLOTS_PER_SIDE
+		var u: float = -960.0 + float(k) * step - off
+		track.eval_frame(u)
+		var w: float = _avalanche_w(track.ev_world_s)
+		if w <= 0.002 or u < -1060.0 or u > 1740.0:
+			slot.visible = false
+			continue
+		slot.visible = true
+		# Rise / sink smoothly at the sector ends so the walls never pop in or out
+		var sink: float = (1.0 - w) * AVALANCHE_SINK_M
+		slot.transform = Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), track.ev_pos - track.ev_up * (0.8 + sink))
+		# Keep a/b alternation locked to world position so recycled slots never swap variant visibly
+		var seg_idx: int = int(floor(track.ev_world_s / step + 0.5))
+		var want_b: bool = (seg_idx & 1) == 1
+		for ch in slot.get_children():
+			(ch as Node3D).visible = (String(ch.name) == "b") == want_b
+
+
+func _update_avalanche_backdrop(track: TrackSpline, bid: String) -> void:
+	var want: bool = _avalanche_far_tex != null and _avalanche_w(track.scroll_s + TrackSpline.U_REF) > 0.5
+	if want:
+		if not _avalanche_backdrop_on or _avalanche_applied_far != "avalanche":
+			_far_mat.set_shader_parameter("u_map", _avalanche_far_tex)
+			_far_mat.set_shader_parameter("u_has_map", 1.0)
+			_avalanche_applied_far = "avalanche"
+		_avalanche_backdrop_on = true
+	elif _avalanche_backdrop_on:
+		_avalanche_backdrop_on = false
+		var restore: String = bid if _far_tex_cache.has(bid) else _last_far_biome
+		if _far_tex_cache.has(restore):
+			_far_mat.set_shader_parameter("u_map", _far_tex_cache[restore])
+			_far_mat.set_shader_parameter("u_has_map", 1.0)
+		_avalanche_applied_far = restore
 
 
 func _build_abyss_floor() -> void:
@@ -2665,6 +2785,13 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 				hide_slot = true
 			elif hide_fn_mode == 2 and float(sl["fade_seed"]) >= blend_k:
 				hide_slot = true
+			if not hide_slot:
+				var av_dz: float = float(sl["dist_z"])
+				if av_dz >= 27.0 and av_dz <= 520.0:
+					var av_wx: float = fposmod(float(sl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
+					track.eval_frame(clampf(av_wx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0))
+					if _avalanche_w(track.ev_world_s) > 0.05:
+						hide_slot = true
 			if hide_slot:
 				if not bool(sl["hidden"]):
 					sl["hidden"] = true
@@ -2746,6 +2873,13 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 				hide_r = true
 			elif hide_fn_mode == 2 and float(rsl["fade_seed"]) >= blend_k:
 				hide_r = true
+			if not hide_r:
+				var av_rdz: float = float(rsl["dist_z"])
+				if av_rdz >= 27.0 and av_rdz <= 520.0:
+					var av_rwx: float = fposmod(float(rsl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
+					track.eval_frame(clampf(av_rwx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0))
+					if _avalanche_w(track.ev_world_s) > 0.05:
+						hide_r = true
 			if hide_r:
 				if not bool(rsl["hidden"]):
 					rsl["hidden"] = true
@@ -2789,6 +2923,8 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		_far_mat.set_shader_parameter("u_map", _far_tex_cache[bid])
 		_far_mat.set_shader_parameter("u_has_map", 1.0)
 		_last_far_biome = bid
+		_avalanche_applied_far = bid
+	_update_avalanche_backdrop(track, bid)
 	var scroll_m: float = gs.distance * 48.0 + (0.0 if gs.started else t * 4.2)
 	_far_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.00045, 1.0))
 	_far_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
@@ -2945,6 +3081,9 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			slot.transform = Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), track.ev_pos - track.ev_up * 0.8)
 		else:
 			slot.visible = false
+
+	# Avalanche Tunnel twin flanking mountain walls (rise/sink at the sector ends)
+	_update_avalanche_mountains(track)
 
 	# Aged & storm-tilted overhead signal gantries with dead / flickering lamps
 	var gan_step: float = 125.0

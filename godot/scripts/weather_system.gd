@@ -434,6 +434,9 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	track.eval_frame(clampf(sample_u, 0.0, GameData.TRAIN_TOTAL_LEN))
 	var tw: float = track.ev_tunnel_w
 	var target_dim: float = clampf((tw - 0.15) / 0.55, 0.0, 1.0) if tw > 0.2 else 0.0
+	# Avalanche Tunnel is an open snowshed between twin mountain walls: keep daylight so the
+	# snow-draped cliffs and alpine backdrop stay bright (Sub-Glacial Bore keeps its tunnel dim).
+	target_dim *= 1.0 - _avalanche_sector_w(track.scroll_s + TrackSpline.U_REF)
 	_tunnel_dim += (target_dim - _tunnel_dim) * minf(1.0, dt * 3.5)
 	var light_scale: float = 1.0 - _tunnel_dim * 0.84
 
@@ -655,3 +658,14 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 			var oy: float = -0.35 + ph * 2.1 + sin(t * 7.0 + float(i)) * 0.22
 			var pos: Vector3 = track.ev_pos + track.ev_right * oz + track.ev_up * oy
 			bogie_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
+
+
+func _avalanche_sector_w(ws: float) -> float:
+	var s: float = fposmod(ws, TrackSpline.TRACK_CYCLE_LEN)
+	if s >= 4560.0 and s <= 5340.0:
+		return 1.0
+	if s > 4380.0 and s < 4560.0:
+		return smoothstep(4380.0, 4560.0, s)
+	if s > 5340.0 and s < 5520.0:
+		return 1.0 - smoothstep(5340.0, 5520.0, s)
+	return 0.0
