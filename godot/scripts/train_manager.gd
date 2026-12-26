@@ -63,7 +63,13 @@ func _ready() -> void:
 	_brass_mat.metallic = 0.88
 	_brass_mat.roughness = 0.28
 
-	if ResourceLoader.exists("res://assets/textures/frosted_steel_albedo.png") and ResourceLoader.exists("res://assets/textures/frosted_steel_normal.png") and ResourceLoader.exists("res://assets/textures/frosted_steel_rough.png"):
+	if ResourceLoader.exists("res://textures/pbr/steel_albedo.jpg") and ResourceLoader.exists("res://textures/pbr/steel_normal.jpg") and ResourceLoader.exists("res://textures/pbr/steel_rough.jpg"):
+		_steel_tex = {
+			"albedo": load("res://textures/pbr/steel_albedo.jpg"),
+			"normal": load("res://textures/pbr/steel_normal.jpg"),
+			"rough": load("res://textures/pbr/steel_rough.jpg"),
+		}
+	elif ResourceLoader.exists("res://assets/textures/frosted_steel_albedo.png") and ResourceLoader.exists("res://assets/textures/frosted_steel_normal.png") and ResourceLoader.exists("res://assets/textures/frosted_steel_rough.png"):
 		_steel_tex = {
 			"albedo": load("res://assets/textures/frosted_steel_albedo.png"),
 			"normal": load("res://assets/textures/frosted_steel_normal.png"),
@@ -148,7 +154,7 @@ func _enhance_carriage_steel_materials(root: Node, cid: String) -> void:
 						if _steel_tex.has("normal"):
 							dup.normal_enabled = true
 							dup.normal_texture = _steel_tex["normal"]
-							dup.normal_scale = 0.85
+							dup.normal_scale = 0.75
 						dup.roughness = clampf(dup.roughness, 0.44, 0.62)
 						dup.metallic = maxf(dup.metallic, 0.80)
 						mi.set_surface_override_material(si, dup)
@@ -614,10 +620,11 @@ func _build_headlights() -> void:
 func _build_steam_and_mist() -> void:
 	var puff_q := QuadMesh.new()
 	puff_q.size = Vector2(2.6, 2.6)
-	for i in range(28):
+	# 26 Locomotive stack puffs + 16 Industrial (car 4) & Water (car 5) roof vent puffs = 42 total
+	for i in range(42):
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = _steam_tex
-		mat.albedo_color = Color(0.92, 0.94, 0.97, 0.42)
+		mat.albedo_color = Color(0.94, 0.96, 0.99, 0.44)
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
@@ -628,10 +635,18 @@ func _build_steam_and_mist() -> void:
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+		var is_loco_plume: bool = (i < 26)
+		var src_u: float = GameData.TRAIN_TOTAL_LEN - 4.4
+		if not is_loco_plume:
+			# Car 4 (Industrial) or Car 5 (Water) roof vents
+			var car_idx: int = 4 if (i % 2 == 0) else 5
+			src_u = (float(car_idx) + 0.52) * GameData.CAR_LEN
 		_steam_puffs.append({
 			"node": mi, "mat": mat,
-			"phase": float(i % 14) / 14.0,
-			"side": -1.15 if i < 14 else 1.15,
+			"phase": float(i % (13 if is_loco_plume else 8)) / float(13 if is_loco_plume else 8),
+			"side": (-1.15 if i < 13 else 1.15) if is_loco_plume else (-0.6 if (i % 4 < 2) else 0.6),
+			"src_u": src_u,
+			"is_loco": is_loco_plume,
 		})
 
 	var mist_q := QuadMesh.new()
@@ -868,19 +883,23 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 			for sp_info in _pantograph_sparks:
 				(sp_info["node"] as MeshInstance3D).visible = false
 
-	# Billowing cumulus exhaust steam plumes (warm-to-cool shift + sinusoidal fade)
+	# Billowing cumulus exhaust steam plumes (Loco + Industrial + Water vents, scaled by throttle speed)
 	var horn_boost: float = 1.48 if gs.loco_horn_pull_t > 0.0 else 1.0
+	var thr_scale: float = 0.55 + gs.throttle_cur * 0.85
 	var s_drv: float = gs.steam_t if gs.started else t
-	var base_u: float = GameData.TRAIN_TOTAL_LEN - 4.4
 	for sp in _steam_puffs:
-		var ph: float = fposmod(s_drv * 0.34 + float(sp["phase"]), 1.0)
-		track.eval_pose(base_u - ph * 34.0)
+		var is_loco_p: bool = bool(sp["is_loco"])
+		var trail_len: float = (34.0 if is_loco_p else 20.0) * thr_scale
+		var ph: float = fposmod(s_drv * (0.34 if is_loco_p else 0.42) + float(sp["phase"]), 1.0)
+		track.eval_pose(float(sp["src_u"]) - ph * trail_len)
 		var node: MeshInstance3D = sp["node"]
-		node.position = track.ev_pos + track.ev_up * (GameData.ROOF_Y + 0.85 + ph * 8.0 * horn_boost) + track.ev_right * (float(sp["side"]) + sin(t * 1.3 + float(sp["phase"]) * 12.0) * (0.7 + ph * 1.3))
-		node.scale = Vector3.ONE * (0.85 + ph * 4.5) * horn_boost
+		var rise_h: float = (8.0 if is_loco_p else 5.2) * (horn_boost if is_loco_p else 1.0)
+		node.position = track.ev_pos + track.ev_up * (GameData.ROOF_Y + 0.85 + ph * rise_h) + track.ev_right * (float(sp["side"]) + sin(t * 1.3 + float(sp["phase"]) * 12.0) * (0.55 + ph * 1.2))
+		var p_scl: float = (0.85 + ph * (4.5 if is_loco_p else 2.8)) * (horn_boost if is_loco_p else 0.92) * clampf(0.75 + gs.throttle_cur * 0.35, 0.72, 1.35)
+		node.scale = Vector3.ONE * p_scl
 		var smat: StandardMaterial3D = sp["mat"]
-		var sc: Color = Color(0.96, 0.92, 0.84).lerp(Color(0.71, 0.79, 0.86), minf(1.0, ph * 1.35))
-		sc.a = minf(0.58, 0.44 * horn_boost) * sin(ph * PI)
+		var sc: Color = (Color(0.96, 0.94, 0.90) if is_loco_p else Color(0.90, 0.95, 1.0)).lerp(Color(0.76, 0.84, 0.92), minf(1.0, ph * 1.35))
+		sc.a = minf(0.60, (0.44 if is_loco_p else 0.32) * (horn_boost if is_loco_p else 1.0)) * sin(ph * PI)
 		smat.albedo_color = sc
 
 	# Pneumatic coupling & brake-line mist billboards (intensified during severe turbulence)
