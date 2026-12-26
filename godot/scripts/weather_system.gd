@@ -8,6 +8,7 @@ extends Node3D
 const FAR_SNOW_COUNT: int = 520
 const STREAK_COUNT: int = 420
 const BOGIE_SNOW_COUNT: int = 260
+const PROW_PLUME_COUNT: int = 220
 
 const DUSK_LOW_MAP: Dictionary = {
 	"europe": Color(0.80, 0.76, 0.74),
@@ -77,6 +78,10 @@ var _streak_mat: StandardMaterial3D
 
 var _bogie_mm: MultiMeshInstance3D
 var _bogie_seeds: Array[Vector3] = []
+var _prow_mm: MultiMeshInstance3D
+var _prow_mat: StandardMaterial3D
+var _prow_seeds: Array[Vector3] = []
+var slipstream_intensity: float = 0.0 # 0 at STOP .. 1 at FAST (read by tests / HUD)
 var _bogie_mat: StandardMaterial3D
 
 
@@ -394,6 +399,29 @@ func _build_blizzard() -> void:
 	for _i in range(BOGIE_SNOW_COUNT):
 		_bogie_seeds.append(Vector3(rng.randf(), rng.randf(), rng.randf()))
 
+	# Layer 4: Locomotive prow snow-plow plume (spray thrown up & backward off the nose wedge)
+	var pm := MultiMesh.new()
+	pm.transform_format = MultiMesh.TRANSFORM_3D
+	pm.instance_count = PROW_PLUME_COUNT
+	var p_quad := QuadMesh.new()
+	p_quad.size = Vector2(0.9, 0.9)
+	pm.mesh = p_quad
+	_prow_mat = StandardMaterial3D.new()
+	_prow_mat.albedo_texture = flake_tex
+	_prow_mat.albedo_color = Color(0.93, 0.97, 1.0, 0.5)
+	_prow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_prow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_prow_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_prow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_prow_mm = MultiMeshInstance3D.new()
+	_prow_mm.multimesh = pm
+	_prow_mm.material_override = _prow_mat
+	_prow_mm.extra_cull_margin = 400.0
+	_prow_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_prow_mm)
+	for _i in range(PROW_PLUME_COUNT):
+		_prow_seeds.append(Vector3(rng.randf(), rng.randf(), rng.randf()))
+
 
 func get_fog_color() -> Color:
 	return _current_fog_color
@@ -577,6 +605,11 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		0.25, 1.35
 	)
 	var wind_speed: float = 26.0 + intensity * 32.0 + gs.throttle_cur * 26.0 + turb * (62.0 if is_gust else 20.0)
+	# Speed feel: 0 at STOP, ~0.25 at 1x, 1.0 at FAST (visual scroll m/s / 285)
+	var feel: float = GameState.speed_feel(gs.visual_speed_mps) if gs.started else 0.0
+	slipstream_intensity = feel
+	var moving_k: float = clampf(gs.throttle_cur / 0.45, 0.0, 1.0) if gs.started else 0.0
+	wind_speed += feel * feel * 150.0
 	var is_wide: bool = (cam_mode == "fulltrain")
 	var hx: float = 135.0 if is_wide else 56.0
 	var hz: float = 82.0 if is_wide else 36.0
@@ -617,9 +650,12 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 					out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 3.2 - absf(lz)))
 		far_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, out_p))
 
-	_streak_mat.albedo_color.a = clampf(0.18 + intensity * 0.38, 0.12, 0.72)
+	_streak_mat.albedo_color.a = clampf(0.18 + intensity * 0.38 + feel * 0.30, 0.12, 0.92)
 	var s_len_scale: float = clampf(0.75 + intensity * 0.85, 0.6, 2.2)
-	var streak_basis: Basis = ac_basis.scaled(Vector3(s_len_scale, 1.0, 1.0))
+	# High-speed slipstream: stretch flakes into long horizontal wind ribbons along the track
+	s_len_scale *= 1.0 + feel * feel * 5.5 + feel * 1.2
+	var s_thick: float = 1.0 + feel * 0.6
+	var streak_basis: Basis = ac_basis.scaled(Vector3(s_len_scale, s_thick, s_thick))
 	var streak_mm: MultiMesh = _streak_mm.multimesh
 	for i in range(STREAK_COUNT):
 		var p: Vector3 = _streak_pos[i]
@@ -645,19 +681,44 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 
 	_bogie_mm.visible = not enclosed_follow
 	if _bogie_mm.visible:
-		_bogie_mat.albedo_color.a = clampf(0.24 + intensity * 0.24, 0.16, 0.64)
+		_bogie_mat.albedo_color.a = clampf(0.24 + intensity * 0.24 + feel * 0.25, 0.16, 0.85)
 		var bogie_mm: MultiMesh = _bogie_mm.multimesh
-		var bogie_rate: float = 1.1 + gs.throttle_cur * 1.4
+		var bogie_rate: float = 1.1 + gs.throttle_cur * 1.4 + feel * 2.2
+		var bogie_back: float = 14.0 + feel * 30.0
+		var bogie_out: float = 2.5 + feel * 2.2
+		var bogie_scl: float = 1.0 + feel * 0.9
 		for i in range(BOGIE_SNOW_COUNT):
 			var sd: Vector3 = _bogie_seeds[i]
 			var ph: float = fposmod(t * bogie_rate + sd.x * 10.0, 1.0)
 			var u: float = sd.y * (GameData.TRAIN_TOTAL_LEN + 16.0) - 4.0
 			var side: float = 1.0 if (i & 1) == 0 else -1.0
-			track.eval_pose(u - ph * 14.0)
-			var oz: float = side * (GameData.CAR_HALF_W + 0.55 + ph * 2.5 + sd.z * 0.8)
-			var oy: float = -0.35 + ph * 2.1 + sin(t * 7.0 + float(i)) * 0.22
+			track.eval_pose(u - ph * bogie_back)
+			var oz: float = side * (GameData.CAR_HALF_W + 0.55 + ph * bogie_out + sd.z * 0.8)
+			var oy: float = -0.35 + ph * (2.1 + feel * 1.6) + sin(t * 7.0 + float(i)) * 0.22
 			var pos: Vector3 = track.ev_pos + track.ev_right * oz + track.ev_up * oy
-			bogie_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
+			bogie_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * bogie_scl * (0.6 + ph * 0.8)), pos))
+
+	# Loco prow snow-plow plume: grows with speed, blasted backward along the hull at FAST
+	if _prow_mm != null:
+		_prow_mm.visible = not enclosed_follow and moving_k > 0.02
+		if _prow_mm.visible:
+			_prow_mat.albedo_color.a = clampf(0.22 + moving_k * 0.18 + feel * 0.45, 0.0, 0.85)
+			var prow_mm: MultiMesh = _prow_mm.multimesh
+			var prow_rate: float = 0.55 + gs.throttle_cur * 0.5 + feel * 1.4
+			var nose_u: float = GameData.TRAIN_TOTAL_LEN + 3.2
+			for i in range(PROW_PLUME_COUNT):
+				var sd: Vector3 = _prow_seeds[i]
+				var ph: float = fposmod(t * prow_rate + sd.x, 1.0)
+				var side: float = sd.y * 2.0 - 1.0
+				# plume fans out sideways and upward from the prow, then streams back
+				var back: float = ph * (10.0 + feel * 55.0)
+				var lat: float = side * (0.6 + ph * (3.0 + feel * 5.0)) + (sd.z - 0.5) * 0.8
+				var up_h: float = -0.6 + sin(ph * PI) * (2.2 + feel * 4.5) * (0.5 + sd.z * 0.5) - ph * ph * 1.2
+				track.eval_pose(nose_u - back * 0.35 + ph * 2.0)
+				var fwd_off: float = (1.0 - ph) * (2.5 + feel * 3.0)
+				var pos: Vector3 = track.ev_pos + track.ev_tan * fwd_off + track.ev_right * lat + track.ev_up * up_h
+				var scl: float = (0.35 + ph * 1.5) * (0.7 + moving_k * 0.3 + feel * 1.1)
+				prow_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scl), pos))
 
 
 func _avalanche_sector_w(ws: float) -> float:
