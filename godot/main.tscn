@@ -32,22 +32,22 @@ ambient_light_color = Color(0.42, 0.54, 0.68, 1)
 ambient_light_energy = 0.62
 reflected_light_source = 2
 tonemap_mode = 3
-tonemap_exposure = 1.04
+tonemap_exposure = 1.02
 glow_enabled = true
 glow_normalized = true
-glow_intensity = 0.58
+glow_intensity = 0.62
 glow_strength = 0.94
 glow_bloom = 0.16
 glow_blend_mode = 1
-glow_hdr_threshold = 0.88
+glow_hdr_threshold = 0.86
 fog_enabled = true
 fog_mode = 0
 fog_light_color = Color(0.32, 0.42, 0.54, 1)
 fog_light_energy = 0.92
 fog_density = 0.0018
 adjustment_enabled = true
-adjustment_contrast = 1.14
-adjustment_saturation = 1.10
+adjustment_contrast = 1.16
+adjustment_saturation = 0.94
 
 [node name="MeridianMain" type="Node3D"]
 script = ExtResource("1_main")

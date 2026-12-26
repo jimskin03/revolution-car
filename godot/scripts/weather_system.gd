@@ -10,19 +10,19 @@ const STREAK_COUNT: int = 420
 const BOGIE_SNOW_COUNT: int = 260
 
 const DUSK_LOW_MAP: Dictionary = {
-	"europe": Color(0.94, 0.70, 0.50),
+	"europe": Color(0.80, 0.76, 0.74),
 	"asia": Color(0.94, 0.66, 0.54),
 	"africa": Color(0.98, 0.68, 0.40),
-	"north_america": Color(0.92, 0.66, 0.48),
+	"north_america": Color(0.86, 0.72, 0.60),
 	"south_america": Color(0.95, 0.68, 0.50),
 	"oceania": Color(0.98, 0.60, 0.42),
 	"antarctica": Color(0.76, 0.72, 0.80),
 }
 const DUSK_HIGH_MAP: Dictionary = {
-	"europe": Color(0.76, 0.56, 0.48),
+	"europe": Color(0.56, 0.60, 0.66),
 	"asia": Color(0.72, 0.54, 0.56),
 	"africa": Color(0.84, 0.58, 0.42),
-	"north_america": Color(0.70, 0.54, 0.52),
+	"north_america": Color(0.62, 0.58, 0.62),
 	"south_america": Color(0.72, 0.56, 0.56),
 	"oceania": Color(0.82, 0.48, 0.44),
 	"antarctica": Color(0.46, 0.68, 0.78),
@@ -46,7 +46,7 @@ const AUR_HIGH_MAP: Dictionary = {
 	"antarctica": Color(0.38, 0.28, 0.86),
 }
 const AUR_FLOOR_MAP: Dictionary = {
-	"europe": 0.44, "asia": 0.42, "africa": 0.24,
+	"europe": 0.24, "asia": 0.42, "africa": 0.24,
 	"north_america": 0.54, "south_america": 0.40,
 	"oceania": 0.36, "antarctica": 0.78,
 }

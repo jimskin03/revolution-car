@@ -31,6 +31,7 @@ var _reactor_ring_b: MeshInstance3D
 var _reactor_core_mat: StandardMaterial3D
 var _pantograph_arc: MeshInstance3D
 var _pantograph_arc_mat: StandardMaterial3D
+var _pantograph_sparks: Array[Dictionary] = []
 
 var _interior_glass_mat: StandardMaterial3D
 var _bellows_mat: StandardMaterial3D
@@ -62,14 +63,25 @@ func _ready() -> void:
 	_brass_mat.metallic = 0.88
 	_brass_mat.roughness = 0.28
 
-	_steel_tex = MeridianProceduralTextures.get_brushed_steel_textures()
+	if ResourceLoader.exists("res://assets/textures/frosted_steel_albedo.png") and ResourceLoader.exists("res://assets/textures/frosted_steel_normal.png") and ResourceLoader.exists("res://assets/textures/frosted_steel_rough.png"):
+		_steel_tex = {
+			"albedo": load("res://assets/textures/frosted_steel_albedo.png"),
+			"normal": load("res://assets/textures/frosted_steel_normal.png"),
+			"rough": load("res://assets/textures/frosted_steel_rough.png"),
+		}
+	else:
+		_steel_tex = MeridianProceduralTextures.get_brushed_steel_textures()
 	_steam_tex = MeridianProceduralTextures.get_steam_cloud_texture()
 
 	_steel_dark_mat = StandardMaterial3D.new()
-	_steel_dark_mat.albedo_color = Color8(24, 30, 38)
+	_steel_dark_mat.albedo_color = Color8(48, 58, 70)
 	_steel_dark_mat.albedo_texture = _steel_tex["albedo"]
 	_steel_dark_mat.roughness_texture = _steel_tex["rough"]
-	_steel_dark_mat.metallic = 0.82
+	if _steel_tex.has("normal"):
+		_steel_dark_mat.normal_enabled = true
+		_steel_dark_mat.normal_texture = _steel_tex["normal"]
+		_steel_dark_mat.normal_scale = 0.85
+	_steel_dark_mat.metallic = 0.84
 	_steel_dark_mat.roughness = 0.42
 
 	_interiors = CarriageInteriors.new(_steel_dark_mat, _brass_mat, _interior_glass_mat)
@@ -131,17 +143,25 @@ func _enhance_carriage_steel_materials(root: Node, cid: String) -> void:
 						var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 						if dup.albedo_texture == null:
 							dup.albedo_texture = _steel_tex["albedo"]
-						dup.albedo_color = dup.albedo_color.lerp(Color(0.16, 0.22, 0.29), 0.55)
+						dup.albedo_color = dup.albedo_color.lerp(Color(0.18, 0.22, 0.27), 0.56)
 						dup.roughness_texture = _steel_tex["rough"]
-						dup.roughness = minf(dup.roughness, 0.38)
-						dup.metallic = maxf(dup.metallic, 0.86)
+						if _steel_tex.has("normal"):
+							dup.normal_enabled = true
+							dup.normal_texture = _steel_tex["normal"]
+							dup.normal_scale = 0.85
+						dup.roughness = clampf(dup.roughness, 0.44, 0.62)
+						dup.metallic = maxf(dup.metallic, 0.80)
 						mi.set_surface_override_material(si, dup)
 					elif ("trim" in mname) or ("stripe" in mname) or ("brass" in mname):
 						var tdup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 						if tdup.albedo_texture == null:
 							tdup.albedo_texture = _steel_tex["albedo"]
 						tdup.roughness_texture = _steel_tex["rough"]
-						tdup.roughness = minf(tdup.roughness, 0.30)
+						if _steel_tex.has("normal"):
+							tdup.normal_enabled = true
+							tdup.normal_texture = _steel_tex["normal"]
+							tdup.normal_scale = 0.55
+						tdup.roughness = minf(tdup.roughness, 0.34)
 						tdup.metallic = maxf(tdup.metallic, 0.88)
 						mi.set_surface_override_material(si, tdup)
 	for ch in root.get_children():
@@ -404,6 +424,34 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	if not is_loco:
 		_interiors.build_carriage_interior(cid, idx, interior_grp)
 
+	# Glowing heated orange-amber exhaust radiator vents on loco / engineering / industrial roofs
+	if cid in ["loco", "engineering", "industrial"]:
+		var vent_glow := StandardMaterial3D.new()
+		vent_glow.albedo_color = Color(1.0, 0.48, 0.16)
+		vent_glow.emission_enabled = true
+		vent_glow.emission = Color(1.0, 0.42, 0.14)
+		vent_glow.emission_energy_multiplier = 3.2
+		vent_glow.roughness = 0.35
+		var v_xs: Array = [3.6, 8.2] if cid == "loco" else [5.2, 11.4]
+		for vx in v_xs:
+			for vz in [-1.15, 1.15]:
+				var frame := MeshInstance3D.new()
+				var fb := BoxMesh.new()
+				fb.size = Vector3(3.1, 0.32, 1.45)
+				frame.mesh = fb
+				frame.material_override = _steel_dark_mat
+				frame.position = Vector3(float(vx), GameData.ROOF_Y + 0.42, float(vz))
+				frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				ext_seal.add_child(frame)
+				var grate := MeshInstance3D.new()
+				var gb := BoxMesh.new()
+				gb.size = Vector3(2.65, 0.16, 1.08)
+				grate.mesh = gb
+				grate.material_override = vent_glow
+				grate.position = Vector3(float(vx), GameData.ROOF_Y + 0.56, float(vz))
+				grate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				ext_seal.add_child(grate)
+
 	rigs.append({
 		"index": idx,
 		"id": cid,
@@ -536,6 +584,31 @@ func _build_headlights() -> void:
 	_pantograph_arc.material_override = _pantograph_arc_mat
 	_pantograph_arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_pantograph_arc)
+
+	# 12 crackling orange-white electrical spark streaks radiating from the pantograph arc
+	var spk_box := BoxMesh.new()
+	spk_box.size = Vector3(0.08, 0.08, 1.35)
+	var spk_mat := StandardMaterial3D.new()
+	spk_mat.albedo_color = Color(1.0, 0.88, 0.56, 0.95)
+	spk_mat.emission_enabled = true
+	spk_mat.emission = Color(1.0, 0.78, 0.36)
+	spk_mat.emission_energy_multiplier = 4.2
+	spk_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spk_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	spk_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for si in range(12):
+		var sm := MeshInstance3D.new()
+		sm.mesh = spk_box
+		sm.material_override = spk_mat
+		sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sm.visible = false
+		add_child(sm)
+		var ang: float = (float(si) / 12.0) * TAU + 0.3
+		_pantograph_sparks.append({
+			"node": sm,
+			"dir": Vector3(cos(ang), 0.25 + fmod(float(si) * 0.37, 0.9), sin(ang)).normalized(),
+			"speed": 0.9 + fmod(float(si) * 0.53, 1.1),
+		})
 
 
 func _build_steam_and_mist() -> void:
@@ -713,8 +786,8 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		if solid_ext:
 			var is_cool: bool = String(c["id"]) in ["medical", "water", "security"]
 			var emat: StandardMaterial3D = rig["ext_win_mat"]
-			emat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else (Color("#f0ddb2") if is_cool else Color("#ffc464"))
-			emat.emission_energy_multiplier = ((2.25 + float(c["power"]) * 0.45) * flick * tf) if lit else 0.05
+			emat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else (Color("#e8d4a6") if is_cool else Color("#ffb852"))
+			emat.emission_energy_multiplier = ((1.68 + float(c["power"]) * 0.30) * flick * tf) if lit else 0.05
 
 		var lmat: StandardMaterial3D = rig["lamp_mat"]
 		lmat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else Color(String(c["glow"]))
@@ -772,16 +845,28 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		_prow_spot.global_position = prow_pos
 		_prow_spot.look_at(aim_pos, Vector3.UP)
 
-	# Intermittent electric catenary pantograph arc sparkle near EXEC/LOCO roof
+	# Intermittent electric catenary pantograph arc + crackling spark burst near EXEC/LOCO roof
 	if _pantograph_arc != null:
 		var arc_sig: float = sin(t * 23.0) * sin(t * 7.3) * sin(t * 2.1)
-		var arc_on: bool = loco_lit and arc_sig > 0.72
+		var arc_on: bool = loco_lit and arc_sig > 0.62
 		_pantograph_arc.visible = arc_on
 		if arc_on:
 			var arc_u: float = GameData.TRAIN_TOTAL_LEN - 27.5 + sin(t * 17.0) * 8.0
-			_pantograph_arc.global_position = track.local_to_world(arc_u, GameData.ROOF_Y + 2.05, sin(t * 31.0) * 0.45)
-			_pantograph_arc_mat.albedo_color.a = clampf((arc_sig - 0.72) * 3.2, 0.0, 0.92)
-			_pantograph_arc.scale = Vector3.ONE * (0.7 + (arc_sig - 0.72) * 2.4)
+			var arc_origin: Vector3 = track.local_to_world(arc_u, GameData.ROOF_Y + 2.05, sin(t * 31.0) * 0.45)
+			_pantograph_arc.global_position = arc_origin
+			_pantograph_arc_mat.albedo_color.a = clampf((arc_sig - 0.62) * 2.6, 0.0, 0.95)
+			_pantograph_arc.scale = Vector3.ONE * (0.75 + (arc_sig - 0.62) * 2.2)
+			for sp_info in _pantograph_sparks:
+				var snode: MeshInstance3D = sp_info["node"]
+				var sdir: Vector3 = sp_info["dir"]
+				var sp_ph: float = fposmod(t * float(sp_info["speed"]) * 5.2, 1.0)
+				snode.visible = true
+				snode.global_position = arc_origin + sdir * (0.4 + sp_ph * 3.8)
+				snode.look_at(arc_origin + sdir * 8.0, Vector3.UP)
+				snode.scale = Vector3(1.0, 1.0, 0.5 + (1.0 - sp_ph) * 1.1)
+		else:
+			for sp_info in _pantograph_sparks:
+				(sp_info["node"] as MeshInstance3D).visible = false
 
 	# Billowing cumulus exhaust steam plumes (warm-to-cool shift + sinusoidal fade)
 	var horn_boost: float = 1.48 if gs.loco_horn_pull_t > 0.0 else 1.0
