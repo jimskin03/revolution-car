@@ -57,6 +57,8 @@ var _sun: DirectionalLight3D
 var _sky_fill: DirectionalLight3D
 var _rim_light: DirectionalLight3D
 var _tunnel_dim: float = 0.0
+var _interior_blend: float = 0.0
+var _interior_blend_init: bool = false
 var _current_fog_color: Color = Color8(72, 92, 112)
 var _moon_base_dir: Vector3 = Vector3(0.596, 0.401, -0.697).normalized()
 
@@ -435,7 +437,25 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	_tunnel_dim += (target_dim - _tunnel_dim) * minf(1.0, dt * 3.5)
 	var light_scale: float = 1.0 - _tunnel_dim * 0.84
 
+	# Camera- and position-aware interior vs. open-air exposure blending
+	var target_int: float = 0.0
+	if gs.started:
+		if cam_mode == "follow":
+			target_int = 0.0 if gs.player_x < -0.15 else 1.0
+		elif cam_mode == "cutaway":
+			target_int = 0.58
+	if not _interior_blend_init or dt <= 0.0:
+		_interior_blend = target_int
+		_interior_blend_init = true
+	else:
+		_interior_blend = lerpf(_interior_blend, target_int, minf(1.0, dt * 4.5))
+	var ib: float = _interior_blend
+
 	_current_fog_color = haze_c.lerp(Color8(12, 19, 28), _tunnel_dim * 0.65)
+	var enclosed_follow: bool = (gs.started and cam_mode == "follow" and gs.player_x >= -0.15)
+	var ext_mask: int = 1 if enclosed_follow else 3
+	var cut_dim: float = 0.72 if cam_mode == "cutaway" else 1.0
+	var amb_scale: float = lerpf(light_scale, 0.96, ib)
 	if _env != null:
 		_env.fog_light_color = _current_fog_color
 		var base_dens: float = 0.00145
@@ -448,8 +468,12 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		var fog_scale: float = 0.62 if cam_mode == "fulltrain" else 0.90
 		var target_dens: float = minf(0.0021 if cam_mode == "fulltrain" else 0.0046, base_dens * fog_scale + _tunnel_dim * 0.0018)
 		_env.fog_density += (target_dens - _env.fog_density) * minf(1.0, dt * 2.2)
-		_env.ambient_light_color = haze_c.lightened(0.08)
-		_env.ambient_light_energy = 0.40 * light_scale
+		_env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if ib > 0.65 else Environment.REFLECTION_SOURCE_SKY
+		_env.ambient_light_color = haze_c.lightened(0.05).lerp(Color(0.50, 0.49, 0.48), ib * 0.96)
+		_env.ambient_light_energy = lerpf(0.42, 0.50, ib) * amb_scale
+		_env.tonemap_exposure = lerpf(0.88, 0.90, ib)
+		_env.glow_intensity = lerpf(0.36, 0.24, ib)
+		_env.glow_hdr_threshold = lerpf(1.06, 1.12, ib)
 
 	var c_from: String = String(blend["from"])
 	var c_to: String = String(blend["to"])
@@ -510,18 +534,24 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	if _sun != null:
 		var sun_tint: Color = (sun_map.get(c_from, Color(0.949, 0.969, 1.0)) as Color).lerp(sun_map.get(c_to, Color(0.949, 0.969, 1.0)) as Color, c_k)
 		var sun_energy: float = 1.16 if gs.weather_id == "clear" else (0.86 if gs.weather_id == "whiteout" else 1.04)
+		_sun.light_cull_mask = ext_mask
 		_sun.light_color = sun_tint
-		_sun.light_energy = sun_energy * light_scale
+		_sun.light_energy = sun_energy * light_scale * cut_dim
+		_sun.shadow_opacity = lerpf(0.65, 0.82, 0.5 if cam_mode == "cutaway" else 0.0)
 	if _sky_fill != null:
 		var fill_tint: Color = (fill_map.get(c_from, Color(0.60, 0.75, 0.90)) as Color).lerp(fill_map.get(c_to, Color(0.60, 0.75, 0.90)) as Color, c_k)
+		var base_fill: float = 0.46 if gs.weather_id == "whiteout" else 0.38
+		_sky_fill.light_cull_mask = ext_mask
 		_sky_fill.light_color = fill_tint
-		_sky_fill.light_energy = (0.46 if gs.weather_id == "whiteout" else 0.38) * light_scale
+		_sky_fill.light_energy = base_fill * light_scale * cut_dim
 	if _rim_light != null:
 		var rim_tint: Color = (rim_map.get(c_from, Color(0.72, 0.86, 0.98)) as Color).lerp(rim_map.get(c_to, Color(0.72, 0.86, 0.98)) as Color, c_k)
 		if gs.weather_id == "aurora_storm":
 			rim_tint = rim_tint.lerp(Color(0.36, 0.92, 0.74), 0.55)
+		var base_rim: float = 0.60 if gs.weather_id == "aurora_storm" else 0.46
+		_rim_light.light_cull_mask = ext_mask
 		_rim_light.light_color = rim_tint
-		_rim_light.light_energy = (0.60 if gs.weather_id == "aurora_storm" else 0.46) * light_scale
+		_rim_light.light_energy = base_rim * light_scale * cut_dim
 
 	# Polar Aurora ribbons (always softly drifting overhead along forward dusk horizon)
 	_aurora_group.visible = aur_str > 0.14
@@ -558,7 +588,7 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	var ac_r: Vector3 = track.ev_right
 	var ac_u: Vector3 = track.ev_up
 	var ac_basis := Basis(ac_t, ac_u, ac_r)
-	var avoid_z_pad: float = GameData.CAR_HALF_W + 1.4
+	var avoid_z_pad: float = GameData.CAR_HALF_W + 2.6
 	var far_mm: MultiMesh = _far_snow_mm.multimesh
 
 	_far_snow_mat.albedo_color.a = clampf(0.36 + intensity * 0.36, 0.24, 0.88)
@@ -574,15 +604,14 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		elif p.z - cz > hz: p.z -= hz * 2.0
 		_far_snow_pos[i] = p
 		var out_p: Vector3 = p
-		if absf(p.z - ac_pos.z) < 12.0:
-			var d: Vector3 = p - ac_pos
-			var lx: float = d.dot(ac_t)
-			if absf(lx) < 28.0:
-				var ly: float = d.dot(ac_u)
-				if ly > -0.6 and ly < GameData.ROOF_Y + 1.5:
-					var lz: float = d.dot(ac_r)
-					if absf(lz) < GameData.CAR_HALF_W + 1.2:
-						out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 2.0 - absf(lz)))
+		var d: Vector3 = p - ac_pos
+		var lx: float = d.dot(ac_t)
+		if absf(lx) < 72.0:
+			var ly: float = d.dot(ac_u)
+			if ly > -1.5 and ly < GameData.ROOF_Y + 2.5:
+				var lz: float = d.dot(ac_r)
+				if absf(lz) < avoid_z_pad:
+					out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 3.2 - absf(lz)))
 		far_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, out_p))
 
 	_streak_mat.albedo_color.a = clampf(0.18 + intensity * 0.38, 0.12, 0.72)
@@ -601,27 +630,28 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		elif p.z - cz > hz: p.z -= hz * 2.0
 		_streak_pos[i] = p
 		var out_p: Vector3 = p
-		if absf(p.z - ac_pos.z) < 12.0:
-			var d: Vector3 = p - ac_pos
-			var lx: float = d.dot(ac_t)
-			if absf(lx) < 30.0:
-				var ly: float = d.dot(ac_u)
-				if ly > -0.7 and ly < GameData.ROOF_Y + 1.6:
-					var lz: float = d.dot(ac_r)
-					if absf(lz) < avoid_z_pad:
-						out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 2.2 - absf(lz)))
+		var d: Vector3 = p - ac_pos
+		var lx: float = d.dot(ac_t)
+		if absf(lx) < 72.0:
+			var ly: float = d.dot(ac_u)
+			if ly > -1.5 and ly < GameData.ROOF_Y + 2.5:
+				var lz: float = d.dot(ac_r)
+				if absf(lz) < avoid_z_pad:
+					out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 3.2 - absf(lz)))
 		streak_mm.set_instance_transform(i, Transform3D(streak_basis, out_p))
 
-	_bogie_mat.albedo_color.a = clampf(0.24 + intensity * 0.24, 0.16, 0.64)
-	var bogie_mm: MultiMesh = _bogie_mm.multimesh
-	var bogie_rate: float = 1.1 + gs.throttle_cur * 1.4
-	for i in range(BOGIE_SNOW_COUNT):
-		var sd: Vector3 = _bogie_seeds[i]
-		var ph: float = fposmod(t * bogie_rate + sd.x * 10.0, 1.0)
-		var u: float = sd.y * (GameData.TRAIN_TOTAL_LEN + 16.0) - 4.0
-		var side: float = 1.0 if (i & 1) == 0 else -1.0
-		track.eval_pose(u - ph * 14.0)
-		var oz: float = side * (GameData.CAR_HALF_W + 0.55 + ph * 2.5 + sd.z * 0.8)
-		var oy: float = -0.35 + ph * 2.1 + sin(t * 7.0 + float(i)) * 0.22
-		var pos: Vector3 = track.ev_pos + track.ev_right * oz + track.ev_up * oy
-		bogie_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
+	_bogie_mm.visible = not enclosed_follow
+	if _bogie_mm.visible:
+		_bogie_mat.albedo_color.a = clampf(0.24 + intensity * 0.24, 0.16, 0.64)
+		var bogie_mm: MultiMesh = _bogie_mm.multimesh
+		var bogie_rate: float = 1.1 + gs.throttle_cur * 1.4
+		for i in range(BOGIE_SNOW_COUNT):
+			var sd: Vector3 = _bogie_seeds[i]
+			var ph: float = fposmod(t * bogie_rate + sd.x * 10.0, 1.0)
+			var u: float = sd.y * (GameData.TRAIN_TOTAL_LEN + 16.0) - 4.0
+			var side: float = 1.0 if (i & 1) == 0 else -1.0
+			track.eval_pose(u - ph * 14.0)
+			var oz: float = side * (GameData.CAR_HALF_W + 0.55 + ph * 2.5 + sd.z * 0.8)
+			var oy: float = -0.35 + ph * 2.1 + sin(t * 7.0 + float(i)) * 0.22
+			var pos: Vector3 = track.ev_pos + track.ev_right * oz + track.ev_up * oy
+			bogie_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))

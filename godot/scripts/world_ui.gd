@@ -1149,7 +1149,7 @@ func _fmt_clock(sec: float) -> String:
 	return "%d:%02d" % [s / 60, s % 60]
 
 
-func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool) -> void:
+func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool, near_rear_door: bool = false) -> void:
 	if _flash_timer > 0.0:
 		_flash_timer -= dt
 		if _flash_timer <= 0.0:
@@ -1178,6 +1178,8 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 				_: frost_want = 0.34
 			if _gs.throttle == 0.0:
 				frost_want = minf(0.88, frost_want + 0.28)
+			if _gs.player_x < -0.20:
+				frost_want = minf(0.88, frost_want + 0.20)
 		(_frost_vignette.material as ShaderMaterial).set_shader_parameter("u_frost", frost_want)
 
 	# Event countdown bar
@@ -1188,7 +1190,9 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 	# Floating prompt button
 	if prompt_visible and _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == "" and _player.camera_mode != "fulltrain":
 		_prompt_btn.visible = true
-		if not near_npc.is_empty():
+		if near_rear_door:
+			_prompt_btn.text = "[E] Close Rear Door" if _gs.is_rear_door_open(_gs.floor_idx) else "[E] Open Rear Door"
+		elif not near_npc.is_empty():
 			_prompt_btn.text = "[E] Talk · %s" % String(near_npc["name"]).split(" ")[0]
 		elif not near_log.is_empty():
 			_prompt_btn.text = "[E] Log · %s" % String(near_log["short_title"])

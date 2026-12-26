@@ -11,12 +11,21 @@ var _hero_bob: float = 0.0
 
 var _npc_nodes: Dictionary = {} # npc_id -> {root, limbs, label}
 var _crowd_items: Array[Dictionary] = []
+var _hero_outside: bool = false
 
 
 func _ready() -> void:
 	_build_hero()
 	_build_named_npcs()
 	_build_crowd()
+	_set_mesh_layers(self, 2)
+
+
+func _set_mesh_layers(root: Node, mask: int) -> void:
+	if root is VisualInstance3D and not (root is Light3D):
+		(root as VisualInstance3D).layers = mask
+	for ch in root.get_children():
+		_set_mesh_layers(ch, mask)
 
 
 func _load_glb(path: String) -> Node3D:
@@ -68,16 +77,19 @@ func _apply_character_palette(root: Node, palette: Dictionary) -> void:
 					elif ("hair" in mname or "hat" in mname) and palette.has("hair"):
 						target_col = Color(String(palette["hair"]))
 					if target_col.r >= 0.0:
+						if target_col.get_luminance() > 0.68:
+							target_col = Color(target_col.r * 0.86, target_col.g * 0.86, target_col.b * 0.86, target_col.a)
 						if orig is BaseMaterial3D:
 							var dup := (orig as BaseMaterial3D).duplicate() as BaseMaterial3D
 							dup.albedo_color = target_col
-							dup.roughness = 0.72
-							dup.metallic = 0.08
+							dup.roughness = 0.78
+							dup.metallic = 0.04
 							mi.set_surface_override_material(si, dup)
 						else:
 							var fallback := StandardMaterial3D.new()
 							fallback.albedo_color = target_col
-							fallback.roughness = 0.74
+							fallback.roughness = 0.78
+							fallback.metallic = 0.04
 							mi.set_surface_override_material(si, fallback)
 		for ch in n.get_children():
 			stack.append(ch)
@@ -106,18 +118,69 @@ func _build_hero() -> void:
 	_hero_node.add_child(model)
 	_find_limbs(model, _hero_limbs)
 
-	# Handheld glowing brass lantern prop
-	var lantern := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(0.16, 0.28, 0.16)
-	var lmat := StandardMaterial3D.new()
-	lmat.albedo_color = Color(1.0, 0.85, 0.55)
-	lmat.emission_enabled = true
-	lmat.emission = Color(1.0, 0.70, 0.28)
-	lmat.emission_energy_multiplier = 2.6
-	lantern.mesh = bm
-	lantern.material_override = lmat
-	lantern.position = Vector3(0.32, 0.92, 0.34)
+	# Compact brass-and-iron handheld storm lantern prop
+	var lantern := Node3D.new()
+	lantern.name = "StormLantern"
+	lantern.position = Vector3(0.30, 0.88, 0.28)
+	var iron_mat := StandardMaterial3D.new()
+	iron_mat.albedo_color = Color8(34, 38, 44)
+	iron_mat.metallic = 0.82
+	iron_mat.roughness = 0.44
+	var brass_mat := StandardMaterial3D.new()
+	brass_mat.albedo_color = Color8(196, 152, 76)
+	brass_mat.metallic = 0.88
+	brass_mat.roughness = 0.30
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.albedo_color = Color(1.0, 0.78, 0.42)
+	glass_mat.emission_enabled = true
+	glass_mat.emission = Color(1.0, 0.68, 0.26)
+	glass_mat.emission_energy_multiplier = 0.85
+	glass_mat.roughness = 0.18
+
+	var base_m := CylinderMesh.new()
+	base_m.top_radius = 0.052; base_m.bottom_radius = 0.052; base_m.height = 0.025; base_m.radial_segments = 12
+	var base_mi := MeshInstance3D.new()
+	base_mi.mesh = base_m; base_mi.material_override = iron_mat; base_mi.position = Vector3(0.0, -0.068, 0.0)
+	lantern.add_child(base_mi)
+
+	var hood_mi := MeshInstance3D.new()
+	hood_mi.mesh = base_m; hood_mi.material_override = iron_mat; hood_mi.position = Vector3(0.0, 0.068, 0.0)
+	lantern.add_child(hood_mi)
+
+	var vent_m := CylinderMesh.new()
+	vent_m.top_radius = 0.024; vent_m.bottom_radius = 0.048; vent_m.height = 0.03; vent_m.radial_segments = 12
+	var vent_mi := MeshInstance3D.new()
+	vent_mi.mesh = vent_m; vent_mi.material_override = iron_mat; vent_mi.position = Vector3(0.0, 0.095, 0.0)
+	lantern.add_child(vent_mi)
+
+	var bail_m := TorusMesh.new()
+	bail_m.inner_radius = 0.024; bail_m.outer_radius = 0.032; bail_m.rings = 10; bail_m.ring_segments = 6
+	var bail_mi := MeshInstance3D.new()
+	bail_mi.mesh = bail_m; bail_mi.material_override = brass_mat; bail_mi.position = Vector3(0.0, 0.125, 0.0); bail_mi.rotation.x = PI * 0.5
+	lantern.add_child(bail_mi)
+
+	var core_m := CylinderMesh.new()
+	core_m.top_radius = 0.034; core_m.bottom_radius = 0.034; core_m.height = 0.10; core_m.radial_segments = 12
+	var core_mi := MeshInstance3D.new()
+	core_mi.mesh = core_m; core_mi.material_override = glass_mat
+	lantern.add_child(core_mi)
+
+	var guard_ring_m := TorusMesh.new()
+	guard_ring_m.inner_radius = 0.042; guard_ring_m.outer_radius = 0.048; guard_ring_m.rings = 12; guard_ring_m.ring_segments = 6
+	for ry in [-0.032, 0.032]:
+		var gr := MeshInstance3D.new()
+		gr.mesh = guard_ring_m; gr.material_override = brass_mat; gr.position = Vector3(0.0, ry, 0.0)
+		lantern.add_child(gr)
+
+	var bar_m := CylinderMesh.new()
+	bar_m.top_radius = 0.006; bar_m.bottom_radius = 0.006; bar_m.height = 0.12; bar_m.radial_segments = 6
+	for bi in range(3):
+		var ang: float = float(bi) * TAU / 3.0
+		var bar := MeshInstance3D.new()
+		bar.mesh = bar_m; bar.material_override = brass_mat
+		bar.position = Vector3(cos(ang) * 0.046, 0.0, sin(ang) * 0.046)
+		lantern.add_child(bar)
+
 	_hero_node.add_child(lantern)
 	add_child(_hero_node)
 
@@ -235,6 +298,11 @@ func update_characters(gs: GameState, track: TrackSpline, dt: float, t: float, c
 	var hbasis: Basis = (hs["basis"] as Basis) * Basis(Vector3.UP, -gs.player_yaw)
 	_hero_node.transform = Transform3D(hbasis, hpos)
 	_hero_lantern_pos = hpos + (hs["up"] as Vector3) * 1.15 + hbasis.x * 0.35 + hbasis.z * 0.25
+
+	var is_out: bool = (gs.started and gs.player_x < -0.15)
+	if is_out != _hero_outside:
+		_hero_outside = is_out
+		_set_mesh_layers(_hero_node, 3 if is_out else 2)
 
 	if gs.walking and not gs.climb_active:
 		_hero_bob += dt * (13.0 if gs.sprinting else 9.0)

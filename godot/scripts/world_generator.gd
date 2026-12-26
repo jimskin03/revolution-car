@@ -1329,8 +1329,6 @@ func _build_ribbons_and_terrain() -> void:
 	girder_mat.albedo_color = Color8(168, 180, 194)
 	if ResourceLoader.exists("res://textures/pbr/concrete_albedo.jpg"):
 		girder_mat.albedo_texture = load("res://textures/pbr/concrete_albedo.jpg")
-		girder_mat.normal_enabled = true
-		girder_mat.normal_texture = load("res://textures/pbr/concrete_normal.jpg")
 		girder_mat.roughness_texture = load("res://textures/pbr/concrete_rough.jpg")
 		girder_mat.uv1_triplanar = true
 		girder_mat.uv1_world_triplanar = true
@@ -1447,9 +1445,6 @@ func _build_multimesh_props() -> void:
 	pier_mat.albedo_color = Color8(168, 178, 190)
 	if ResourceLoader.exists("res://textures/pbr/concrete_albedo.jpg"):
 		pier_mat.albedo_texture = load("res://textures/pbr/concrete_albedo.jpg")
-		pier_mat.normal_enabled = true
-		pier_mat.normal_texture = load("res://textures/pbr/concrete_normal.jpg")
-		pier_mat.normal_scale = 1.0
 		pier_mat.roughness_texture = load("res://textures/pbr/concrete_rough.jpg")
 		pier_mat.uv1_triplanar = true
 		pier_mat.uv1_world_triplanar = true
@@ -1492,8 +1487,6 @@ func _build_multimesh_props() -> void:
 	wall_mat.albedo_color = Color(0.56, 0.62, 0.68)
 	if ResourceLoader.exists("res://textures/pbr/concrete_albedo.jpg"):
 		wall_mat.albedo_texture = load("res://textures/pbr/concrete_albedo.jpg")
-		wall_mat.normal_enabled = true
-		wall_mat.normal_texture = load("res://textures/pbr/concrete_normal.jpg")
 		wall_mat.roughness_texture = load("res://textures/pbr/concrete_rough.jpg")
 		wall_mat.uv1_triplanar = true
 		wall_mat.uv1_world_triplanar = true
@@ -1546,9 +1539,7 @@ func _build_portals_and_gantries() -> void:
 						if pmat is StandardMaterial3D:
 							var pd := (pmat as StandardMaterial3D).duplicate() as StandardMaterial3D
 							pd.albedo_color = pd.albedo_color * Color(0.46, 0.50, 0.56)
-							if ResourceLoader.exists("res://textures/pbr/rust_normal.jpg"):
-								pd.normal_enabled = true
-								pd.normal_texture = load("res://textures/pbr/rust_normal.jpg")
+							if ResourceLoader.exists("res://textures/pbr/rust_rough.jpg"):
 								pd.roughness_texture = load("res://textures/pbr/rust_rough.jpg")
 								pd.uv1_triplanar = true
 								pd.uv1_scale = Vector3(0.16, 0.16, 0.16)
@@ -2105,7 +2096,7 @@ func _build_valley_mist() -> void:
 		_valley_mist_slots.append({
 			"base_x": (float(i) / float(VALLEY_MIST_COUNT)) * PROP_SPAN_X - 800.0,
 			"side": -1.0 if i % 2 == 0 else 1.0,
-			"dist_z": 38.0 + _seeded(sd + 1.0) * 172.0,
+			"dist_z": 104.0 + _seeded(sd + 1.0) * 160.0,
 			"y_off": 4.0 + _seeded(sd + 2.0) * 7.0,
 			"scale": 0.78 + _seeded(sd + 3.0) * 0.95,
 			"drift_spd": 4.0 + _seeded(sd + 4.0) * 6.0,
@@ -3006,6 +2997,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	_last_prop_biome = bid
 
 	# Low drifting valley mist across ruined city valleys
+	_valley_mist_mm.visible = not (cam_mode == "follow" and gs.started and gs.player_x >= -0.15)
 	if _valley_mist_mat != null:
 		_valley_mist_mat.albedo_color = fog_color.lightened(0.28)
 		_valley_mist_mat.albedo_color.a = 0.22

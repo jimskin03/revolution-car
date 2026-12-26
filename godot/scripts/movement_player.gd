@@ -34,7 +34,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.name = "MainCamera"
 	camera.fov = 58.0
-	camera.near = 0.14
+	camera.near = 0.24
 	camera.far = 4800.0
 	camera.current = true
 	add_child(camera)
@@ -117,6 +117,8 @@ func jump_to_carriage(gs: GameState, car_idx: int) -> void:
 func try_climb(gs: GameState, to_floor: int) -> void:
 	if not gs.started or gs.over_reason != "" or gs.dialogue_npc_id != "" or gs.climb_active or gs.floor_idx == to_floor:
 		return
+	if gs.player_x < 0.2:
+		return
 	var ci: int = gs.get_player_car_idx()
 	var lx: float = GameData.ladder_world_x(ci)
 	gs.climb_active = true
@@ -190,6 +192,8 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 				gs.floor_idx = gs.climb_to
 				gs.player_z = clampf(gs.player_z + 0.38, -GameData.WALK_HALF_Z, GameData.WALK_HALF_Z)
 		elif _auto_walk_active:
+			if gs.player_x < 0.25 and _auto_walk_target_x > 0.5 and not gs.is_rear_door_open(gs.floor_idx):
+				gs.rear_door_open[clampi(gs.floor_idx, 0, 1)] = true
 			var dx: float = _auto_walk_target_x - gs.player_x
 			if absf(dx) <= 0.45:
 				_auto_walk_active = false
@@ -204,7 +208,9 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 				gs.player_yaw = wrapf(gs.player_yaw + wrapf(tyaw_aw - gs.player_yaw, -PI, PI) * minf(1.0, dt * 10.0), -PI, PI)
 				gs.player_z = lerpf(gs.player_z, 0.0, minf(1.0, dt * 6.0))
 				var step_x: float = signf(dx) * minf(absf(dx), 8.4 * dt)
-				gs.player_x = clampf(gs.player_x + step_x, 0.85, GameData.TRAIN_TOTAL_LEN - 3.6)
+				var door_open_aw: bool = gs.is_rear_door_open(gs.floor_idx)
+				var min_aw_x: float = -2.12 if (door_open_aw or gs.player_x < 0.35) else 0.68
+				gs.player_x = clampf(gs.player_x + step_x, min_aw_x, GameData.TRAIN_TOTAL_LEN - 3.6)
 				gs.walking = true
 				gs.sprinting = true
 				gs.turning = false
@@ -240,11 +246,19 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 			gs.turning = turning
 			if moving:
 				var spd: float = 8.4 if sprinting else 5.4
-				var wx: float = clampf(gs.player_x + vx * spd * dt, 0.85, GameData.TRAIN_TOTAL_LEN - 3.6)
+				var door_open_cur: bool = gs.is_rear_door_open(gs.floor_idx)
+				var min_px: float = -2.12 if (door_open_cur or gs.player_x < 0.35) else 0.68
+				var max_px_here: float = -0.42 if (not door_open_cur and gs.player_x < 0.0) else (GameData.TRAIN_TOTAL_LEN - 3.6)
+				var wx: float = clampf(gs.player_x + vx * spd * dt, min_px, max_px_here)
 				var wz: float = clampf(gs.player_z + vz * spd * dt, -GameData.WALK_HALF_Z, GameData.WALK_HALF_Z)
-				var loc_x: float = fposmod(wx, GameData.CAR_LEN)
-				if loc_x < 0.75 or loc_x > GameData.CAR_LEN - 0.75:
-					wz = clampf(wz, -(GameData.DOOR_HALF_Z - 0.14), GameData.DOOR_HALF_Z - 0.14)
+				if wx < -0.52:
+					wz = clampf(wz, -2.05, 2.05)
+				elif wx < 0.72:
+					wz = clampf(wz, -(GameData.DOOR_HALF_Z - 0.16), GameData.DOOR_HALF_Z - 0.16)
+				else:
+					var loc_x: float = fposmod(wx, GameData.CAR_LEN)
+					if wx > 3.0 and (loc_x < 0.75 or loc_x > GameData.CAR_LEN - 0.75):
+						wz = clampf(wz, -(GameData.DOOR_HALF_Z - 0.14), GameData.DOOR_HALF_Z - 0.14)
 				gs.player_x = wx
 				gs.player_z = wz
 
@@ -300,9 +314,21 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 		target_loc.z - fwd_z * hor_d + rgt_z * sh
 	)
 	if camera_mode == "follow":
-		cam_loc.y = clampf(cam_loc.y, dy + 0.52, dy + GameData.DECK_HEIGHT - 0.35)
-		cam_loc.z = clampf(cam_loc.z, -GameData.CAR_HALF_W + 0.36, GameData.CAR_HALF_W - 0.36)
-		cam_loc.x = clampf(cam_loc.x, 0.55, GameData.TRAIN_TOTAL_LEN - 2.6)
+		var rear_open: bool = gs.is_rear_door_open(gs.floor_idx)
+		if (gs.player_x < -0.10 or cam_loc.x < -0.15) and (rear_open or gs.player_x < 0.0):
+			cam_loc.x = clampf(cam_loc.x, -7.2, GameData.TRAIN_TOTAL_LEN - 2.6)
+			if cam_loc.x < -0.15:
+				cam_loc.y = clampf(cam_loc.y, dy + 0.45, dy + 8.5)
+				cam_loc.z = clampf(cam_loc.z, -6.2, 6.2)
+			else:
+				cam_loc.y = clampf(cam_loc.y, dy + 0.52, dy + GameData.DECK_HEIGHT - 0.35)
+				cam_loc.z = clampf(cam_loc.z, -GameData.CAR_HALF_W + 0.36, GameData.CAR_HALF_W - 0.36)
+		else:
+			var min_cam_x: float = -6.5 if rear_open else 0.26
+			cam_loc.x = clampf(cam_loc.x, min_cam_x, GameData.TRAIN_TOTAL_LEN - 2.6)
+			if cam_loc.x >= -0.15:
+				cam_loc.y = clampf(cam_loc.y, dy + 0.52, dy + GameData.DECK_HEIGHT - 0.35)
+				cam_loc.z = clampf(cam_loc.z, -GameData.CAR_HALF_W + 0.36, GameData.CAR_HALF_W - 0.36)
 
 	var wt: Vector3 = track.local_to_world(target_loc.x, target_loc.y, target_loc.z)
 	var wp: Vector3 = track.local_to_world(cam_loc.x, cam_loc.y, cam_loc.z)

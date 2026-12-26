@@ -12,7 +12,12 @@ var _mat_steel_mid: StandardMaterial3D
 var _mat_brass: StandardMaterial3D
 var _mat_copper: StandardMaterial3D
 var _mat_wood_dark: StandardMaterial3D
+var _mat_wood_floor: StandardMaterial3D
+var _mat_deck_grate: StandardMaterial3D
+var _mat_clinical_runner: StandardMaterial3D
 var _mat_velvet: StandardMaterial3D
+var _wood_tex: Dictionary = {}
+var _grate_tex: Dictionary = {}
 var _mat_glass_clear: StandardMaterial3D
 var _mat_cyan_glow: StandardMaterial3D
 var _mat_green_glow: StandardMaterial3D
@@ -42,17 +47,61 @@ func _init(steel_dark: StandardMaterial3D, brass: StandardMaterial3D, interior_g
 	_mat_brass = brass
 	_mat_glass_clear = interior_glass
 
-	_mat_steel_mid = _mk_mat(Color8(46, 56, 68), 0.72, 0.48)
+	_wood_tex = MeridianProceduralTextures.get_wood_planks_textures()
+	_grate_tex = MeridianProceduralTextures.get_deck_grate_textures()
+	var steel_tex: Dictionary = {}
+	if ResourceLoader.exists("res://textures/pbr/steel_albedo.jpg") and ResourceLoader.exists("res://textures/pbr/steel_normal.jpg") and ResourceLoader.exists("res://textures/pbr/steel_rough.jpg"):
+		steel_tex = {
+			"albedo": load("res://textures/pbr/steel_albedo.jpg"),
+			"normal": load("res://textures/pbr/steel_normal.jpg"),
+			"rough": load("res://textures/pbr/steel_rough.jpg"),
+		}
+	else:
+		steel_tex = MeridianProceduralTextures.get_brushed_steel_textures()
+
+	_mat_steel_mid = _mk_mat(Color(0.60, 0.67, 0.76), 0.35, 0.50)
+	_mat_steel_mid.albedo_texture = steel_tex["albedo"]
+	_mat_steel_mid.roughness_texture = steel_tex["rough"]
+	_mat_steel_mid.uv1_triplanar = true
+	_mat_steel_mid.uv1_scale = Vector3(0.65, 0.65, 0.65)
+	_mat_steel_mid.uv1_triplanar_sharpness = 4.0
+
 	_mat_copper = _mk_mat(Color8(178, 98, 52), 0.84, 0.34)
-	_mat_wood_dark = _mk_mat(Color8(72, 46, 28), 0.08, 0.68)
+	_mat_wood_dark = _mk_mat(Color(0.68, 0.52, 0.40), 0.06, 0.60)
+	_mat_wood_dark.albedo_texture = _wood_tex["albedo"]
+	_mat_wood_dark.roughness_texture = _wood_tex["rough"]
+	_mat_wood_dark.uv1_triplanar = true
+	_mat_wood_dark.uv1_scale = Vector3(0.65, 0.65, 0.65)
+	_mat_wood_dark.uv1_triplanar_sharpness = 4.0
+
+	_mat_wood_floor = _mk_mat(Color(0.88, 0.74, 0.58), 0.05, 0.52)
+	_mat_wood_floor.albedo_texture = _wood_tex["albedo"]
+	_mat_wood_floor.roughness_texture = _wood_tex["rough"]
+	_mat_wood_floor.uv1_triplanar = true
+	_mat_wood_floor.uv1_scale = Vector3(0.65, 0.65, 0.65)
+	_mat_wood_floor.uv1_triplanar_sharpness = 4.0
+
+	_mat_deck_grate = _mk_mat(Color(0.82, 0.88, 0.96), 0.34, 0.50)
+	_mat_deck_grate.albedo_texture = _grate_tex["albedo"]
+	_mat_deck_grate.roughness_texture = _grate_tex["rough"]
+	_mat_deck_grate.uv1_triplanar = true
+	_mat_deck_grate.uv1_scale = Vector3(0.65, 0.65, 0.65)
+	_mat_deck_grate.uv1_triplanar_sharpness = 4.0
+
+	_mat_clinical_runner = _mk_mat(Color8(46, 62, 66), 0.22, 0.52)
+	_mat_clinical_runner.roughness_texture = _grate_tex["rough"]
+	_mat_clinical_runner.uv1_triplanar = true
+	_mat_clinical_runner.uv1_scale = Vector3(0.65, 0.65, 0.65)
+	_mat_clinical_runner.uv1_triplanar_sharpness = 4.0
+
 	_mat_velvet = _mk_mat(Color8(102, 26, 32), 0.04, 0.86)
 
-	_mat_cyan_glow = _mk_emissive(Color8(82, 210, 240), 1.7)
-	_mat_green_glow = _mk_emissive(Color8(92, 224, 146), 1.55)
-	_mat_amber_glow = _mk_emissive(Color8(255, 192, 92), 1.8)
-	_mat_orange_glow = _mk_emissive(Color8(255, 108, 36), 2.3)
-	_mat_grow_light = _mk_emissive(Color8(192, 244, 184), 1.6)
-	_mat_red_glow = _mk_emissive(Color8(230, 74, 56), 1.8)
+	_mat_cyan_glow = _mk_emissive(Color8(82, 210, 240), 1.05)
+	_mat_green_glow = _mk_emissive(Color8(92, 224, 146), 1.0)
+	_mat_amber_glow = _mk_emissive(Color8(255, 192, 92), 1.10)
+	_mat_orange_glow = _mk_emissive(Color8(255, 108, 36), 1.45)
+	_mat_grow_light = _mk_emissive(Color8(192, 244, 184), 1.05)
+	_mat_red_glow = _mk_emissive(Color8(230, 74, 56), 1.15)
 
 
 func _mk_mat(col: Color, metal: float, rough: float) -> StandardMaterial3D:
@@ -107,13 +156,21 @@ func _tint_meshes(root: Node, tint: Color, strength: float) -> void:
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if mi.mesh != null and strength > 0.0:
+		if mi.mesh != null:
 			for si in range(mi.mesh.get_surface_count()):
 				var orig: Material = mi.get_active_material(si)
-				if orig is BaseMaterial3D:
+				if orig is BaseMaterial3D and not (orig as BaseMaterial3D).emission_enabled:
 					var nm := (orig as BaseMaterial3D).duplicate() as BaseMaterial3D
-					nm.albedo_color = nm.albedo_color.lerp(tint, strength)
-					nm.roughness = maxf(nm.roughness, 0.62)
+					if strength > 0.0:
+						nm.albedo_color = nm.albedo_color.lerp(tint, strength)
+					if nm.albedo_color.get_luminance() > 0.62:
+						nm.albedo_color = Color(nm.albedo_color.r * 0.78, nm.albedo_color.g * 0.78, nm.albedo_color.b * 0.78, nm.albedo_color.a)
+					nm.roughness = clampf(nm.roughness, 0.52, 0.88)
+					if nm.albedo_texture == null and nm.metallic < 0.35 and _wood_tex.has("rough"):
+						nm.roughness_texture = _wood_tex["rough"]
+						nm.uv1_triplanar = true
+						nm.uv1_scale = Vector3(1.2, 1.2, 1.2)
+						nm.uv1_triplanar_sharpness = 4.0
 					mi.set_surface_override_material(si, nm)
 	for ch in root.get_children():
 		_tint_meshes(ch, tint, strength)
@@ -267,6 +324,7 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 	var ly: float = GameData.LOWER_Y
 	var ry: float = GameData.ROOF_Y
 	var hw: float = GameData.CAR_HALF_W
+	_build_deck_architecture("loco", 9, interior, ly, uy, 16.20)
 
 	var hull_mat := _mk_mat(Color8(19, 24, 32), 0.78, 0.34)
 	var steel_brushed := _mk_mat(Color8(138, 152, 166), 0.86, 0.28)
@@ -432,7 +490,7 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 	_reactor_core_mat.albedo_color = Color(1.0, 0.78, 0.36)
 	_reactor_core_mat.emission_enabled = true
 	_reactor_core_mat.emission = Color(1.0, 0.65, 0.22)
-	_reactor_core_mat.emission_energy_multiplier = 2.4
+	_reactor_core_mat.emission_energy_multiplier = 1.5
 	var core := MeshInstance3D.new()
 	var cs := SphereMesh.new()
 	cs.radius = 0.72
@@ -480,9 +538,45 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 # ==============================================================================
 # ALL 9 OTHER CARRIAGE INTERIORS (Two Distinct Decks Each)
 # ==============================================================================
+func _build_deck_architecture(cid: String, ci: int, g: Node3D, ly: float, uy: float, x_max: float = 17.65) -> void:
+	var x_min: float = 0.35
+	var x_span: float = x_max - x_min
+	var x_mid: float = (x_min + x_max) * 0.5
+	var is_warm_car: bool = cid in ["exec", "residential"]
+	var is_clin_car: bool = cid in ["medical", "agri"]
+	var runner_mat: Material = _mat_wood_floor if is_warm_car else (_mat_clinical_runner if is_clin_car else _mat_deck_grate)
+	var trim_mat: Material = _mat_steel_mid if is_clin_car else _mat_brass
+	var sconce_mat: Material = _mat_cyan_glow if cid in ["medical", "water", "security", "loco"] else _mat_amber_glow
+
+	for fl_y in [ly, uy]:
+		# Central PBR aisle runner + metallic border inlay strips
+		_box(g, Vector3(x_span, 0.036, 2.08), Vector3(x_mid, fl_y + 0.020, 0.0), runner_mat)
+		for sz in [-1.06, 1.06]:
+			_box(g, Vector3(x_span, 0.042, 0.06), Vector3(x_mid, fl_y + 0.022, sz), trim_mat)
+
+		# Baseboard steel kickplate + twin horizontal heating pipes along outer walls
+		for side in [-1.0, 1.0]:
+			var wz: float = side * 3.38
+			var pz: float = side * 3.35
+			_box(g, Vector3(x_span, 0.18, 0.08), Vector3(x_mid, fl_y + 0.09, wz), _mat_steel_dark)
+			_cyl(g, 0.032, 0.032, x_span, Vector3(x_mid, fl_y + 0.24, pz), _mat_copper if is_warm_car else _mat_steel_mid, Vector3(0.0, 0.0, PI * 0.5), 8)
+			_cyl(g, 0.024, 0.024, x_span, Vector3(x_mid, fl_y + 0.34, pz), _mat_steel_mid, Vector3(0.0, 0.0, PI * 0.5), 8)
+
+			# Vertical structural steel pilasters + low-glare wall sconces
+			for bx in [3.2, 6.1, 9.0, 11.9, 14.8]:
+				if bx > x_max - 0.8:
+					continue
+				if not _ladder_clear(bx, side * 2.7, ci):
+					continue
+				_box(g, Vector3(0.16, 3.10, 0.14), Vector3(bx, fl_y + 1.58, pz), _mat_steel_dark)
+				if bx == 6.1 or bx == 11.9:
+					_box(g, Vector3(0.05, 0.48, 0.05), Vector3(bx, fl_y + 2.05, side * 3.27), sconce_mat)
+
+
 func build_carriage_interior(cid: String, car_idx: int, interior: Node3D) -> void:
 	var ly: float = GameData.LOWER_Y
 	var uy: float = GameData.UPPER_Y
+	_build_deck_architecture(cid, car_idx, interior, ly, uy, 17.65)
 	match cid:
 		"rear": _build_rear(car_idx, interior, ly, uy)
 		"security": _build_security(car_idx, interior, ly, uy)
@@ -507,10 +601,11 @@ func _build_rear(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		_cyl(g, 0.23, 0.23, 0.14, Vector3(bx, ly + 0.80, 2.10), _mat_orange_glow)
 	_prop(g, "int_crate_large", Vector3(9.3, ly, 2.58), 0.72, 0.22)
 	_prop(g, "int_barrel", Vector3(10.1, ly, 2.73), 0.82, 0.0)
-	_prop(g, "int_rug_rect", Vector3(9.0, ly + 0.02, 0.0), 0.04, 0.0, Color("#5c3a32"), 0.7)
-	# Painted green-valley community mural on rear wall (+Z facing inward)
-	_box(g, Vector3(0.08, 1.45, 3.32), Vector3(0.28, ly + 1.55, 0.0), _mk_mat(Color("#5f9262"), 0.05, 0.85))
-	_box(g, Vector3(0.10, 0.45, 3.32), Vector3(0.28, ly + 2.02, 0.0), _mk_mat(Color("#7eb4c8"), 0.05, 0.85))
+	_prop(g, "int_rug_rect", Vector3(9.0, ly + 0.045, 0.0), 0.04, 0.0, Color("#5c3a32"), 0.7)
+	# Painted green-valley community mural on lower-deck aft port bulkhead (keeps x=0.0 doorway clear!)
+	_box(g, Vector3(0.05, 1.55, 2.15), Vector3(0.15, ly + 1.62, 2.32), _mat_wood_dark)
+	_box(g, Vector3(0.06, 1.42, 2.05), Vector3(0.18, ly + 1.62, 2.32), _mk_mat(Color("#4f7d52"), 0.05, 0.85))
+	_box(g, Vector3(0.07, 0.44, 2.05), Vector3(0.18, ly + 2.10, 2.32), _mk_mat(Color("#6998aa"), 0.05, 0.85))
 
 	# Upper deck: more bunks, makeshift benches, chests & cardboard boxes
 	for bx in [3.2, 6.8, 10.6, 14.4]:
@@ -565,7 +660,7 @@ func _build_residential(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		_prop(g, "int_pot_stew", Vector3(8.4, ly + 0.96, -2.63), 0.36, 0.0)
 	_prop(g, "int_sofa", Vector3(12.2, ly, -2.53), 0.88, 0.0)
 	_prop(g, "int_lamp_floor", Vector3(14.2, ly, -2.67), 1.55, 0.0)
-	_prop(g, "int_rug_rect", Vector3(8.5, ly + 0.02, 0.0), 0.04, 0.0, Color("#6e5642"), 0.5)
+	_prop(g, "int_rug_rect", Vector3(8.5, ly + 0.045, 0.0), 0.04, 0.0, Color("#6e5642"), 0.5)
 
 	# Upper deck: family beds + Ana's schoolroom with chalkboard
 	for bx in [3.2, 6.2]:
@@ -639,7 +734,7 @@ func _build_industrial(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		_prop(g, "int_table", Vector3(bx, uy, 2.39), 0.78, 0.0, Color("#6b4a3a"), 0.45)
 		_prop(g, "int_chest", Vector3(bx - 0.65, uy + 0.78, 2.39), 0.36, 0.2)
 		_prop(g, "int_wine_red", Vector3(bx + 0.45, uy + 0.78, 2.30), 0.34, 0.0)
-	_prop(g, "int_rug_rect", Vector3(8.8, uy + 0.02, 0.0), 0.04, 0.0, Color("#7c3442"), 0.75)
+	_prop(g, "int_rug_rect", Vector3(8.8, uy + 0.045, 0.0), 0.04, 0.0, Color("#7c3442"), 0.75)
 	_prop(g, "int_sofa", Vector3(5.6, uy, -2.56), 0.88, 0.0, Color("#6a2c3a"), 0.6)
 	if _ladder_clear(11.6, -2.62, ci):
 		_prop(g, "int_cardboard_box", Vector3(11.6, uy, -2.63), 0.58, 0.3)
@@ -725,7 +820,7 @@ func _build_medical(ci: int, g: Node3D, ly: float, uy: float) -> void:
 
 func _build_exec(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	# Lower deck: Art-Deco salon, mahogany dining tables, brass bar & Tomas's archive
-	_prop(g, "int_rug_rect", Vector3(9.0, ly + 0.02, 0.0), 0.04, 0.0, Color("#6e1f28"), 0.78)
+	_prop(g, "int_rug_rect", Vector3(9.0, ly + 0.045, 0.0), 0.04, 0.0, Color("#6e1f28"), 0.78)
 	_prop(g, "int_sofa", Vector3(4.2, ly, 2.44), 0.88, PI, Color("#6e2228"), 0.62)
 	_prop(g, "int_lounge_chair", Vector3(6.2, ly, 2.30), 0.84, -PI * 0.75, Color("#6e2228"), 0.62)
 	for bx in [10.4, 14.0]:
@@ -754,7 +849,7 @@ func _build_exec(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_potted_plant", Vector3(14.6, uy, 2.73), 1.48, 0.0)
 	_prop(g, "int_lamp_floor", Vector3(3.4, uy, -2.73), 1.62, 0.0)
 	_prop(g, "int_lamp_floor", Vector3(14.6, uy, -2.73), 1.62, 0.0)
-	_prop(g, "int_rug_rect", Vector3(9.0, uy + 0.02, 0.0), 0.04, 0.0, Color("#6e1f28"), 0.78)
+	_prop(g, "int_rug_rect", Vector3(9.0, uy + 0.045, 0.0), 0.04, 0.0, Color("#6e1f28"), 0.78)
 
 
 # ==============================================================================
@@ -765,7 +860,7 @@ func update_animated_interiors(gs: GameState, track: TrackSpline, dt: float, t: 
 		_reactor_ring_a.rotation = Vector3(t * 1.1, t * 0.6, 0.0)
 		_reactor_ring_b.rotation = Vector3(0.0, -t * 1.4, t * 0.8)
 	if _reactor_core_mat != null:
-		_reactor_core_mat.emission_energy_multiplier = 2.0 + sin(t * 3.5) * 0.7
+		_reactor_core_mat.emission_energy_multiplier = 1.45 + sin(t * 3.5) * 0.35
 	if _eng_flywheel != null:
 		_eng_flywheel.rotation.z -= dt * (1.2 + gs.throttle_cur * 4.5)
 	if _throttle_pivot != null:

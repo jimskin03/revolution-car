@@ -81,6 +81,7 @@ var event_left: float = 20.0
 var dialogue_npc_id: String = ""
 var active_log_id: String = ""
 var unlocked_logs: Dictionary = {}
+var rear_door_open: Array[bool] = [false, false]
 
 # Locomotive interactive state
 var headlight_mode: int = 0 # 0=STD, 1=HIGH, 2=AMBER FOG
@@ -168,6 +169,7 @@ func reset_state(start_immediately: bool) -> void:
 	sprinting = false
 	turning = false
 	climb_active = false
+	rear_door_open = [false, false]
 	chapter_idx = 0
 	phase = "intro"
 	flags = {}
@@ -306,6 +308,21 @@ func get_car(car_id: String) -> Dictionary:
 
 func get_player_car_idx() -> int:
 	return clampi(int(floor(player_x / GameData.CAR_LEN)), 0, carriages.size() - 1)
+
+
+func is_rear_door_open(fl: int) -> bool:
+	return rear_door_open[clampi(fl, 0, 1)]
+
+
+func toggle_rear_door(fl: int) -> void:
+	var idx_f: int = clampi(fl, 0, 1)
+	rear_door_open[idx_f] = not rear_door_open[idx_f]
+	sfx_requested.emit("power")
+	if rear_door_open[idx_f]:
+		say("Rear bulkhead door unlatched — open-air observation walkway ahead.")
+	else:
+		say("Rear bulkhead door sealed tight against the polar slipstream.")
+	state_changed.emit()
 
 
 func total_power() -> int:

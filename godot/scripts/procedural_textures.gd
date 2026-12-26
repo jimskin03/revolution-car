@@ -70,6 +70,8 @@ static func get_ballast_textures() -> Dictionary:
 			img_c.set_pixel(x, y, Color(r, gr, bl, 1.0))
 			var rv: float = lerpf(0.84 + (1.0 - peb) * 0.14, 0.92, snow)
 			img_r.set_pixel(x, y, Color(rv, rv, rv, 1.0))
+	img_c.generate_mipmaps()
+	img_r.generate_mipmaps()
 	var res := {
 		"albedo": ImageTexture.create_from_image(img_c),
 		"rough": ImageTexture.create_from_image(img_r),
@@ -109,6 +111,8 @@ static func get_concrete_textures() -> Dictionary:
 			img_c.set_pixel(x, y, Color(r * s_mul, g * s_mul, b * s_mul, 1.0))
 			var rv: float = clampf(0.84 + seam * 0.10 - rime * 0.06, 0.5, 1.0)
 			img_r.set_pixel(x, y, Color(rv, rv, rv, 1.0))
+	img_c.generate_mipmaps()
+	img_r.generate_mipmaps()
 	var res := {
 		"albedo": ImageTexture.create_from_image(img_c),
 		"rough": ImageTexture.create_from_image(img_r),
@@ -142,6 +146,8 @@ static func get_brushed_steel_textures() -> Dictionary:
 			img_c.set_pixel(x, y, Color(r, g, b, 1.0))
 			var rv: float = clampf(0.28 + (1.0 - brush) * 0.20 + frost * 0.42 + seam * 0.24, 0.16, 0.96)
 			img_r.set_pixel(x, y, Color(rv, rv, rv, 1.0))
+	img_c.generate_mipmaps()
+	img_r.generate_mipmaps()
 	var res := {
 		"albedo": ImageTexture.create_from_image(img_c),
 		"rough": ImageTexture.create_from_image(img_r),
@@ -210,3 +216,129 @@ static func get_steam_cloud_texture() -> ImageTexture:
 	var tex := ImageTexture.create_from_image(img)
 	_cache["steam"] = tex
 	return tex
+
+
+static func _normal_from_height(heights: PackedFloat32Array, sz: int, strength: float) -> ImageTexture:
+	var img_n := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in range(sz):
+		var ym: int = (y - 1 + sz) % sz
+		var yp: int = (y + 1) % sz
+		for x in range(sz):
+			var xm: int = (x - 1 + sz) % sz
+			var xp: int = (x + 1) % sz
+			var dx: float = (heights[y * sz + xp] - heights[y * sz + xm]) * strength
+			var dy: float = (heights[yp * sz + x] - heights[ym * sz + x]) * strength
+			var n := Vector3(-dx, -dy, 1.0).normalized()
+			img_n.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, 1.0))
+	img_n.generate_mipmaps()
+	return ImageTexture.create_from_image(img_n)
+
+
+static func get_wood_planks_textures() -> Dictionary:
+	if _cache.has("wood_planks"):
+		return _cache["wood_planks"]
+	var sz: int = 128
+	var img_c := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var img_r := Image.create(sz, sz, false, Image.FORMAT_L8)
+	var heights := PackedFloat32Array()
+	heights.resize(sz * sz)
+	var plank_h: int = 32 # 4 plank rows across v
+	for y in range(sz):
+		var row: int = y / plank_h
+		var ry: int = y % plank_h
+		var v: float = float(y) / float(sz)
+		var row_tint: float = (_h2(row, 17, 2003) - 0.5) * 0.14
+		var joint_x: int = (row * 53 + 29) % sz
+		var h_seam: float = 1.0 if (ry == 0 or ry == plank_h - 1) else (0.55 if (ry == 1 or ry == plank_h - 2) else 0.0)
+		for x in range(sz):
+			var u: float = float(x) / float(sz)
+			var dx_j: int = absi(x - joint_x)
+			if dx_j > sz / 2:
+				dx_j = sz - dx_j
+			var v_seam: float = 1.0 if dx_j <= 1 else (0.45 if dx_j == 2 else 0.0)
+			var seam: float = maxf(h_seam, v_seam)
+			var grain: float = _fbm(u, v + float(row) * 0.37, 2, 18, 3, 2111 + row * 19)
+			var ring: float = 0.5 + 0.5 * sin((v * 26.0 + grain * 4.6) * PI)
+			var tone: float = clampf(0.46 + row_tint + (grain - 0.5) * 0.22 + (ring - 0.5) * 0.10, 0.20, 0.78)
+			var r: float = clampf(tone * 1.18, 0.0, 1.0)
+			var g: float = clampf(tone * 0.78, 0.0, 1.0)
+			var b: float = clampf(tone * 0.48, 0.0, 1.0)
+			var sm: float = 1.0 - seam * 0.62
+			img_c.set_pixel(x, y, Color(r * sm, g * sm, b * sm, 1.0))
+			var rv: float = clampf(0.42 + (1.0 - grain) * 0.18 + ring * 0.08 + seam * 0.26, 0.42, 0.74)
+			img_r.set_pixel(x, y, Color(rv, rv, rv, 1.0))
+			heights[y * sz + x] = clampf(0.75 + (grain - 0.5) * 0.16 + (ring - 0.5) * 0.06 - seam * 0.65, 0.0, 1.0)
+	for y in range(sz):
+		var ym: int = (y - 1 + sz) % sz
+		var yp: int = (y + 1) % sz
+		for x in range(sz):
+			var xm: int = (x - 1 + sz) % sz
+			var xp: int = (x + 1) % sz
+			var bevel: float = (heights[y * sz + xp] - heights[y * sz + xm]) + (heights[yp * sz + x] - heights[ym * sz + x])
+			var bm: float = clampf(1.0 - bevel * 0.45, 0.72, 1.28)
+			var c: Color = img_c.get_pixel(x, y)
+			img_c.set_pixel(x, y, Color(clampf(c.r * bm, 0.0, 1.0), clampf(c.g * bm, 0.0, 1.0), clampf(c.b * bm, 0.0, 1.0), 1.0))
+	img_c.generate_mipmaps()
+	img_r.generate_mipmaps()
+	var res := {
+		"albedo": ImageTexture.create_from_image(img_c),
+		"normal": _normal_from_height(heights, sz, 2.2),
+		"rough": ImageTexture.create_from_image(img_r),
+	}
+	_cache["wood_planks"] = res
+	return res
+
+
+static func get_deck_grate_textures() -> Dictionary:
+	if _cache.has("deck_grate"):
+		return _cache["deck_grate"]
+	var sz: int = 128
+	var img_c := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var img_r := Image.create(sz, sz, false, Image.FORMAT_L8)
+	var heights := PackedFloat32Array()
+	heights.resize(sz * sz)
+	for y in range(sz):
+		var v: float = float(y) / float(sz)
+		var py: int = y % 32
+		var h_seam: float = 1.0 if (py == 0 or py == 31) else 0.0
+		for x in range(sz):
+			var u: float = float(x) / float(sz)
+			var px: int = x % 32
+			var v_seam: float = 1.0 if (px == 0 or px == 31) else 0.0
+			var seam: float = maxf(h_seam, v_seam)
+			var wear: float = _fbm(u, v, 8, 8, 3, 3001)
+			# Alternating angled diamond-plate tread lugs
+			var cx: int = x / 8
+			var cy: int = y / 8
+			var fx: float = (float(x % 8) + 0.5) / 8.0 - 0.5
+			var fy: float = (float(y % 8) + 0.5) / 8.0 - 0.5
+			var alt: bool = ((cx + cy) % 2) == 0
+			var du: float = (fx + fy) * 0.7071 if alt else (fx - fy) * 0.7071
+			var dv: float = (-fx + fy) * 0.7071 if alt else (fx + fy) * 0.7071
+			var lug: float = clampf(1.0 - maxf(absf(du) / 0.14, absf(dv) / 0.34), 0.0, 1.0)
+			lug = smoothstep(0.0, 0.55, lug) * (1.0 - seam)
+			var base: float = clampf(0.24 + wear * 0.16 + lug * 0.18, 0.14, 0.62)
+			var sm: float = 1.0 - seam * 0.58
+			img_c.set_pixel(x, y, Color(base * 0.90 * sm, base * 0.98 * sm, minf(1.0, base * 1.10) * sm, 1.0))
+			var rv: float = clampf(0.56 - lug * 0.22 + (1.0 - wear) * 0.12 + seam * 0.18, 0.34, 0.70)
+			img_r.set_pixel(x, y, Color(rv, rv, rv, 1.0))
+			heights[y * sz + x] = clampf(0.42 + lug * 0.48 + (wear - 0.5) * 0.08 - seam * 0.38, 0.0, 1.0)
+	for y in range(sz):
+		var ym: int = (y - 1 + sz) % sz
+		var yp: int = (y + 1) % sz
+		for x in range(sz):
+			var xm: int = (x - 1 + sz) % sz
+			var xp: int = (x + 1) % sz
+			var bevel: float = (heights[y * sz + xp] - heights[y * sz + xm]) + (heights[yp * sz + x] - heights[ym * sz + x])
+			var bm: float = clampf(1.0 - bevel * 0.55, 0.70, 1.32)
+			var c: Color = img_c.get_pixel(x, y)
+			img_c.set_pixel(x, y, Color(clampf(c.r * bm, 0.0, 1.0), clampf(c.g * bm, 0.0, 1.0), clampf(c.b * bm, 0.0, 1.0), 1.0))
+	img_c.generate_mipmaps()
+	img_r.generate_mipmaps()
+	var res := {
+		"albedo": ImageTexture.create_from_image(img_c),
+		"normal": _normal_from_height(heights, sz, 2.8),
+		"rough": ImageTexture.create_from_image(img_r),
+	}
+	_cache["deck_grate"] = res
+	return res

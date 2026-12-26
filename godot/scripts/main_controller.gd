@@ -88,10 +88,26 @@ func _find_near_log() -> Dictionary:
 	return best
 
 
+func _is_near_rear_door() -> bool:
+	return _gs.started and _gs.player_x > -2.35 and _gs.player_x < 2.30 and absf(_gs.player_z) < 1.65
+
+
+func _rear_door_has_priority(nn: Dictionary) -> bool:
+	if not _is_near_rear_door():
+		return false
+	if nn.is_empty():
+		return true
+	var npc_d: float = Vector2(float(nn["x"]) - _gs.player_x, float(nn["z"]) - _gs.player_z).length()
+	return _gs.player_x < 1.55 or absf(_gs.player_x) <= npc_d
+
+
 func _do_interact() -> void:
 	if not _gs.started or _gs.over_reason != "" or _gs.dialogue_npc_id != "" or _gs.active_log_id != "":
 		return
 	var nn: Dictionary = _find_near_npc()
+	if _rear_door_has_priority(nn):
+		_gs.toggle_rear_door(_gs.floor_idx)
+		return
 	if not nn.is_empty():
 		_ui.open_dialogue(String(nn["id"]))
 		return
@@ -190,10 +206,14 @@ func _process(delta: float) -> void:
 	_mobile.visible = _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == ""
 
 	var nn: Dictionary = _find_near_npc()
-	var nl: Dictionary = _find_near_log() if nn.is_empty() else {}
+	var rear_prio: bool = _rear_door_has_priority(nn)
+	var nl: Dictionary = _find_near_log() if (nn.is_empty() and not rear_prio) else {}
 	var anchor_w: Vector3
 	var vis_p: bool = false
-	if _gs.started and not nn.is_empty():
+	if _gs.started and rear_prio:
+		anchor_w = _track.local_to_world(0.0, GameData.deck_base_y(_gs.floor_idx) + 1.62, 0.0)
+		vis_p = not _player.camera.is_position_behind(anchor_w)
+	elif _gs.started and not nn.is_empty():
 		anchor_w = _npcs.get_npc_world_pos(String(nn["id"])) + Vector3.UP * 2.15
 		vis_p = not _player.camera.is_position_behind(anchor_w)
 	elif _gs.started and not nl.is_empty():
@@ -204,4 +224,4 @@ func _process(delta: float) -> void:
 		anchor_w = _track.local_to_world(_gs.player_x, GameData.deck_base_y(_gs.floor_idx) + 2.05, _gs.player_z)
 		vis_p = false
 	var sp: Vector2 = _player.camera.unproject_position(anchor_w) if vis_p else Vector2.ZERO
-	_ui.update_ui(dt, t, nn, nl, sp, vis_p)
+	_ui.update_ui(dt, t, nn, nl, sp, vis_p, rear_prio)
