@@ -4,6 +4,12 @@
 
 **Play it live:** https://jimskin03.github.io/revolution-car/
 
+## Trailer
+
+<video src="https://jimskin03.github.io/revolution-car/docs/videos/trailer.mp4" controls playsinline width="100%"></video>
+
+[Watch the trailer directly (MP4)](https://jimskin03.github.io/revolution-car/docs/videos/trailer.mp4)
+
 ## Screenshots
 
 | Title screen | 3D cutaway view |
