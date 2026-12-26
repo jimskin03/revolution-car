@@ -14,6 +14,7 @@ const TERRAIN_HALF_W: float = 1800.0
 
 const SLEEPER_COUNT: int = 540
 const PIER_COUNT: int = 72
+const ICICLE_COUNT: int = 160
 const CATENARY_COUNT: int = 84
 const RETAINING_COUNT: int = 88
 const PYLON_COUNT: int = 16
@@ -207,10 +208,13 @@ var _girders_mi: MeshInstance3D
 var _girders_mesh: ArrayMesh
 var _catenary_cables_mi: MeshInstance3D
 var _catenary_cables_mesh: ArrayMesh
+var _susp_cables_mi: MeshInstance3D
+var _susp_cables_mesh: ArrayMesh
 var _chasm_mat: ShaderMaterial
 
 var _sleepers_mm: MultiMeshInstance3D
 var _piers_mm: MultiMeshInstance3D
+var _icicles_mm: MultiMeshInstance3D
 var _catenary_mm: MultiMeshInstance3D
 var _catenary_seeds: Array[Dictionary] = []
 var _retaining_mm: MultiMeshInstance3D
@@ -279,6 +283,11 @@ var _cab_norms := PackedVector3Array()
 var _cab_uvs := PackedVector2Array()
 var _cab_idxs := PackedInt32Array()
 var _cab_arrays: Array = []
+var _susp_verts := PackedVector3Array()
+var _susp_norms := PackedVector3Array()
+var _susp_uvs := PackedVector2Array()
+var _susp_idxs := PackedInt32Array()
+var _susp_arrays: Array = []
 var _rail_verts := PackedVector3Array()
 var _rail_norms := PackedVector3Array()
 var _rail_uvs := PackedVector2Array()
@@ -583,6 +592,13 @@ float vnoise2(vec2 p) {
 	);
 }
 
+vec3 tri_sample(sampler2D tex, vec3 wp, vec3 tw, float sc) {
+	vec3 cx = texture(tex, wp.zy * sc).rgb;
+	vec3 cy = texture(tex, wp.xz * sc).rgb;
+	vec3 cz = texture(tex, wp.xy * sc).rgb;
+	return cx * tw.x + cy * tw.y + cz * tw.z;
+}
+
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -609,29 +625,25 @@ void fragment() {
 	vec3 nrm_map = vec3(0.5, 0.5, 1.0);
 
 	if (u_has_pbr > 0.5) {
-		// Dual-scale rotated world-space sampling eliminates visible tile repetition on hills & cliffs
-		vec2 uv_s1 = v_world_pos.xz * 0.012;
-		vec2 uv_s2 = vec2(v_world_pos.x * 0.026 - v_world_pos.z * 0.015, v_world_pos.x * 0.015 + v_world_pos.z * 0.026);
-		vec2 uv_i1 = v_world_pos.xz * 0.014;
-		vec2 uv_i2 = vec2(v_world_pos.x * 0.028 + v_world_pos.z * 0.016, v_world_pos.z * 0.028 - v_world_pos.x * 0.016);
-		vec2 uv_c1 = vec2((v_world_pos.x + v_world_pos.z) * 0.014, v_world_pos.y * 0.018);
-		vec2 uv_c2 = vec2((v_world_pos.x - v_world_pos.z) * 0.031, v_world_pos.y * 0.037 + 0.37);
+		// True triplanar CC0 PBR sampling eliminates stretching on steep cliffs & buttresses
+		vec3 tw = pow(abs(v_world_nrm), vec3(4.0));
+		tw /= (tw.x + tw.y + tw.z + 0.0001);
 
-		vec3 s_alb = mix(texture(u_snow_alb, uv_s1).rgb, texture(u_snow_alb, uv_s2).rgb, 0.42) * mix(u_snow_shade, u_snow_lit, 0.72) * 1.04;
-		vec3 s_nrm = mix(texture(u_snow_nrm, uv_s1).rgb, texture(u_snow_nrm, uv_s2).rgb, 0.45);
-		float s_rgh = mix(texture(u_snow_rgh, uv_s1).r, texture(u_snow_rgh, uv_s2).r, 0.45);
+		vec3 s_alb = mix(tri_sample(u_snow_alb, v_world_pos, tw, 0.016), tri_sample(u_snow_alb, v_world_pos, tw, 0.041), 0.35) * mix(u_snow_shade, u_snow_lit, 0.78) * 1.08;
+		vec3 s_nrm = mix(tri_sample(u_snow_nrm, v_world_pos, tw, 0.016), tri_sample(u_snow_nrm, v_world_pos, tw, 0.041), 0.40);
+		float s_rgh = tri_sample(u_snow_rgh, v_world_pos, tw, 0.024).r;
 
-		vec3 i_alb = mix(texture(u_ice_alb, uv_i1).rgb, texture(u_ice_alb, uv_i2).rgb, 0.40) * mix(u_pool_dark, u_pool_light, 0.60) * 1.48;
-		vec3 i_nrm = mix(texture(u_ice_nrm, uv_i1).rgb, texture(u_ice_nrm, uv_i2).rgb, 0.45);
-		float i_rgh = mix(texture(u_ice_rgh, uv_i1).r, texture(u_ice_rgh, uv_i2).r, 0.45);
+		vec3 i_alb = mix(tri_sample(u_ice_alb, v_world_pos, tw, 0.014), tri_sample(u_ice_alb, v_world_pos, tw, 0.033), 0.38) * mix(u_pool_dark, u_pool_light, 0.65) * 1.42;
+		vec3 i_nrm = mix(tri_sample(u_ice_nrm, v_world_pos, tw, 0.014), tri_sample(u_ice_nrm, v_world_pos, tw, 0.033), 0.42);
+		float i_rgh = tri_sample(u_ice_rgh, v_world_pos, tw, 0.022).r;
 
-		vec3 c_alb = mix(texture(u_cliff_alb, uv_c1).rgb, texture(u_cliff_alb, uv_c2).rgb, 0.45) * mix(u_cliff_dark, u_cliff_light, 0.56) * 1.18;
-		vec3 c_nrm = mix(texture(u_cliff_nrm, uv_c1).rgb, texture(u_cliff_nrm, uv_c2).rgb, 0.45);
-		float c_rgh = mix(texture(u_cliff_rgh, uv_c1).r, texture(u_cliff_rgh, uv_c2).r, 0.45);
+		vec3 c_alb = mix(tri_sample(u_cliff_alb, v_world_pos, tw, 0.022), tri_sample(u_cliff_alb, v_world_pos, tw, 0.052), 0.42) * mix(u_cliff_dark, u_cliff_light, 0.60) * 1.24;
+		vec3 c_nrm = mix(tri_sample(u_cliff_nrm, v_world_pos, tw, 0.022), tri_sample(u_cliff_nrm, v_world_pos, tw, 0.052), 0.42);
+		float c_rgh = tri_sample(u_cliff_rgh, v_world_pos, tw, 0.030).r;
 
-		snow_col = mix(snow_col, s_alb, 0.72);
+		snow_col = mix(snow_col, s_alb, 0.78);
 		pool_col = mix(pool_col, i_alb, 0.80);
-		cliff_col = mix(cliff_col, c_alb, 0.74);
+		cliff_col = mix(cliff_col, c_alb, 0.80);
 
 		float i_w = ice_pool * 0.85;
 		nrm_map = mix(s_nrm, i_nrm, i_w);
@@ -643,36 +655,41 @@ void fragment() {
 	vec3 col = mix(v_col, snow_col, (1.0 - smoothstep(0.08, 0.36, slope)) * 0.84);
 	col = mix(col, pool_col, ice_pool * 0.86);
 	col = mix(col, cliff_col, cliff_w * 0.86);
-	col = mix(col, col * vec3(0.56, 0.62, 0.70), smoothstep(0.32, 0.64, slope) * smoothstep(0.42, 0.82, v_streak) * 0.44);
-	col = mix(col, mix(u_pool_dark, vec3(0.18, 0.38, 0.56), 0.55), deep_mask * crevasse * 0.60);
+	col = mix(col, col * vec3(0.56, 0.62, 0.70), smoothstep(0.32, 0.64, slope) * smoothstep(0.42, 0.82, v_streak) * 0.40);
+	col = mix(col, mix(u_pool_dark, vec3(0.18, 0.38, 0.56), 0.55), deep_mask * crevasse * 0.58);
 
 	ALBEDO = clamp(col, 0.0, 1.0);
-	ROUGHNESS = clamp(mix(rough, 0.36, deep_mask * crevasse * 0.75), 0.14, 0.96);
+	ROUGHNESS = clamp(mix(rough, 0.34, deep_mask * crevasse * 0.75), 0.14, 0.96);
 	METALLIC = mix(mix(0.04, 0.18, ice_pool * 0.75), 0.18, deep_mask * crevasse * 0.6);
 	if (u_has_pbr > 0.5) {
 		NORMAL_MAP = nrm_map;
-		NORMAL_MAP_DEPTH = 0.58;
+		NORMAL_MAP_DEPTH = 0.62;
 	}
 }
 """
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	var pbr_paths: Dictionary = {
-		"u_snow_alb": "res://assets/textures/polar_snow_albedo.png",
-		"u_snow_nrm": "res://assets/textures/polar_snow_normal.png",
-		"u_snow_rgh": "res://assets/textures/polar_snow_rough.png",
-		"u_ice_alb": "res://assets/textures/frozen_river_albedo.png",
-		"u_ice_nrm": "res://assets/textures/frozen_river_normal.png",
-		"u_ice_rgh": "res://assets/textures/frozen_river_rough.png",
-		"u_cliff_alb": "res://assets/textures/glacier_cliff_albedo.png",
-		"u_cliff_nrm": "res://assets/textures/glacier_cliff_normal.png",
-		"u_cliff_rgh": "res://assets/textures/glacier_cliff_rough.png",
+		"u_snow_alb": ["res://textures/pbr/snow_albedo.jpg", "res://assets/textures/polar_snow_albedo.png"],
+		"u_snow_nrm": ["res://textures/pbr/snow_normal.jpg", "res://assets/textures/polar_snow_normal.png"],
+		"u_snow_rgh": ["res://textures/pbr/snow_rough.jpg", "res://assets/textures/polar_snow_rough.png"],
+		"u_ice_alb": ["res://textures/pbr/ice_rock_albedo.jpg", "res://assets/textures/frozen_river_albedo.png"],
+		"u_ice_nrm": ["res://textures/pbr/ice_rock_normal.jpg", "res://assets/textures/frozen_river_normal.png"],
+		"u_ice_rgh": ["res://textures/pbr/ice_rock_rough.jpg", "res://assets/textures/frozen_river_rough.png"],
+		"u_cliff_alb": ["res://textures/pbr/concrete_albedo.jpg", "res://assets/textures/glacier_cliff_albedo.png"],
+		"u_cliff_nrm": ["res://textures/pbr/concrete_normal.jpg", "res://assets/textures/glacier_cliff_normal.png"],
+		"u_cliff_rgh": ["res://textures/pbr/concrete_rough.jpg", "res://assets/textures/glacier_cliff_rough.png"],
 	}
 	var loaded_all: bool = true
 	for u_name in pbr_paths.keys():
-		var path: String = String(pbr_paths[u_name])
-		if ResourceLoader.exists(path):
-			mat.set_shader_parameter(String(u_name), load(path))
+		var opts: Array = pbr_paths[u_name]
+		var picked: String = ""
+		for opt_p in opts:
+			if ResourceLoader.exists(String(opt_p)):
+				picked = String(opt_p)
+				break
+		if picked != "":
+			mat.set_shader_parameter(String(u_name), load(picked))
 		else:
 			loaded_all = false
 	mat.set_shader_parameter("u_has_pbr", 1.0 if loaded_all else 0.0)
@@ -1308,13 +1325,22 @@ func _build_ribbons_and_terrain() -> void:
 	_rails_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_rails_mi)
 
-	var conc_tex: Dictionary = MeridianProceduralTextures.get_concrete_textures()
 	var girder_mat := StandardMaterial3D.new()
-	girder_mat.albedo_color = Color8(146, 160, 174)
-	girder_mat.albedo_texture = conc_tex["albedo"]
-	girder_mat.roughness_texture = conc_tex["rough"]
-	girder_mat.metallic = 0.18
-	girder_mat.roughness = 0.86
+	girder_mat.albedo_color = Color8(168, 180, 194)
+	if ResourceLoader.exists("res://textures/pbr/concrete_albedo.jpg"):
+		girder_mat.albedo_texture = load("res://textures/pbr/concrete_albedo.jpg")
+		girder_mat.normal_enabled = true
+		girder_mat.normal_texture = load("res://textures/pbr/concrete_normal.jpg")
+		girder_mat.roughness_texture = load("res://textures/pbr/concrete_rough.jpg")
+		girder_mat.uv1_triplanar = true
+		girder_mat.uv1_world_triplanar = true
+		girder_mat.uv1_scale = Vector3(0.08, 0.08, 0.08)
+	else:
+		var conc_tex: Dictionary = MeridianProceduralTextures.get_concrete_textures()
+		girder_mat.albedo_texture = conc_tex["albedo"]
+		girder_mat.roughness_texture = conc_tex["rough"]
+	girder_mat.metallic = 0.14
+	girder_mat.roughness = 0.88
 	girder_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_girders_mesh = ArrayMesh.new()
 	_girders_mi = MeshInstance3D.new()
@@ -1338,6 +1364,16 @@ func _build_ribbons_and_terrain() -> void:
 	_catenary_cables_mi.extra_cull_margin = 4000.0
 	_catenary_cables_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_catenary_cables_mi)
+
+	# Swooping parabolic steel suspension bridge cables draping tower-to-tower along viaducts
+	_susp_cables_mesh = ArrayMesh.new()
+	_susp_cables_mi = MeshInstance3D.new()
+	_susp_cables_mi.name = "SuspensionCables"
+	_susp_cables_mi.mesh = _susp_cables_mesh
+	_susp_cables_mi.material_override = cable_mat
+	_susp_cables_mi.extra_cull_margin = 4000.0
+	_susp_cables_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_susp_cables_mi)
 
 
 func _make_mm(mesh: Mesh, count: int, mat: Material, node_name: String) -> MultiMeshInstance3D:
@@ -1369,6 +1405,34 @@ func _build_composite_catenary_mesh() -> ArrayMesh:
 	return st.commit()
 
 
+func _build_viaduct_buttress_mesh() -> ArrayMesh:
+	# Monumental stepped sloping concrete viaduct curtain wall + trapezoidal buttresses + parapets
+	var st := _make_st()
+	# Curtain wall spanning 32.5 m between piers, sloped outward deep into chasm (y = 0..-108)
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -54.0, 0.0)), Vector3(32.5, 108.0, 9.6))
+	# Stepped lower batter ledge
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -76.0, 0.0)), Vector3(32.5, 64.0, 14.8))
+	# Protruding trapezoidal buttress piers on both sides with upper deck corbels
+	for side in [-1.0, 1.0]:
+		var zs: float = float(side)
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -54.0, zs * 7.2)), Vector3(3.8, 106.0, 5.4))
+		_st_add_box(st, Transform3D(Basis.from_euler(Vector3(zs * 0.08, 0.0, 0.0)), Vector3(0.0, -54.0, zs * 9.8)), Vector3(3.2, 106.0, 4.6))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -2.2, zs * 5.2)), Vector3(4.8, 3.6, 2.2))
+		# Parapet guardrail lip along deck shoulder
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.05, zs * 4.55)), Vector3(32.5, 1.15, 0.68))
+	return st.commit()
+
+
+func _build_icicle_cluster_mesh() -> ArrayMesh:
+	var st := _make_st()
+	var offs: Array = [-2.2, -1.35, -0.55, 0.25, 1.05, 1.95]
+	var lens: Array = [1.8, 2.9, 1.4, 3.4, 2.2, 1.6]
+	for k in range(offs.size()):
+		var h: float = float(lens[k])
+		_st_add_prism(st, Transform3D(Basis.IDENTITY, Vector3(float(offs[k]), -h * 0.5, 0.0)), 0.03, 0.16 + fmod(float(k) * 0.05, 0.12), h, 5)
+	return st.commit()
+
+
 func _build_multimesh_props() -> void:
 	var sl_box := BoxMesh.new()
 	sl_box.size = Vector3(0.36, 0.14, 4.4)
@@ -1378,16 +1442,36 @@ func _build_multimesh_props() -> void:
 	_sleepers_mm = _make_mm(sl_box, SLEEPER_COUNT, sl_mat, "Sleepers")
 	_sleepers_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var conc_tex_p: Dictionary = MeridianProceduralTextures.get_concrete_textures()
-	var pier_box := BoxMesh.new()
-	pier_box.size = Vector3(2.8, 110.0, 8.2)
+	var pier_mesh: ArrayMesh = _build_viaduct_buttress_mesh()
 	var pier_mat := StandardMaterial3D.new()
-	pier_mat.albedo_color = Color8(142, 156, 170)
-	pier_mat.albedo_texture = conc_tex_p["albedo"]
-	pier_mat.roughness_texture = conc_tex_p["rough"]
-	pier_mat.roughness = 0.86
-	pier_mat.metallic = 0.22
-	_piers_mm = _make_mm(pier_box, PIER_COUNT, pier_mat, "ViaductPiers")
+	pier_mat.albedo_color = Color8(168, 178, 190)
+	if ResourceLoader.exists("res://textures/pbr/concrete_albedo.jpg"):
+		pier_mat.albedo_texture = load("res://textures/pbr/concrete_albedo.jpg")
+		pier_mat.normal_enabled = true
+		pier_mat.normal_texture = load("res://textures/pbr/concrete_normal.jpg")
+		pier_mat.normal_scale = 1.0
+		pier_mat.roughness_texture = load("res://textures/pbr/concrete_rough.jpg")
+		pier_mat.uv1_triplanar = true
+		pier_mat.uv1_world_triplanar = true
+		pier_mat.uv1_scale = Vector3(0.08, 0.08, 0.08)
+	else:
+		var conc_tex_p: Dictionary = MeridianProceduralTextures.get_concrete_textures()
+		pier_mat.albedo_texture = conc_tex_p["albedo"]
+		pier_mat.roughness_texture = conc_tex_p["rough"]
+	pier_mat.roughness = 0.88
+	pier_mat.metallic = 0.14
+	_piers_mm = _make_mm(pier_mesh, PIER_COUNT, pier_mat, "ViaductPiers")
+
+	# Translucent hanging icicle clusters lining viaduct parapets & bridge ledges
+	var ic_mesh: ArrayMesh = _build_icicle_cluster_mesh()
+	var ic_mat := StandardMaterial3D.new()
+	ic_mat.albedo_color = Color(0.86, 0.94, 1.0, 0.78)
+	ic_mat.roughness = 0.16
+	ic_mat.metallic = 0.08
+	ic_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ic_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_icicles_mm = _make_mm(ic_mesh, ICICLE_COUNT, ic_mat, "ViaductIcicles")
+	_icicles_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var cat_mesh: ArrayMesh = _build_composite_catenary_mesh()
 	var cat_mat := StandardMaterial3D.new()
@@ -1404,12 +1488,18 @@ func _build_multimesh_props() -> void:
 
 	var wall_box := BoxMesh.new()
 	wall_box.size = Vector3(13.2, 3.4, 1.35)
-	var wall_mat := ShaderMaterial.new()
-	wall_mat.shader = _apoc_prop_shader
-	wall_mat.set_shader_parameter("u_has_tex", 0.0)
-	wall_mat.set_shader_parameter("u_base_col", Color(0.24, 0.29, 0.34))
-	wall_mat.set_shader_parameter("u_is_building", 1.0)
-	wall_mat.set_shader_parameter("u_mat_kind", 0.0)
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = Color(0.56, 0.62, 0.68)
+	if ResourceLoader.exists("res://textures/pbr/concrete_albedo.jpg"):
+		wall_mat.albedo_texture = load("res://textures/pbr/concrete_albedo.jpg")
+		wall_mat.normal_enabled = true
+		wall_mat.normal_texture = load("res://textures/pbr/concrete_normal.jpg")
+		wall_mat.roughness_texture = load("res://textures/pbr/concrete_rough.jpg")
+		wall_mat.uv1_triplanar = true
+		wall_mat.uv1_world_triplanar = true
+		wall_mat.uv1_scale = Vector3(0.08, 0.08, 0.08)
+	wall_mat.roughness = 0.88
+	wall_mat.metallic = 0.12
 	_retaining_mm = _make_mm(wall_box, RETAINING_COUNT, wall_mat, "RetainingWalls")
 	_retaining_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for i in range(RETAINING_COUNT):
@@ -1456,8 +1546,14 @@ func _build_portals_and_gantries() -> void:
 						if pmat is StandardMaterial3D:
 							var pd := (pmat as StandardMaterial3D).duplicate() as StandardMaterial3D
 							pd.albedo_color = pd.albedo_color * Color(0.46, 0.50, 0.56)
-							pd.roughness = 0.72
-							pd.metallic = 0.48
+							if ResourceLoader.exists("res://textures/pbr/rust_normal.jpg"):
+								pd.normal_enabled = true
+								pd.normal_texture = load("res://textures/pbr/rust_normal.jpg")
+								pd.roughness_texture = load("res://textures/pbr/rust_rough.jpg")
+								pd.uv1_triplanar = true
+								pd.uv1_scale = Vector3(0.16, 0.16, 0.16)
+							pd.roughness = 0.70
+							pd.metallic = 0.56
 							pmi.set_surface_override_material(si, pd)
 			for pch in pn.get_children():
 				p_stack.append(pch)
@@ -2215,6 +2311,21 @@ func _init_mesh_buffers() -> void:
 	_cab_arrays.resize(Mesh.ARRAY_MAX)
 	_cab_arrays[Mesh.ARRAY_INDEX] = _cab_idxs
 
+	_susp_verts.resize(rn * 4)
+	_susp_norms.resize(rn * 4)
+	_susp_uvs.resize(rn * 4)
+	_susp_idxs.resize(RIBBON_SEGS * 12)
+	var s_io: int = 0
+	for s_idx in range(2):
+		var vb_s: int = s_idx * rn * 2
+		for i in range(RIBBON_SEGS):
+			var a_s: int = vb_s + i * 2
+			_susp_idxs[s_io] = a_s; _susp_idxs[s_io + 1] = a_s + 2; _susp_idxs[s_io + 2] = a_s + 1
+			_susp_idxs[s_io + 3] = a_s + 1; _susp_idxs[s_io + 4] = a_s + 2; _susp_idxs[s_io + 5] = a_s + 3
+			s_io += 6
+	_susp_arrays.resize(Mesh.ARRAY_MAX)
+	_susp_arrays[Mesh.ARRAY_INDEX] = _susp_idxs
+
 	_rail_verts.resize(rn * 8)
 	_rail_norms.resize(rn * 8)
 	_rail_uvs.resize(rn * 8)
@@ -2376,6 +2487,23 @@ func _rebuild_all_ribbons(track: TrackSpline) -> void:
 		_cab_uvs[ci2] = Vector2(uv_c, 0.0); _cab_uvs[ci2 + 1] = Vector2(uv_c, 1.0)
 		_cab_uvs[ci3] = Vector2(uv_c, 0.0); _cab_uvs[ci3 + 1] = Vector2(uv_c, 1.0)
 
+		# Swooping twin parabolic suspension cables synced to pylon_step = 128.0 m
+		var on_susp: bool = track.ev_bridge_w > 0.22 or (absf(track.ev_cliff_side) > 0.45 and track.ev_tunnel_w < 0.2)
+		var ph_s: float = fposmod(ws - 76.0, 128.0) / 128.0
+		var arch_t: float = absf(ph_s * 2.0 - 1.0)
+		var sy: float = 4.2 + 34.0 * arch_t * arch_t
+		var shw: float = 0.16 if on_susp else 0.0
+		var si0: int = i * 2
+		var si1: int = cab_stride + si0
+		_susp_verts[si0] = p + r * (-7.45 - shw) + up * sy
+		_susp_verts[si0 + 1] = p + r * (-7.45 + shw) + up * sy
+		_susp_verts[si1] = p + r * (7.45 - shw) + up * sy
+		_susp_verts[si1 + 1] = p + r * (7.45 + shw) + up * sy
+		_susp_norms[si0] = up; _susp_norms[si0 + 1] = up
+		_susp_norms[si1] = up; _susp_norms[si1 + 1] = up
+		_susp_uvs[si0] = Vector2(uv_c, 0.0); _susp_uvs[si0 + 1] = Vector2(uv_c, 1.0)
+		_susp_uvs[si1] = Vector2(uv_c, 0.0); _susp_uvs[si1 + 1] = Vector2(uv_c, 1.0)
+
 		# Shared pass for left/right rails
 		var ws_r: float = ws * 0.25
 		var up_rt: Vector3 = up * -0.60
@@ -2422,6 +2550,12 @@ func _rebuild_all_ribbons(track: TrackSpline) -> void:
 	_cab_arrays[Mesh.ARRAY_NORMAL] = _cab_norms
 	_cab_arrays[Mesh.ARRAY_TEX_UV] = _cab_uvs
 	_catenary_cables_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _cab_arrays)
+
+	_susp_cables_mesh.clear_surfaces()
+	_susp_arrays[Mesh.ARRAY_VERTEX] = _susp_verts
+	_susp_arrays[Mesh.ARRAY_NORMAL] = _susp_norms
+	_susp_arrays[Mesh.ARRAY_TEX_UV] = _susp_uvs
+	_susp_cables_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _susp_arrays)
 
 	_rails_mesh.clear_surfaces()
 	_rail_arrays[Mesh.ARRAY_VERTEX] = _rail_verts
@@ -2694,7 +2828,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		track.eval_pose(u)
 		sl_mm.set_instance_transform(i, Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), track.ev_pos - track.ev_up * 0.80))
 
-	# MultiMesh viaduct piers
+	# MultiMesh stepped concrete viaduct buttress walls & snow-capped parapets
 	var pier_step: float = 32.0
 	var pier_off: float = fposmod(track.scroll_s, pier_step)
 	var zero_xf := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -200, 0))
@@ -2705,11 +2839,28 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			pi_mm.set_instance_transform(i, zero_xf)
 			continue
 		track.eval_frame(u)
-		if maxf(track.ev_bridge_w, track.ev_trestle_w) > 0.22:
+		if track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or absf(track.ev_cliff_side) > 0.45:
 			var p: Vector3 = track.ev_pos
-			pi_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -track.ev_yaw), Vector3(p.x, p.y - 56.0, p.z)))
+			pi_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -track.ev_yaw), Vector3(p.x, p.y - 0.8, p.z)))
 		else:
 			pi_mm.set_instance_transform(i, zero_xf)
+
+	# Hanging translucent icicle clusters along viaduct parapet undersides
+	var ic_step: float = 14.0
+	var ic_off: float = fposmod(track.scroll_s, ic_step)
+	var ic_mm: MultiMesh = _icicles_mm.multimesh
+	for i in range(ICICLE_COUNT):
+		var u: float = -420.0 + float(i) * ic_step - ic_off
+		if u > 760.0:
+			ic_mm.set_instance_transform(i, zero_xf)
+			continue
+		track.eval_frame(u)
+		if track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or absf(track.ev_cliff_side) > 0.45:
+			var side_ic: float = 1.0 if (i & 1) == 0 else -1.0
+			var pos_ic: Vector3 = track.ev_pos + track.ev_right * (side_ic * 4.55) - track.ev_up * 1.4
+			ic_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -track.ev_yaw), pos_ic))
+		else:
+			ic_mm.set_instance_transform(i, zero_xf)
 
 	# Aged & storm-damaged composite catenary pylons
 	var cat_step: float = 28.0

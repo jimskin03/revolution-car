@@ -52,9 +52,10 @@ func set_camera_mode(mode: String) -> void:
 		_cam_pitch = 0.16
 		_manual_orbit_cd = 0.0
 	elif mode == "exterior":
-		_cam_dist = 12.5
-		_target_dist = 12.5
-		_cam_pitch = 0.24
+		_cam_yaw = 0.34
+		_cam_dist = 24.0
+		_target_dist = 24.0
+		_cam_pitch = 0.26
 	elif mode == "cutaway":
 		_cam_yaw = -PI * 0.5
 		_cam_dist = 15.8
@@ -85,7 +86,7 @@ func zoom_by(dir: float) -> void:
 		_target_dist = clampf(_target_dist + dir * 2.6, 7.0, 32.0)
 	else:
 		var step: float = 0.85 if _target_dist <= 5.5 else 2.2
-		_target_dist = clampf(_target_dist + dir * step, 2.0, 24.0)
+		_target_dist = clampf(_target_dist + dir * step, 2.0, 44.0)
 		if _target_dist > 5.0 and camera_mode == "follow":
 			camera_mode = "exterior"
 			camera_mode_changed.emit("exterior")
