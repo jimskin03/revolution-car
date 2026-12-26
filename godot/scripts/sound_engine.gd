@@ -213,6 +213,13 @@ func _ensure_web_audio() -> void:
           else if (name === 'biome') { tone('sine', 293.66, 440, 0.45, 0.048); }
           else if (name === 'deny') { tone('sawtooth', 190, 120, 0.16, 0.068); }
           else if (name === 'turbulenceMild') { tone('triangle', 68, 38, 0.55, 0.11); burst(0.32, 0.12, 320, 0.8); }
+          else if (name === 'bulkheadSlam') { tone('triangle', 120, 48, 0.32, 0.16); burst(0.16, 0.16, 900, 1.6); burst(0.55, 0.09, 2600, 0.5); tone('sine', 62, 40, 0.36, 0.12); }
+          else if (name === 'bulkheadOpen') { burst(0.45, 0.10, 2400, 0.5); tone('triangle', 150, 90, 0.22, 0.09); burst(0.12, 0.12, 700, 1.4); }
+          else if (name === 'ventRoar') { burst(1.25, 0.22, 1900, 0.45); tone('sawtooth', 70, 42, 0.9, 0.06); }
+          else if (name === 'radiatorHiss') { burst(0.9, 0.12, 3200, 0.4); tone('sine', 220, 180, 0.5, 0.03); }
+          else if (name === 'weldHit') { burst(0.18, 0.16, 4200, 1.2); tone('triangle', 1400, 700, 0.08, 0.05); }
+          else if (name === 'weldMiss') { burst(0.10, 0.08, 1800, 1.5); tone('sawtooth', 240, 150, 0.12, 0.04); }
+          else if (name === 'weldDone') { burst(0.22, 0.16, 3800, 1.2); tone('triangle', 210, 140, 0.15, 0.08); tone('sine', 523, 784, 0.22, 0.05); }
           else if (name === 'turbulenceSevere') { tone('sine', 54, 28, 0.95, 0.16); tone('sawtooth', 92, 46, 1.25, 0.08); burst(1.25, 0.15, 290, 0.7); tone('sine', 1880, 940, 0.95, 0.036); }
         }
       };
@@ -390,6 +397,27 @@ func play(sfx_name: String) -> void:
 		"turbulenceMild":
 			_add_tone_voice(68.0, 38.0, 0.55, 0.12, "tri")
 			_add_noise_voice(0.32, 0.13)
+		"bulkheadSlam":
+			_add_tone_voice(120.0, 48.0, 0.32, 0.16, "tri")
+			_add_noise_voice(0.16, 0.16)
+			_add_tone_voice(62.0, 40.0, 0.36, 0.12, "sine")
+		"bulkheadOpen":
+			_add_noise_voice(0.45, 0.10)
+			_add_tone_voice(150.0, 90.0, 0.22, 0.09, "tri")
+		"ventRoar":
+			_add_noise_voice(1.25, 0.22)
+			_add_tone_voice(70.0, 42.0, 0.9, 0.06, "saw")
+		"radiatorHiss":
+			_add_noise_voice(0.9, 0.12)
+		"weldHit":
+			_add_noise_voice(0.18, 0.16)
+			_add_tone_voice(1400.0, 700.0, 0.08, 0.05, "tri")
+		"weldMiss":
+			_add_noise_voice(0.10, 0.08)
+			_add_tone_voice(240.0, 150.0, 0.12, 0.04, "saw")
+		"weldDone":
+			_add_noise_voice(0.22, 0.16)
+			_add_tone_voice(523.0, 784.0, 0.22, 0.05, "sine")
 		"turbulenceSevere":
 			_add_tone_voice(54.0, 28.0, 0.95, 0.18, "sine")
 			_add_tone_voice(92.0, 46.0, 1.25, 0.09, "saw")

@@ -369,6 +369,7 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 	camera.global_position = _smooth_pos
 	camera.look_at(_smooth_target, Vector3.UP)
 	_apply_turb_shake(gs, t)
+	_apply_camera_thud(gs)
 
 
 func _apply_turb_shake(gs: GameState, t: float) -> void:
@@ -383,3 +384,13 @@ func _apply_turb_shake(gs: GameState, t: float) -> void:
 	var sr: float = sin(t * 8.1 + 0.4) * amp_r * turb
 	camera.global_position += camera.global_transform.basis.x * sx + camera.global_transform.basis.y * sy
 	camera.rotate_object_local(Vector3.FORWARD, sr)
+
+
+func _apply_camera_thud(gs: GameState) -> void:
+	# Crisp micro-thud when a bulkhead slams or the steam vent blasts
+	if gs.camera_thud_t <= 0.0:
+		return
+	var k: float = gs.camera_thud_t / 0.42
+	var ph: float = (0.42 - gs.camera_thud_t) * 48.0
+	camera.global_position += camera.global_transform.basis.y * sin(ph) * 0.085 * k
+	camera.rotate_object_local(Vector3.RIGHT, sin(ph * 0.8) * 0.012 * k)

@@ -47,6 +47,22 @@ var _interiors: CarriageInteriors
 var _last_t: float = -1.0
 var _last_headlight_mode: int = -1
 
+# Interactive survival props
+var _cranks: Array[Dictionary] = []
+var _radiators: Array[Dictionary] = []
+var _cold_mist: Array[Dictionary] = []
+var _haz_nodes: Dictionary = {}
+var _od_lever: Node3D
+var _od_lever_mat: StandardMaterial3D
+var _vent_wheel: Node3D
+var _vent_wheel_spin: float = 0.0
+var _stress_segs: Array[MeshInstance3D] = []
+var _stress_seg_mats: Array[StandardMaterial3D] = []
+var _strobes: Array[Dictionary] = []
+var _loco_steam: Array[Dictionary] = []
+var _vent_cloud: Array[Dictionary] = []
+var _surv_root_built: bool = false
+
 
 func _ready() -> void:
 	_interior_glass_mat = StandardMaterial3D.new()
@@ -141,6 +157,7 @@ func _ready() -> void:
 	_build_headlights()
 	_build_steam_and_mist()
 	_build_brake_sparks()
+	_build_survival_props()
 
 
 func _enhance_carriage_steel_materials(root: Node, cid: String) -> void:
@@ -1084,6 +1101,19 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		var frost_col := Color(0.55, 0.74, 1.0)
 		for fi in range(3):
 			l_colors[fi] = act_col.lerp(frost_col, frost_act)
+	# Interactive cold: below 5C the ceiling lights dim into a cold steel-blue with a subtle flicker
+	var cold_act: float = clampf((5.0 - gs.get_carriage_temp(active_car)) / 12.0, 0.0, 1.0) if gs.started else 0.0
+	if cold_act > 0.0:
+		var steel_blue := Color(0.46, 0.64, 0.98)
+		var flick_c: float = 1.0 - cold_act * 0.22 * (0.5 + 0.5 * sin(t * 17.0 + float(active_car))) * (0.6 + 0.4 * sin(t * 6.3))
+		for fi in range(3):
+			l_colors[fi] = (l_colors[fi] as Color).lerp(steel_blue, 0.35 + 0.5 * cold_act)
+			l_energies[fi] = l_energies[fi] * lerpf(1.0, 0.62, cold_act) * flick_c
+	# Overdrive surge: warm bright ceiling light
+	if gs.started and gs.overdrive_on:
+		for fi in range(3):
+			l_energies[fi] = l_energies[fi] * 1.22
+			l_colors[fi] = (l_colors[fi] as Color).lerp(Color(1.0, 0.86, 0.62), 0.25)
 
 	if active_car == 0 and gs.started and gs.player_x < 5.5:
 		l_positions[3] = track.local_to_world(-0.45, act_fl_y + 2.55, 0.0)
@@ -1196,12 +1226,16 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 				lmat_d.emission = Color("#ff3b2a") if int(d["floor"]) == 0 else Color("#ff9a2e")
 				lmat_d.emission_energy_multiplier = 2.2 + 0.9 * sin(t * 4.0)
 				lmat_d.albedo_color = Color(0.55, 0.12, 0.08)
-			elif bool(d.get("sealed_vis", false)) or lmat_d.emission_energy_multiplier != 0.0:
-				lmat_d.emission_energy_multiplier = 0.0
-				lmat_d.albedo_color = Color(0.12, 0.10, 0.08)
+			else:
+				# Open bulkhead: dim green status beacon
+				lmat_d.emission = Color("#3fdc7a")
+				lmat_d.emission_energy_multiplier = 0.55
+				lmat_d.albedo_color = Color(0.08, 0.22, 0.12)
 			d["sealed_vis"] = sealed_d
+		var slam_j: int = int(d.get("junction", -1))
+		var slamming: bool = slam_j >= 0 and slam_j < gs.bulkhead_slam_t.size() and gs.bulkhead_slam_t[slam_j] > 0.0
 		if absf(want - prev_op) > 0.002:
-			var op: float = lerpf(prev_op, want, 0.22 if sealed_d else 0.14)
+			var op: float = lerpf(prev_op, want, (0.55 if slamming else 0.22) if sealed_d else (0.3 if slamming else 0.14))
 			d["open"] = op
 			(d["left"] as MeshInstance3D).position.z = -GameData.DOOR_HALF_Z * 0.5 - op * 1.05
 			(d["right"] as MeshInstance3D).position.z = GameData.DOOR_HALF_Z * 0.5 + op * 1.05
@@ -1328,3 +1362,592 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 			var arc_y: float = -0.2 + sin(ph * PI) * (2.5 * sd.w + (0.9 if is_sev else 0.3))
 			var pos: Vector3 = track.ev_pos + track.ev_right * arc_z + track.ev_up * arc_y
 			sp_mm.set_instance_transform(i, Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), pos))
+	_update_survival_props(gs, track, t, dt, cam_mode)
+
+
+# ==============================================================================
+# INTERACTIVE SURVIVAL PROPS: bulkhead cranks, radiators, cold mist, Loco reactor
+# controls, strobes, steam jets and Phase 2 hazard rigs
+# ==============================================================================
+
+func _surv_mat(col: Color, metal: float = 0.6, rough: float = 0.45) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.metallic = metal
+	m.roughness = rough
+	return m
+
+
+func _surv_glow(col: Color, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = energy
+	return m
+
+
+func _surv_puff(parent: Node3D, size: float, col: Color) -> Dictionary:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = _steam_tex
+	mat.albedo_color = col
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(size, size)
+	mi.mesh = q
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.layers = 2
+	mi.visible = false
+	parent.add_child(mi)
+	return {"node": mi, "mat": mat}
+
+
+func _surv_wheel(radius: float, mat: Material, spokes: int = 4) -> Node3D:
+	var w := Node3D.new()
+	var rim := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = radius * 0.78
+	tm.outer_radius = radius
+	tm.rings = 18
+	tm.ring_segments = 8
+	rim.mesh = tm
+	rim.material_override = mat
+	rim.rotation.z = PI * 0.5 # torus axis -> X so the wheel faces along the train... rotated below
+	rim.rotation = Vector3(0.0, 0.0, PI * 0.5)
+	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	w.add_child(rim)
+	for k in range(spokes):
+		var sp := MeshInstance3D.new()
+		var sb := BoxMesh.new()
+		sb.size = Vector3(0.035, radius * 1.7, 0.035)
+		sp.mesh = sb
+		sp.material_override = mat
+		sp.rotation.x = float(k) * PI / float(spokes)
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		w.add_child(sp)
+	var hub := MeshInstance3D.new()
+	var hc := CylinderMesh.new()
+	hc.top_radius = radius * 0.22
+	hc.bottom_radius = radius * 0.22
+	hc.height = 0.09
+	hub.mesh = hc
+	hub.material_override = mat
+	hub.rotation.z = PI * 0.5
+	hub.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	w.add_child(hub)
+	var grip := MeshInstance3D.new()
+	var gc := CylinderMesh.new()
+	gc.top_radius = 0.025
+	gc.bottom_radius = 0.025
+	gc.height = 0.12
+	grip.mesh = gc
+	grip.material_override = _steel_dark_mat
+	grip.rotation.z = PI * 0.5
+	grip.position = Vector3(-0.07, radius * 0.86, 0.0)
+	w.add_child(grip)
+	return w
+
+
+func _build_survival_props() -> void:
+	if _surv_root_built:
+		return
+	_surv_root_built = true
+	var steel := _surv_mat(Color(0.42, 0.45, 0.48), 0.85, 0.35)
+	var crank_brass := _surv_glow(Color(0.86, 0.66, 0.30), 0.35)
+	crank_brass.metallic = 0.8
+	crank_brass.roughness = 0.35
+	var iron := _surv_mat(Color(0.16, 0.17, 0.19), 0.7, 0.5)
+	for rig in rigs:
+		var idx: int = int(rig["index"])
+		var interior: Node3D = rig["interior"]
+		var cid: String = String(rig["id"])
+		# Bulkhead crank wheel + beacon on the forward gangway (junction idx), both decks
+		if idx < 9:
+			for fl in [0, 1]:
+				var base_y: float = GameData.deck_base_y(fl)
+				var mount := Node3D.new()
+				# On the +Z side wall just before the gangway, facing into the aisle
+				mount.position = Vector3(GameData.CAR_LEN - 1.15, base_y + 1.30, GameData.CAR_HALF_W - 0.16)
+				interior.add_child(mount)
+				_add_rbox(mount, Vector3(0.46, 0.62, 0.08), Vector3(0.0, 0.0, 0.02), iron)
+				var axle := MeshInstance3D.new()
+				var ac := CylinderMesh.new()
+				ac.top_radius = 0.035
+				ac.bottom_radius = 0.035
+				ac.height = 0.16
+				axle.mesh = ac
+				axle.material_override = steel
+				axle.rotation.x = PI * 0.5
+				axle.position = Vector3(0.0, 0.0, -0.08)
+				mount.add_child(axle)
+				var wheel := _surv_wheel(0.32, crank_brass)
+				wheel.rotation.y = PI * 0.5
+				wheel.position = Vector3(0.0, 0.0, -0.20)
+				wheel.name = "CrankWheel"
+				mount.add_child(wheel)
+				var beacon_mat := _surv_glow(Color("#3fdc7a"), 0.6)
+				var beacon := MeshInstance3D.new()
+				var bs := SphereMesh.new()
+				bs.radius = 0.075
+				bs.height = 0.15
+				beacon.mesh = bs
+				beacon.material_override = beacon_mat
+				beacon.position = Vector3(0.0, 0.46, -0.08)
+				beacon.name = "CrankBeacon"
+				beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mount.add_child(beacon)
+				var lbl := Label3D.new()
+				lbl.text = "BULKHEAD"
+				lbl.font_size = 40
+				lbl.pixel_size = 0.0022
+				lbl.modulate = Color(0.95, 0.85, 0.55)
+				lbl.position = Vector3(0.0, -0.40, 0.08)
+				lbl.rotation.y = PI
+				lbl.position = Vector3(0.0, -0.44, -0.06)
+				mount.add_child(lbl)
+				_cranks.append({"junction": idx, "floor": fl, "wheel": wheel, "beacon": beacon_mat, "spin": 0.0})
+
+				# Matching crank on the other side of the same gangway (rear end of the next carriage)
+				if idx + 1 < rigs.size():
+					var m2: Node3D = mount.duplicate() as Node3D
+					m2.position = Vector3(1.15, base_y + 1.30, GameData.CAR_HALF_W - 0.16)
+					(rigs[idx + 1]["interior"] as Node3D).add_child(m2)
+					var w2 := m2.get_node_or_null("CrankWheel") as Node3D
+					var bcn := m2.get_node_or_null("CrankBeacon") as MeshInstance3D
+					if w2 != null and bcn != null:
+						_cranks.append({"junction": idx, "floor": fl, "wheel": w2, "beacon": bcn.material_override as StandardMaterial3D, "spin": 0.0})
+		# Wall radiator on the +Z wall, both decks
+		for fl in [0, 1]:
+			var base_y2: float = GameData.deck_base_y(fl)
+			var rad := Node3D.new()
+			rad.position = Vector3(6.2, base_y2 + 0.62, GameData.CAR_HALF_W - 0.30)
+			interior.add_child(rad)
+			var body_mat := _surv_glow(Color(0.85, 0.42, 0.16), 0.9)
+			body_mat.metallic = 0.5
+			for k in range(7):
+				var fin := MeshInstance3D.new()
+				var fb := BoxMesh.new()
+				fb.size = Vector3(0.10, 0.78, 0.20)
+				fin.mesh = fb
+				fin.material_override = body_mat
+				fin.position = Vector3(-0.54 + float(k) * 0.18, 0.0, 0.0)
+				fin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				rad.add_child(fin)
+			_add_rbox(rad, Vector3(1.36, 0.07, 0.22), Vector3(0.0, 0.42, 0.0), iron)
+			_add_rbox(rad, Vector3(1.36, 0.07, 0.22), Vector3(0.0, -0.42, 0.0), iron)
+			var frost := MeshInstance3D.new()
+			var frb := BoxMesh.new()
+			frb.size = Vector3(1.40, 0.86, 0.24)
+			frost.mesh = frb
+			var frost_mat := StandardMaterial3D.new()
+			frost_mat.albedo_color = Color(0.72, 0.88, 1.0, 0.0)
+			frost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			frost_mat.roughness = 0.2
+			frost.material_override = frost_mat
+			frost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rad.add_child(frost)
+			var steam: Array[Dictionary] = []
+			for k in range(4):
+				steam.append(_surv_puff(rad, 0.55, Color(1.0, 0.86, 0.66, 0.0)))
+			_radiators.append({"car": idx, "floor": fl, "mat": body_mat, "frost": frost_mat, "steam": steam})
+		# Interior cold mist puffs (both decks)
+		for fl in [0, 1]:
+			for k in range(5):
+				var pf: Dictionary = _surv_puff(interior, 1.5, Color(0.80, 0.90, 1.0, 0.0))
+				_cold_mist.append({"car": idx, "floor": fl, "node": pf["node"], "mat": pf["mat"], "phase": float(k) / 5.0 + float(idx) * 0.13, "x": 2.5 + float(k) * 3.0, "z": -1.4 + float((k * 7 + idx) % 5) * 0.7})
+		if cid == "loco":
+			_build_loco_reactor_controls(interior, steel, iron)
+	for d in _cranks:
+		_set_mesh_layers(d["wheel"] as Node3D, 2)
+
+
+func _build_loco_reactor_controls(interior: Node3D, steel: StandardMaterial3D, iron: StandardMaterial3D) -> void:
+	var ly: float = GameData.LOWER_Y
+	# Overdrive lever pedestal beside the reactor (interactable stand at local 9.0, 1.05)
+	var ped := Node3D.new()
+	ped.position = Vector3(9.0, ly, 1.62)
+	interior.add_child(ped)
+	_add_rbox(ped, Vector3(0.62, 0.92, 0.46), Vector3(0.0, 0.46, 0.0), iron)
+	_add_rbox(ped, Vector3(0.70, 0.06, 0.52), Vector3(0.0, 0.94, 0.0), steel)
+	_od_lever = Node3D.new()
+	_od_lever.position = Vector3(0.0, 0.96, 0.0)
+	ped.add_child(_od_lever)
+	_od_lever_mat = _surv_glow(Color(0.75, 0.16, 0.10), 0.4)
+	var shaft := MeshInstance3D.new()
+	var shb := BoxMesh.new()
+	shb.size = Vector3(0.07, 0.72, 0.07)
+	shaft.mesh = shb
+	shaft.material_override = steel
+	shaft.position = Vector3(0.0, 0.36, 0.0)
+	_od_lever.add_child(shaft)
+	var knob := MeshInstance3D.new()
+	var ks := SphereMesh.new()
+	ks.radius = 0.11
+	ks.height = 0.22
+	knob.mesh = ks
+	knob.material_override = _od_lever_mat
+	knob.position = Vector3(0.0, 0.76, 0.0)
+	_od_lever.add_child(knob)
+	_od_lever.rotation.x = -0.62 # back = OFF
+	var lv_lbl := Label3D.new()
+	lv_lbl.text = "OVERDRIVE"
+	lv_lbl.font_size = 44
+	lv_lbl.pixel_size = 0.0022
+	lv_lbl.modulate = Color(1.0, 0.62, 0.36)
+	lv_lbl.position = Vector3(0.0, 0.62, -0.24)
+	lv_lbl.rotation.y = PI
+	ped.add_child(lv_lbl)
+
+	# Brass steam vent handwheel (interactable stand at local 12.2, -1.05)
+	var vm := Node3D.new()
+	vm.position = Vector3(12.2, ly + 1.25, -3.05)
+	interior.add_child(vm)
+	var pipe := MeshInstance3D.new()
+	var pc := CylinderMesh.new()
+	pc.top_radius = 0.11
+	pc.bottom_radius = 0.11
+	pc.height = 2.4
+	pipe.mesh = pc
+	pipe.material_override = _brass_mat
+	pipe.position = Vector3(0.0, 0.0, -0.12)
+	vm.add_child(pipe)
+	var stem := MeshInstance3D.new()
+	var sc := CylinderMesh.new()
+	sc.top_radius = 0.04
+	sc.bottom_radius = 0.04
+	sc.height = 0.34
+	stem.mesh = sc
+	stem.material_override = _brass_mat
+	stem.rotation.x = PI * 0.5
+	stem.position = Vector3(0.0, 0.0, 0.05)
+	vm.add_child(stem)
+	_vent_wheel = _surv_wheel(0.30, _brass_mat, 3)
+	# wheel faces -Z wall -> rotate so its axis is Z
+	_vent_wheel.rotation.y = PI * 0.5
+	_vent_wheel.position = Vector3(0.0, 0.0, 0.24)
+	vm.add_child(_vent_wheel)
+	var vw_lbl := Label3D.new()
+	vw_lbl.text = "STEAM VENT"
+	vw_lbl.font_size = 44
+	vw_lbl.pixel_size = 0.0022
+	vw_lbl.modulate = Color(1.0, 0.84, 0.5)
+	vw_lbl.position = Vector3(0.0, 0.56, 0.1)
+	vw_lbl.rotation.y = PI
+	vm.add_child(vw_lbl)
+
+	# Diegetic core stress gauge on the reactor housing side (+Z)
+	var gauge := Node3D.new()
+	gauge.position = Vector3(9.0, ly + 2.35, 1.22)
+	interior.add_child(gauge)
+	_add_rbox(gauge, Vector3(2.1, 0.46, 0.08), Vector3.ZERO, iron)
+	for k in range(10):
+		var seg := MeshInstance3D.new()
+		var sgb := BoxMesh.new()
+		sgb.size = Vector3(0.16, 0.26, 0.04)
+		seg.mesh = sgb
+		var sm := _surv_glow(Color(0.95, 0.70, 0.25), 0.15)
+		seg.material_override = sm
+		seg.position = Vector3(-0.9 + float(k) * 0.2, -0.02, 0.06)
+		seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gauge.add_child(seg)
+		_stress_segs.append(seg)
+		_stress_seg_mats.append(sm)
+	var g_lbl := Label3D.new()
+	g_lbl.text = "CORE STRESS"
+	g_lbl.font_size = 40
+	g_lbl.pixel_size = 0.0022
+	g_lbl.modulate = Color(1.0, 0.8, 0.5)
+	g_lbl.position = Vector3(0.0, 0.36, 0.06)
+	gauge.add_child(g_lbl)
+
+	# Red warning strobes in Loco lower deck
+	for sx in [6.4, 11.6]:
+		for sz in [-3.1, 3.1]:
+			var st := MeshInstance3D.new()
+			var stb := BoxMesh.new()
+			stb.size = Vector3(0.26, 0.18, 0.12)
+			st.mesh = stb
+			var stm := _surv_glow(Color("#ff2a1a"), 0.0)
+			st.material_override = stm
+			st.position = Vector3(sx, ly + 3.05, sz)
+			st.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			interior.add_child(st)
+			var sl := OmniLight3D.new()
+			sl.light_color = Color("#ff3020")
+			sl.omni_range = 6.0
+			sl.light_energy = 0.0
+			sl.position = st.position
+			interior.add_child(sl)
+			_strobes.append({"mat": stm, "light": sl, "phase": float(_strobes.size()) * 0.5})
+
+	# Escaping steam jets near the reactor + vent cloud
+	for k in range(8):
+		var jp: Dictionary = _surv_puff(interior, 0.9, Color(0.95, 0.97, 1.0, 0.0))
+		_loco_steam.append({"node": jp["node"], "mat": jp["mat"], "phase": float(k) / 8.0, "side": -1.0 if k % 2 == 0 else 1.0, "x": 8.2 + float(k % 4) * 0.55})
+	for k in range(10):
+		var vp: Dictionary = _surv_puff(interior, 1.6, Color(0.97, 0.98, 1.0, 0.0))
+		_vent_cloud.append({"node": vp["node"], "mat": vp["mat"], "phase": float(k) / 10.0, "side": -1.0 if k % 2 == 0 else 1.0})
+
+
+func _build_hazard_rig(h: Dictionary) -> Node3D:
+	var ci: int = int(h["car_idx"])
+	var interior: Node3D = rigs[ci]["interior"]
+	var root := Node3D.new()
+	root.name = "Hazard_%d" % int(h["id"])
+	root.position = Vector3(float(h["fx"]), GameData.deck_base_y(int(h["floor"])), float(h["fz"]))
+	interior.add_child(root)
+	var kind: String = String(h["kind"])
+	var iron := _surv_mat(Color(0.18, 0.19, 0.21), 0.7, 0.5)
+	var lamp_mat := _surv_glow(Color("#ff4a1e"), 2.0)
+	var lamp := MeshInstance3D.new()
+	var ls := SphereMesh.new()
+	ls.radius = 0.11
+	ls.height = 0.22
+	lamp.mesh = ls
+	lamp.material_override = lamp_mat
+	lamp.position = Vector3(0.0, 2.55, 0.0)
+	lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(lamp)
+	var light := OmniLight3D.new()
+	light.light_color = Color("#ff5a2a")
+	light.omni_range = 5.0
+	light.light_energy = 1.6
+	light.position = Vector3(0.0, 2.2, 0.3)
+	root.add_child(light)
+	var lbl := Label3D.new()
+	lbl.text = "[!] " + String(h["label"]).to_upper()
+	lbl.font_size = 52
+	lbl.pixel_size = 0.0026
+	lbl.modulate = Color(1.0, 0.55, 0.3)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.position = Vector3(0.0, 2.95, 0.0)
+	lbl.outline_size = 10
+	root.add_child(lbl)
+	var parts: Array[Dictionary] = []
+	if kind == "frost_breach" or kind == "frozen_pipe" or kind == "cracked_dome":
+		var ice_mat := _surv_glow(Color(0.55, 0.86, 1.0), 1.3)
+		ice_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ice_mat.albedo_color.a = 0.85
+		if kind == "frozen_pipe":
+			var pipe := MeshInstance3D.new()
+			var pc := CylinderMesh.new()
+			pc.top_radius = 0.13
+			pc.bottom_radius = 0.13
+			pc.height = 2.2
+			pipe.mesh = pc
+			pipe.material_override = ice_mat
+			pipe.position = Vector3(0.0, 1.2, -0.7)
+			root.add_child(pipe)
+		for k in range(6):
+			var shard := MeshInstance3D.new()
+			var pm := PrismMesh.new()
+			pm.size = Vector3(0.22 + 0.05 * float(k % 3), 0.55 + 0.12 * float(k % 2), 0.22)
+			shard.mesh = pm
+			shard.material_override = ice_mat
+			shard.position = Vector3(-0.6 + float(k) * 0.24, 0.35 + 0.25 * float(k % 3), -0.35 + 0.1 * float(k % 2))
+			shard.rotation = Vector3(0.2 * float(k), 0.5 * float(k), 0.3 * float(k % 3) - 0.3)
+			shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(shard)
+		for k in range(5):
+			var mp: Dictionary = _surv_puff(root, 1.0, Color(0.78, 0.92, 1.0, 0.0))
+			parts.append({"node": mp["node"], "mat": mp["mat"], "phase": float(k) / 5.0, "type": "mist"})
+	else:
+		_add_rbox(root, Vector3(0.8, 1.0, 0.26), Vector3(0.0, 1.35, -0.72), iron)
+		var panel := _add_rbox(root, Vector3(0.6, 0.7, 0.04), Vector3(0.0, 1.35, -0.57), _surv_glow(Color(0.9, 0.45, 0.12), 0.6))
+		for k in range(9):
+			var spark := MeshInstance3D.new()
+			var sb := BoxMesh.new()
+			sb.size = Vector3(0.035, 0.035, 0.16)
+			spark.mesh = sb
+			var smat := _surv_glow(Color("#ffb13b") if k % 2 == 0 else Color("#7fe8ff"), 3.0)
+			spark.material_override = smat
+			spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(spark)
+			parts.append({"node": spark, "mat": smat, "phase": float(k) / 9.0, "type": "spark"})
+		if kind == "steam_rupture" or kind == "condenser_fault":
+			for k in range(6):
+				var sp: Dictionary = _surv_puff(root, 1.1, Color(0.96, 0.97, 1.0, 0.0))
+				parts.append({"node": sp["node"], "mat": sp["mat"], "phase": float(k) / 6.0, "type": "steam"})
+	var burst: Array[Dictionary] = []
+	for k in range(10):
+		var bspark := MeshInstance3D.new()
+		var bb := BoxMesh.new()
+		bb.size = Vector3(0.04, 0.04, 0.2)
+		bspark.mesh = bb
+		bspark.material_override = _surv_glow(Color("#fff1b0"), 3.5)
+		bspark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bspark.visible = false
+		root.add_child(bspark)
+		burst.append({"node": bspark, "phase": float(k) / 10.0})
+	_set_mesh_layers(root, 2)
+	root.set_meta("lamp", lamp_mat)
+	root.set_meta("light", light)
+	_haz_nodes[int(h["id"])] = {"root": root, "parts": parts, "lamp": lamp_mat, "light": light, "burst": burst, "done_t": -1.0}
+	return root
+
+
+func _update_survival_props(gs: GameState, track: TrackSpline, t: float, dt: float, cam_mode: String) -> void:
+	var interior_view: bool = gs.started and cam_mode != "fulltrain"
+	# Bulkhead cranks
+	for c in _cranks:
+		var j: int = int(c["junction"])
+		var wheel: Node3D = c["wheel"]
+		var holding: bool = gs.hold_kind == "bulkhead" and gs.hold_target == j
+		var sealed: bool = gs.is_bulkhead_sealed(j)
+		var slam: float = gs.bulkhead_slam_t[j] if j < gs.bulkhead_slam_t.size() else 0.0
+		if holding:
+			c["spin"] = float(c["spin"]) + dt * 9.0 * (1.0 if not sealed else -1.0)
+		elif slam > 0.0:
+			c["spin"] = float(c["spin"]) + dt * 5.0
+		wheel.rotation.x = float(c["spin"]) + (PI * 0.5 if sealed else 0.0)
+		var bm: StandardMaterial3D = c["beacon"]
+		if sealed:
+			bm.emission = Color("#ff2e22")
+			bm.albedo_color = Color("#ff2e22")
+			bm.emission_energy_multiplier = 2.0 + 1.4 * (0.5 + 0.5 * sin(t * 5.0))
+		else:
+			bm.emission = Color("#3fdc7a")
+			bm.albedo_color = Color("#3fdc7a")
+			bm.emission_energy_multiplier = 0.6 + (1.2 * gs.hold_progress if holding else 0.0)
+
+	# Radiators
+	for r in _radiators:
+		var ci: int = int(r["car"])
+		var temp: float = gs.get_carriage_temp(ci)
+		var warm: bool = temp >= 6.0
+		var fx: float = gs.radiator_fx_t[ci] if ci < gs.radiator_fx_t.size() else 0.0
+		var mat: StandardMaterial3D = r["mat"]
+		if warm or fx > 0.0:
+			mat.albedo_color = Color(0.85, 0.40, 0.14)
+			mat.emission = Color(1.0, 0.46, 0.14)
+			mat.emission_energy_multiplier = 0.9 + 0.25 * sin(t * 2.2 + float(ci)) + (1.6 * fx / 4.0)
+		else:
+			var icy: float = clampf((6.0 - temp) / 14.0, 0.0, 1.0)
+			mat.albedo_color = Color(0.42, 0.60, 0.82)
+			mat.emission = Color(0.45, 0.70, 1.0)
+			mat.emission_energy_multiplier = 0.25 + 0.35 * icy
+		var fm: StandardMaterial3D = r["frost"]
+		fm.albedo_color.a = 0.0 if (warm or fx > 0.0) else clampf((6.0 - temp) / 12.0, 0.15, 0.7)
+		var steam: Array = r["steam"]
+		for k in range(steam.size()):
+			var sp: Dictionary = steam[k]
+			var node: MeshInstance3D = sp["node"]
+			node.visible = fx > 0.0 and interior_view
+			if node.visible:
+				var ph: float = fposmod(t * 0.8 + float(k) * 0.25, 1.0)
+				node.position = Vector3(-0.45 + float(k) * 0.3, 0.45 + ph * 1.1, -0.2 - ph * 0.3)
+				node.scale = Vector3.ONE * (0.6 + ph * 1.2)
+				(sp["mat"] as StandardMaterial3D).albedo_color.a = 0.55 * sin(ph * PI) * clampf(fx / 1.5, 0.0, 1.0)
+
+	# Interior cold mist
+	for m in _cold_mist:
+		var ci2: int = int(m["car"])
+		var temp2: float = gs.get_carriage_temp(ci2)
+		var node2: MeshInstance3D = m["node"]
+		var cold: float = clampf((5.0 - temp2) / 12.0, 0.0, 1.0)
+		node2.visible = cold > 0.01 and interior_view
+		if node2.visible:
+			var ph2: float = fposmod(t * 0.12 + float(m["phase"]), 1.0)
+			node2.position = Vector3(float(m["x"]) + sin(t * 0.4 + float(m["phase"]) * 6.0) * 0.6, GameData.deck_base_y(int(m["floor"])) + 0.25 + ph2 * 0.9, float(m["z"]))
+			node2.scale = Vector3(1.4, 0.7, 1.0) * (0.8 + ph2 * 0.6)
+			(m["mat"] as StandardMaterial3D).albedo_color.a = 0.34 * cold * sin(ph2 * PI)
+
+	# Loco reactor controls
+	if _od_lever != null:
+		var want_rot: float = 0.62 if gs.overdrive_on else -0.62
+		_od_lever.rotation.x = lerpf(_od_lever.rotation.x, want_rot, minf(1.0, dt * 8.0))
+		_od_lever_mat.emission = Color("#ff5a2a") if gs.overdrive_on else Color("#7a1a10")
+		_od_lever_mat.emission_energy_multiplier = (2.2 + 0.6 * sin(t * 6.0)) if gs.overdrive_on else 0.35
+	if _vent_wheel != null:
+		if gs.hold_kind == "vent":
+			_vent_wheel_spin += dt * 8.0
+		elif gs.vent_burst_t > 0.0:
+			_vent_wheel_spin += dt * 3.0
+		_vent_wheel.rotation.x = _vent_wheel_spin
+	var stress: float = clampf(gs.core_stress, 0.0, 100.0)
+	for k in range(_stress_segs.size()):
+		var lit: bool = stress > float(k) * 10.0 + 2.0
+		var sm: StandardMaterial3D = _stress_seg_mats[k]
+		var col: Color = Color(0.98, 0.72, 0.22) if k < 5 else (Color(1.0, 0.48, 0.12) if k < 8 else Color(1.0, 0.14, 0.08))
+		sm.emission = col
+		sm.albedo_color = col if lit else col * 0.25
+		var pulse: float = (0.6 + 0.4 * sin(t * 8.0)) if (k >= 8 and stress > 80.0) else 1.0
+		sm.emission_energy_multiplier = (2.4 * pulse) if lit else 0.08
+	# Reactor core glow: overdrive -> blinding white-orange
+	if _interiors != null and _interiors._reactor_core_mat != null:
+		var cm: StandardMaterial3D = _interiors._reactor_core_mat
+		if gs.overdrive_on:
+			cm.emission = Color(1.0, 0.80, 0.52).lerp(Color(1.0, 0.35, 0.2), clampf(stress / 100.0, 0.0, 1.0))
+			cm.albedo_color = Color(1.0, 0.92, 0.78)
+			cm.emission_energy_multiplier = 3.4 + 0.5 * sin(t * 9.0) + stress * 0.012
+		else:
+			cm.emission = Color(1.0, 0.65, 0.22)
+			cm.albedo_color = Color(1.0, 0.78, 0.36)
+	var warn: bool = gs.started and stress > 75.0
+	for s in _strobes:
+		var on: float = (0.5 + 0.5 * sin(t * 9.0 + float(s["phase"]) * PI)) if warn else 0.0
+		(s["mat"] as StandardMaterial3D).emission_energy_multiplier = 3.5 * on * on
+		(s["light"] as OmniLight3D).light_energy = (2.6 * on * on) if interior_view else 0.0
+	for j2 in _loco_steam:
+		var n3: MeshInstance3D = j2["node"]
+		n3.visible = warn and interior_view
+		if n3.visible:
+			var ph3: float = fposmod(t * 0.9 + float(j2["phase"]), 1.0)
+			n3.position = Vector3(float(j2["x"]), GameData.LOWER_Y + 0.9 + ph3 * 2.0, float(j2["side"]) * (0.9 + ph3 * 0.8))
+			n3.scale = Vector3.ONE * (0.5 + ph3 * 1.3)
+			(j2["mat"] as StandardMaterial3D).albedo_color.a = 0.6 * sin(ph3 * PI) * clampf((stress - 75.0) / 15.0, 0.2, 1.0)
+	for v in _vent_cloud:
+		var n4: MeshInstance3D = v["node"]
+		n4.visible = gs.vent_burst_t > 0.0 and interior_view
+		if n4.visible:
+			var ph4: float = fposmod(t * 0.55 + float(v["phase"]), 1.0)
+			n4.position = Vector3(12.2 - ph4 * 2.4 + float(v["phase"]) * 1.2, GameData.LOWER_Y + 0.5 + ph4 * 1.6, -2.4 + float(v["side"]) * ph4 * 1.6 + ph4 * 1.2)
+			n4.scale = Vector3.ONE * (0.6 + ph4 * 1.8)
+			(v["mat"] as StandardMaterial3D).albedo_color.a = 0.72 * sin(ph4 * PI) * clampf(gs.vent_burst_t / 1.2, 0.0, 1.0)
+
+	# Hazards
+	var live: Dictionary = {}
+	for h in gs.active_hazards:
+		var hid: int = int(h["id"])
+		live[hid] = true
+		if not _haz_nodes.has(hid):
+			_build_hazard_rig(h)
+		var hn: Dictionary = _haz_nodes[hid]
+		var root: Node3D = hn["root"]
+		root.visible = interior_view or cam_mode == "cutaway"
+		var repairing: bool = gs.repair_active and gs.repair_hazard_id == hid
+		var flash: bool = repairing and gs.repair_flash_t > 0.0
+		(hn["lamp"] as StandardMaterial3D).emission_energy_multiplier = 1.2 + 2.2 * (0.5 + 0.5 * sin(t * 7.0))
+		(hn["light"] as OmniLight3D).light_energy = 1.0 + 1.4 * (0.5 + 0.5 * sin(t * 7.0))
+		for p in hn["parts"]:
+			var pn: MeshInstance3D = p["node"]
+			var typ: String = String(p["type"])
+			var ph5: float = fposmod(t * (2.4 if typ == "spark" else 0.7) + float(p["phase"]), 1.0)
+			if typ == "spark":
+				var ang: float = float(p["phase"]) * TAU + ph5 * 2.0
+				pn.position = Vector3(cos(ang) * ph5 * 0.7, 1.35 + sin(ang) * ph5 * 0.6 - ph5 * ph5 * 0.5, -0.5 + ph5 * 0.5)
+				pn.rotation = Vector3(ang, ph5 * 4.0, 0.0)
+				pn.visible = ph5 < 0.85
+			else:
+				pn.visible = true
+				pn.position = Vector3(sin(float(p["phase"]) * 9.0) * 0.4, 0.6 + ph5 * 1.8, -0.4 + ph5 * 0.3)
+				pn.scale = Vector3.ONE * (0.5 + ph5 * 1.2)
+				(p["mat"] as StandardMaterial3D).albedo_color.a = (0.55 if typ == "steam" else 0.38) * sin(ph5 * PI)
+		for b in hn["burst"]:
+			var bn: MeshInstance3D = b["node"]
+			bn.visible = flash and gs.repair_flash_ok
+			if bn.visible:
+				var bp: float = 1.0 - gs.repair_flash_t / 0.45
+				var ba: float = float(b["phase"]) * TAU
+				bn.position = Vector3(cos(ba) * bp * 1.1, 1.3 + sin(ba) * bp * 0.9, -0.4 + bp * 0.6)
+	for hid2 in _haz_nodes.keys():
+		if not live.has(hid2):
+			var hn2: Dictionary = _haz_nodes[hid2]
+			(hn2["root"] as Node3D).queue_free()
+			_haz_nodes.erase(hid2)
