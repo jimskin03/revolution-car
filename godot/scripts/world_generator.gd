@@ -80,6 +80,11 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 }
 
 const PROP_HEIGHT_RANGE: Dictionary = {
+	# Google Colab-generated Malaysian post-apocalyptic landmarks (Asia only)
+	"my_petronas_twins": [58.0, 86.0],
+	"my_kl_tower": [52.0, 78.0],
+	"my_merdeka_118": [68.0, 102.0],
+	"my_menara_warisan": [18.0, 28.0], # Already toppled horizontally across snowdrifts
 	# Procedural collapsed & fallen ruin archetypes
 	"proc_collapsed_tower": [28.0, 48.0],
 	"proc_fallen_skyscraper": [14.0, 22.0], # Already toppled ~78 deg; spans ~38-58m wide
@@ -118,6 +123,7 @@ const PROP_HEIGHT_RANGE: Dictionary = {
 }
 
 const BUILDING_PROPS: Array[String] = [
+	"my_petronas_twins", "my_kl_tower", "my_merdeka_118", "my_menara_warisan",
 	"proc_collapsed_tower", "proc_fallen_skyscraper", "proc_gutted_shell",
 	"proc_collapsed_dome_hab", "proc_ruined_temple_terrace",
 	"apoc_ruined_skyscraper", "ruined_tower",
@@ -217,6 +223,7 @@ var _apoc_prop_shader: Shader
 var _rubble_cluster_mesh: ArrayMesh
 var _last_prop_biome: String = ""
 var _landmarks: Dictionary = {}
+var _asia_malaysia_landmark: Node3D
 
 var _ground_base_color: Color = Color8(136, 156, 176)
 var _ground_mid_color: Color = Color8(88, 108, 128)
@@ -239,6 +246,14 @@ var _turb_plume_mat: StandardMaterial3D
 
 var _spindrift_tex: Texture2D
 var _shared_apoc_mats: Dictionary = {}
+var _active_cat_collapse: bool = false
+var _active_cat_rate: float = 0.0
+var _active_cat_time: float = 0.0
+var _active_cat_focus_x: float = 90.0
+var _active_cat_radius: float = 260.0
+var _last_prop_t: float = -1.0
+var _cat_dt: float = 0.016
+var _collapses_dirty: bool = false
 
 # Pre-allocated mesh rebuild buffers (eliminates per-frame heap/append churn)
 var _last_mesh_scroll_s: float = -1e9
@@ -1672,11 +1687,12 @@ func _build_mid_ruins() -> void:
 			var noise_seed: float = _seeded(seed_base + 10.0)
 
 			if cat == "building":
-				if pid == "proc_fallen_skyscraper":
-					collapse_state = 2
-					pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.24
-					roll = (_seeded(seed_base + 7.0) - 0.5) * 0.24
-					grime_amt = clampf(grime_amt + 0.22, 0.55, 1.0)
+				if pid == "proc_fallen_skyscraper" or pid.begins_with("my_"):
+					# Bespoke pre-damaged/toppled silhouette: keep upright orientation with subtle settling tilt
+					collapse_state = 2 if (pid == "proc_fallen_skyscraper" or pid == "my_menara_warisan") else 1
+					pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.12
+					roll = (_seeded(seed_base + 7.0) - 0.5) * 0.12
+					grime_amt = clampf(grime_amt + 0.18, 0.55, 1.0)
 				else:
 					# Stratified mod-25 distribution guarantees ~24% fallen, ~36% severely leaning, ~40% aged settled
 					var slot_mod: int = (b_counter * 7 + c_idx * 3) % 25
@@ -1756,6 +1772,9 @@ func _build_mid_ruins() -> void:
 				"custom": Color(grime_amt, frost_amt, noise_seed, float(collapse_state) * 0.5),
 				"fade_seed": _seeded(seed_base + 14.0),
 				"hidden": false,
+				"collapse_p": 0.0,
+				"collapsing": false,
+				"collapse_dir": (1.0 if _seeded(seed_base + 21.0) >= 0.5 else -1.0),
 			}
 			if not buckets.has(pid):
 				buckets[pid] = []
@@ -1929,6 +1948,28 @@ func _build_landmarks() -> void:
 		wrapper.visible = false
 		add_child(wrapper)
 		_landmarks[cid] = wrapper
+
+	# Dedicated Kuala Lumpur (Malaysia) skyline landmark zone, geographically separated from Mount Fuji inside Asia
+	_asia_malaysia_landmark = Node3D.new()
+	_asia_malaysia_landmark.name = "Landmark_asia_malaysia"
+	var my_plinth: Node3D = _build_sculpted_promontory()
+	_asia_malaysia_landmark.add_child(my_plinth)
+	var my_cluster: Array = [
+		["my_petronas_twins", Vector3(-68.0, 0.0, -34.0), 94.0, 0.28],
+		["my_kl_tower", Vector3(62.0, 0.0, -28.0), 82.0, -0.42],
+		["my_merdeka_118", Vector3(-124.0, 0.0, -16.0), 108.0, 0.18],
+		["my_menara_warisan", Vector3(118.0, 0.0, -8.0), 26.0, 0.65],
+	]
+	for mc in my_cluster:
+		var m_node := _load_glb("res://models/biomes/%s.glb" % String(mc[0]))
+		var m_box: AABB = _compute_local_aabb(m_node)
+		var m_norm: float = float(mc[2]) / maxf(m_box.size.y, 0.01)
+		m_node.scale = Vector3.ONE * m_norm
+		m_node.position = (mc[1] as Vector3) + Vector3(0.0, -m_box.position.y * m_norm - 3.5, 0.0)
+		m_node.rotation.y = float(mc[3])
+		_asia_malaysia_landmark.add_child(m_node)
+	_asia_malaysia_landmark.visible = false
+	add_child(_asia_malaysia_landmark)
 
 
 func _build_turbulence_vfx() -> void:
@@ -2385,8 +2426,39 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 				gy_local = minf(gy_mid, gy_in_f)
 				slope_sink += maxf(0.0, maxf(gy_mid, gy_in_f) - gy_local) * 0.30
 			var gy: float = track.ev_pos.y + gy_local - slope_sink
-			var pos := Vector3(track.ev_pos.x + rx * side * dz, gy + float(sl["min_y_off"]), track.ev_pos.z + rz * side * dz)
-			var parent_xf := Transform3D(sl["rot_scaled_basis"] as Basis, pos)
+			var base_basis: Basis = sl["rot_scaled_basis"] as Basis
+			var extra_sink: float = 0.0
+			var tremor_x: float = 0.0
+			var tremor_z: float = 0.0
+
+			# Dynamic catastrophe-triggered collapse for standing/leaning buildings & infrastructure near the event
+			var can_collapse: bool = (int(sl["collapse_state"]) < 2) and (String(sl["category"]) == "building" or String(sl["category"]) == "infra")
+			if can_collapse:
+				var cp: float = float(sl["collapse_p"])
+				var is_col: bool = bool(sl["collapsing"])
+				if _active_cat_collapse and not is_col and cp < 1.0:
+					if dz < 220.0 and absf(wx - _active_cat_focus_x) < _active_cat_radius:
+						sl["collapsing"] = true
+						_collapses_dirty = true
+						is_col = true
+				if is_col and cp < 1.0:
+					cp = minf(1.0, cp + _cat_dt * _active_cat_rate)
+					sl["collapse_p"] = cp
+				if cp > 0.001:
+					# Accelerating gravity topple outward/parallel away from the rails (never blocks train)
+					var ease_p: float = cp * cp
+					var fall_dir: float = float(sl["collapse_dir"])
+					var topple_ang: float = ease_p * 1.18 * side # outward away from rails
+					var twist_ang: float = ease_p * 0.28 * fall_dir
+					base_basis = Basis.from_euler(Vector3(twist_ang, 0.0, topple_ang)) * base_basis
+					extra_sink = ease_p * (4.2 + minf(wr * 0.16, 6.5))
+					if cp < 0.88:
+						var shake: float = (1.0 - cp) * 0.55
+						tremor_x = sin(_active_cat_time * 38.0 + float(sl["fade_seed"]) * 25.0) * shake
+						tremor_z = cos(_active_cat_time * 31.0 + float(sl["fade_seed"]) * 19.0) * shake
+
+			var pos := Vector3(track.ev_pos.x + rx * side * dz + tremor_x, gy + float(sl["min_y_off"]) - extra_sink, track.ev_pos.z + rz * side * dz + tremor_z)
+			var parent_xf := Transform3D(base_basis, pos)
 			for part in parts:
 				(part["mm"] as MultiMesh).set_instance_transform(si, parent_xf * (part["local_xf"] as Transform3D))
 
@@ -2516,6 +2588,9 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var cs: Dictionary = _catenary_seeds[i]
 			var snapped: bool = bool(cs["snapped"])
 			var lean: float = float(cs["lean"])
+			if _active_cat_collapse and absf(u - _active_cat_focus_x) < _active_cat_radius:
+				var prox: float = 1.0 - absf(u - _active_cat_focus_x) / _active_cat_radius
+				lean += signf(lean if absf(lean) > 0.01 else 1.0) * prox * prox * (0.48 if gs.turb_severity == "severe" else 0.26)
 			var y_scl: float = 0.56 if snapped else 1.0
 			var pos: Vector3 = track.ev_pos + track.ev_right * (side * 5.4) + track.ev_up * (4.8 * y_scl)
 			var c_yaw: float = -track.ev_yaw + (PI if side < 0.0 else 0.0)
@@ -2588,6 +2663,23 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 					(linfo["mat"] as StandardMaterial3D).albedo_color = (linfo["base_col"] as Color) * fl
 
 	# Smooth cross-continent blending for 300 post-apocalyptic props + rubble fields
+	_cat_dt = clampf(t - _last_prop_t, 0.0, 0.05) if _last_prop_t >= 0.0 else 0.016
+	_last_prop_t = t
+	_active_cat_time = t
+	if _collapses_dirty and gs.started and gs.time_elapsed < 0.35:
+		_collapses_dirty = false
+		for cid_r in _continent_mm_data.keys():
+			for entry_r in _continent_mm_data[cid_r]:
+				for sl_r in entry_r["slots"]:
+					sl_r["collapse_p"] = 0.0
+					sl_r["collapsing"] = false
+	var cat_sev: bool = (gs.turb_severity == "severe")
+	var cat_on: bool = gs.started and (gs.turb_intensity > 0.08 or (not gs.active_event.is_empty() and gs.catastrophe_events))
+	_active_cat_collapse = cat_on
+	_active_cat_rate = 0.52 if cat_sev else (0.34 if gs.turb_intensity > 0.08 else 0.24)
+	_active_cat_focus_x = gs.player_x
+	_active_cat_radius = 280.0 if cat_sev else 210.0
+
 	var is_blending: bool = (b_k > 0.08 and b_k < 0.92 and from_id != to_id)
 	for cid_k in _continent_prop_groups.keys():
 		var show_grp: bool = (cid_k == from_id or cid_k == to_id) if is_blending else (cid_k == bid)
@@ -2620,13 +2712,18 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		vm_mm.set_instance_transform(mi, Transform3D(Basis.from_scale(Vector3.ONE * float(ms["scale"])), mpos))
 
 	# Monumental frozen continent landmarks on sculpted promontories
-	var lm_u: float = clampf(1150.0 - float(blend["local_progress"]) * 1600.0, -450.0, 1180.0)
+	# Asia splits Japan (Mount Fuji: 0.00..0.44) and Malaysia (Kuala Lumpur skyline: 0.56..1.00) with a buffer zone between them.
+	var lp: float = float(blend["local_progress"])
+	var lm_u: float = clampf(1150.0 - lp * 1600.0, -450.0, 1180.0)
+	var show_asia_jp: bool = (bid == "asia" and lp < 0.44)
+	var show_asia_my: bool = (bid == "asia" and lp >= 0.56)
 	for cid in GameData.CONTINENT_ORDER:
 		var lm: Node3D = _landmarks[cid]
-		var is_cur: bool = (cid == bid)
+		var is_cur: bool = show_asia_jp if cid == "asia" else (cid == bid)
 		lm.visible = is_cur
 		if is_cur:
-			track.eval_frame(lm_u)
+			var u_cur: float = clampf(1150.0 - (lp / 0.44) * 1600.0, -450.0, 1180.0) if cid == "asia" else lm_u
+			track.eval_frame(u_cur)
 			var tang: Vector3 = track.ev_tan
 			var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 			var rx: float = -tang.z / hlen
@@ -2635,6 +2732,20 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var gy: float = maxf(-28.0, track.ev_pos.y + _terrain_height_ev(track, -1.0, dist))
 			lm.position = Vector3(track.ev_pos.x - rx * dist, gy - 3.0, track.ev_pos.z - rz * dist)
 			lm.rotation = Vector3(0.0, -track.ev_yaw, 0.0)
+	if _asia_malaysia_landmark != null:
+		_asia_malaysia_landmark.visible = show_asia_my
+		if show_asia_my:
+			var my_prog: float = (lp - 0.56) / 0.44
+			var my_u: float = clampf(1150.0 - my_prog * 1600.0, -450.0, 1180.0)
+			track.eval_frame(my_u)
+			var mtang: Vector3 = track.ev_tan
+			var mhlen: float = maxf(0.001, Vector2(mtang.x, mtang.z).length())
+			var mrx: float = -mtang.z / mhlen
+			var mrz: float = mtang.x / mhlen
+			var mdist: float = 195.0
+			var mgy: float = maxf(-28.0, track.ev_pos.y + _terrain_height_ev(track, -1.0, mdist))
+			_asia_malaysia_landmark.position = Vector3(track.ev_pos.x - mrx * mdist, mgy - 3.0, track.ev_pos.z - mrz * mdist)
+			_asia_malaysia_landmark.rotation = Vector3(0.0, -track.ev_yaw, 0.0)
 
 	# Window-visible exterior turbulence VFX (strictly outside CAR_HALF_W + 0.95)
 	var turb: float = gs.turb_intensity if gs.started else 0.0
