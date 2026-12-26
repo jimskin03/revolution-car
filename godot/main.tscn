@@ -29,15 +29,15 @@ background_mode = 2
 sky = SubResource("Sky_snowpiercer")
 ambient_light_source = 2
 ambient_light_color = Color(0.64, 0.76, 0.88, 1)
-ambient_light_energy = 0.68
+ambient_light_energy = 0.40
 reflected_light_source = 2
 tonemap_mode = 3
-tonemap_exposure = 1.08
+tonemap_exposure = 0.86
 glow_enabled = true
 glow_normalized = true
 glow_intensity = 0.46
 glow_strength = 0.88
-glow_bloom = 0.14
+glow_bloom = 0.06
 glow_blend_mode = 1
 glow_hdr_threshold = 0.90
 fog_enabled = true
@@ -46,7 +46,7 @@ fog_light_color = Color(0.725, 0.80, 0.871, 1)
 fog_light_energy = 0.95
 fog_density = 0.0016
 adjustment_enabled = true
-adjustment_contrast = 1.06
+adjustment_contrast = 1.12
 adjustment_saturation = 1.02
 
 [node name="MeridianMain" type="Node3D"]
@@ -58,9 +58,9 @@ environment = SubResource("Env_snowpiercer")
 [node name="Sun" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.78, 0.31, -0.54, 0, 0.866, 0.5, 0.62, -0.39, 0.68, 0, 0, 0)
 light_color = Color(0.949, 0.969, 1.0, 1)
-light_energy = 1.48
+light_energy = 1.05
 shadow_enabled = true
-shadow_opacity = 0.65
+shadow_opacity = 0.78
 shadow_blur = 1.4
 directional_shadow_mode = 1
 directional_shadow_max_distance = 160.0
@@ -68,13 +68,13 @@ directional_shadow_max_distance = 160.0
 [node name="SkyFill" type="DirectionalLight3D" parent="."]
 transform = Transform3D(-0.78, -0.38, 0.49, 0, 0.79, 0.62, -0.62, 0.48, -0.62, 0, 0, 0)
 light_color = Color(0.60, 0.75, 0.90, 1)
-light_energy = 0.64
+light_energy = 0.40
 shadow_enabled = false
 
 [node name="RimLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(-0.62, -0.22, -0.75, 0, 0.96, -0.28, 0.78, -0.17, -0.60, 0, 0, 0)
 light_color = Color(0.68, 0.84, 0.98, 1)
-light_energy = 0.82
+light_energy = 0.46
 shadow_enabled = false
 
 [node name="GameState" type="Node" parent="."]

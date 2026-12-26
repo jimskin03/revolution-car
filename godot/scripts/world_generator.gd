@@ -2413,9 +2413,21 @@ func _terrain_height_params(w_bridge: float, canyon_w: float, ws: float, cliff_s
 	return lerpf(normal_h, chasm_h, w_bridge * pow(edge_drop, 0.55))
 
 
+
+func _opening_viaduct_w(ws: float) -> float:
+	# Monumental concrete viaduct + suspension bridge on the opening Europe stretch (around km 0),
+	# including the stretch just behind the Rear at launch (world_s wraps at the loop end).
+	var m: float = fposmod(ws, 10800.0)
+	var d: float = minf(m, 10800.0 - m)
+	if d <= 640.0:
+		return 1.0
+	if d >= 880.0:
+		return 0.0
+	return 1.0 - smoothstep(640.0, 880.0, d)
+
 func _terrain_height_ev(track: TrackSpline, side: float, abs_z: float) -> float:
 	return _terrain_height_params(
-		maxf(track.ev_bridge_w, track.ev_trestle_w),
+		maxf(maxf(track.ev_bridge_w, track.ev_trestle_w), _opening_viaduct_w(track.ev_world_s)),
 		track.ev_canyon_w, track.ev_world_s,
 		track.ev_cliff_side, track.ev_cliff_height, track.ev_valley_depth,
 		side, abs_z
@@ -2444,8 +2456,8 @@ func _rebuild_all_ribbons(track: TrackSpline) -> void:
 		var p: Vector3 = track.ev_pos
 		var r: Vector3 = track.ev_right
 		var up: Vector3 = track.ev_up
-		var w_brg: float = maxf(track.ev_bridge_w, track.ev_trestle_w)
 		var ws: float = track.ev_world_s
+		var w_brg: float = maxf(maxf(track.ev_bridge_w, track.ev_trestle_w), _opening_viaduct_w(ws))
 
 		# Ballast ribbon
 		var bi: int = i * 2
@@ -2488,7 +2500,7 @@ func _rebuild_all_ribbons(track: TrackSpline) -> void:
 		_cab_uvs[ci3] = Vector2(uv_c, 0.0); _cab_uvs[ci3 + 1] = Vector2(uv_c, 1.0)
 
 		# Swooping twin parabolic suspension cables synced to pylon_step = 128.0 m
-		var on_susp: bool = track.ev_bridge_w > 0.22 or (absf(track.ev_cliff_side) > 0.45 and track.ev_tunnel_w < 0.2)
+		var on_susp: bool = track.ev_bridge_w > 0.22 or _opening_viaduct_w(ws) > 0.35 or (absf(track.ev_cliff_side) > 0.45 and track.ev_tunnel_w < 0.2)
 		var ph_s: float = fposmod(ws - 76.0, 128.0) / 128.0
 		var arch_t: float = absf(ph_s * 2.0 - 1.0)
 		var sy: float = 4.2 + 34.0 * arch_t * arch_t
@@ -2586,7 +2598,7 @@ func _rebuild_terrain_side(mesh: ArrayMesh, verts: PackedVector3Array, norms: Pa
 		var curv_mid: float = track.ev_curv
 		var tang: Vector3 = track.ev_tan
 		var p: Vector3 = track.ev_pos
-		var w_brg: float = maxf(track.ev_bridge_w, track.ev_trestle_w)
+		var w_brg: float = maxf(maxf(track.ev_bridge_w, track.ev_trestle_w), _opening_viaduct_w(track.ev_world_s))
 		var cyn_w: float = track.ev_canyon_w
 		var ws: float = track.ev_world_s
 		var cs: float = track.ev_cliff_side
@@ -2839,7 +2851,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			pi_mm.set_instance_transform(i, zero_xf)
 			continue
 		track.eval_frame(u)
-		if track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or absf(track.ev_cliff_side) > 0.45:
+		if track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or _opening_viaduct_w(track.ev_world_s) > 0.35 or absf(track.ev_cliff_side) > 0.45:
 			var p: Vector3 = track.ev_pos
 			pi_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -track.ev_yaw), Vector3(p.x, p.y - 0.8, p.z)))
 		else:
@@ -2855,7 +2867,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			ic_mm.set_instance_transform(i, zero_xf)
 			continue
 		track.eval_frame(u)
-		if track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or absf(track.ev_cliff_side) > 0.45:
+		if track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or _opening_viaduct_w(track.ev_world_s) > 0.35 or absf(track.ev_cliff_side) > 0.45:
 			var side_ic: float = 1.0 if (i & 1) == 0 else -1.0
 			var pos_ic: Vector3 = track.ev_pos + track.ev_right * (side_ic * 4.55) - track.ev_up * 1.4
 			ic_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -track.ev_yaw), pos_ic))
@@ -2892,7 +2904,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	for i in range(RETAINING_COUNT):
 		var u: float = -850.0 + float(i) * w_step - w_off
 		track.eval_frame(u)
-		if maxf(track.ev_bridge_w, track.ev_trestle_w) > 0.32 or u > 1530.0:
+		if maxf(maxf(track.ev_bridge_w, track.ev_trestle_w), _opening_viaduct_w(track.ev_world_s)) > 0.32 or u > 1530.0:
 			ret_mm.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = -1.0 if (track.ev_cliff_side < -0.15 or (i & 1) == 0) else 1.0
@@ -2907,7 +2919,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		var slot: Node3D = _bridge_pylons[i]
 		var u: float = -820.0 + float(i) * pylon_step - pylon_off
 		track.eval_frame(u)
-		var is_ledge_or_brg: bool = track.ev_bridge_w > 0.22 or (absf(track.ev_cliff_side) > 0.45 and track.ev_tunnel_w < 0.2)
+		var is_ledge_or_brg: bool = track.ev_bridge_w > 0.22 or _opening_viaduct_w(track.ev_world_s) > 0.35 or (absf(track.ev_cliff_side) > 0.45 and track.ev_tunnel_w < 0.2)
 		if is_ledge_or_brg and u > -855.0 and u < 1530.0:
 			slot.visible = true
 			var p: Vector3 = track.ev_pos
