@@ -7,6 +7,11 @@ extends Node3D
 # pneumatic coupling mist, undercarriage brake sparks, and pooled interior lights.
 
 var rigs: Array[Dictionary] = []
+var _bogie_wheels: Array[Node3D] = []
+var _wheel_prev_scroll: float = 0.0
+var _wheel_has_prev: bool = false
+var wheel_spin_angle: float = 0.0
+const BOGIE_WHEEL_RADIUS: float = 0.46
 var _doors: Array[Dictionary] = []
 var _rear_doors: Array[Dictionary] = []
 var _interior_lights: Array[OmniLight3D] = []
@@ -328,6 +333,7 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	_hide_glb_nodes(glb, cid)
 	_enhance_carriage_steel_materials(glb, cid)
 	holder.add_child(glb)
+	_collect_bogie_wheels(glb)
 
 	var walls_pos: Array[Node3D] = []
 	var walls_neg: Array[Node3D] = []
@@ -1041,7 +1047,34 @@ func _build_brake_sparks() -> void:
 		_spark_seeds.append(Vector4(rng.randf(), rng.randf(), 1.0 if i % 2 == 0 else -1.0, rng.randf_range(0.5, 1.4)))
 
 
+func _collect_bogie_wheels(n: Node) -> void:
+	if n is Node3D:
+		var nm: String = String(n.name).to_lower()
+		if nm.begins_with("bogie") and "wheel" in nm and "hub" not in nm:
+			_bogie_wheels.append(n as Node3D)
+	for ch in n.get_children():
+		_collect_bogie_wheels(ch)
+
+
+func _spin_bogie_wheels(track: TrackSpline) -> void:
+	# Roll angle follows the visual scroll distance so wheel speed matches the scenery rushing past
+	var ds: float = 0.0
+	if _wheel_has_prev:
+		ds = track.scroll_s - _wheel_prev_scroll
+		if absf(ds) > 200.0:
+			ds = 0.0
+	_wheel_has_prev = true
+	_wheel_prev_scroll = track.scroll_s
+	if absf(ds) < 0.00001 or _bogie_wheels.is_empty():
+		return
+	wheel_spin_angle = fposmod(wheel_spin_angle + ds / BOGIE_WHEEL_RADIUS, TAU)
+	for w in _bogie_wheels:
+		# GLB wheel nodes carry a +90deg X rotation: their local Y is the lateral axle
+		w.rotate_object_local(Vector3.UP, ds / BOGIE_WHEEL_RADIUS)
+
+
 func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3, lantern_pos: Vector3, cam_mode: String) -> void:
+	_spin_bogie_wheels(track)
 	var solid_ext: bool = (cam_mode == "fulltrain" or not gs.started)
 	var allow_cutaway: bool = (cam_mode == "cutaway") # wall/roof cutaway only in 3D Cutaway; Exterior 3D keeps the intact armored hull
 	var is_follow: bool = (cam_mode == "follow")

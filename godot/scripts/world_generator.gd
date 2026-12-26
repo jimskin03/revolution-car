@@ -2925,7 +2925,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		_last_far_biome = bid
 		_avalanche_applied_far = bid
 	_update_avalanche_backdrop(track, bid)
-	var scroll_m: float = gs.distance * 48.0 + (0.0 if gs.started else t * 4.2)
+	var scroll_m: float = gs.visual_scroll_m + (0.0 if gs.started else t * 4.2)
 	_far_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.00045, 1.0))
 	_far_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
 	_mid_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.0010, 1.0))

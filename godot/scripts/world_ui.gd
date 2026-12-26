@@ -46,6 +46,9 @@ var _title_cat_btn: Button
 var _hud_layer: Control
 var _turb_vignette: ColorRect
 var _frost_vignette: ColorRect
+var _speed_lines: ColorRect
+var _speed_lines_mat: ShaderMaterial
+var speed_lines_alpha: float = 0.0
 
 # Top HUD widgets
 var _hud_ch_lbl: Label
@@ -271,6 +274,57 @@ void fragment() {
 	f_mat.set_shader_parameter("u_frost", 0.35)
 	_frost_vignette.material = f_mat
 	_root.add_child(_frost_vignette)
+
+	# High-speed slipstream speed-lines vignette (fades in above ~750 km/h, FAST only)
+	_speed_lines = ColorRect.new()
+	_speed_lines.name = "SpeedLinesVignette"
+	_speed_lines.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_speed_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var s_shader := Shader.new()
+	s_shader.code = """
+shader_type canvas_item;
+uniform float u_alpha = 0.0;
+uniform float u_time = 0.0;
+
+float hash11(float p) {
+	p = fract(p * 0.1031);
+	p *= p + 33.33;
+	p *= p + p;
+	return fract(p);
+}
+
+void fragment() {
+	if (u_alpha <= 0.001) {
+		COLOR = vec4(0.0);
+	} else {
+		vec2 p = UV - vec2(0.5);
+		p.x *= 1.6;
+		float r = length(p);
+		float ang = atan(p.y, p.x);
+		float a01 = ang / 6.2831853 + 0.5;
+		float lines = 0.0;
+		for (int k = 0; k < 3; k++) {
+			float bands = 70.0 + float(k) * 53.0;
+			float id = floor(a01 * bands);
+			float f = fract(a01 * bands);
+			float h = hash11(id + float(k) * 17.0);
+			float w = 0.10 + h * 0.12;
+			float lane = smoothstep(0.5 - w, 0.5, f) * (1.0 - smoothstep(0.5, 0.5 + w, f));
+			float flow = fract(r * (1.6 + h * 1.2) - u_time * (1.4 + h * 1.6) + h);
+			float dash = smoothstep(0.0, 0.35, flow) * (1.0 - smoothstep(0.55, 1.0, flow));
+			lines += lane * dash * step(0.35, h);
+		}
+		float edge = smoothstep(0.30, 0.62, r);
+		float a = clamp(lines, 0.0, 1.0) * edge * u_alpha;
+		COLOR = vec4(0.90, 0.96, 1.0, a);
+	}
+}
+"""
+	_speed_lines_mat = ShaderMaterial.new()
+	_speed_lines_mat.shader = s_shader
+	_speed_lines_mat.set_shader_parameter("u_alpha", 0.0)
+	_speed_lines.material = _speed_lines_mat
+	_root.add_child(_speed_lines)
 
 	# Severe turbulence pulsing red overlay
 	_turb_vignette = ColorRect.new()
@@ -1381,6 +1435,17 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 				frost_want = maxf(frost_want, 0.30 + 0.66 * cold_f)
 		_frost_cur = lerpf(_frost_cur, frost_want, minf(1.0, dt * 1.6))
 		(_frost_vignette.material as ShaderMaterial).set_shader_parameter("u_frost", _frost_cur)
+
+	# Slipstream speed-lines: fade in above ~750 km/h, full at FAST; zero at STOP
+	if _speed_lines_mat != null:
+		var kmh_now: float = _gs.pace * 3600.0 if _gs.started else 0.0
+		var fast_gate: float = smoothstep(1.15, 1.55, _gs.throttle_cur)
+		var want_sl: float = fast_gate * smoothstep(0.45, 0.85, GameState.speed_feel(_gs.visual_speed_mps)) * 0.42
+		speed_lines_alpha = lerpf(speed_lines_alpha, want_sl, minf(1.0, dt * 2.5))
+		if _gs.started and _gs.throttle_cur < 0.02:
+			speed_lines_alpha = lerpf(speed_lines_alpha, 0.0, minf(1.0, dt * 4.0))
+		_speed_lines_mat.set_shader_parameter("u_alpha", speed_lines_alpha)
+		_speed_lines_mat.set_shader_parameter("u_time", t)
 
 	# Event countdown bar
 	if _event_card.visible and not _gs.active_event.is_empty():

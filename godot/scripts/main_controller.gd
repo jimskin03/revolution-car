@@ -372,7 +372,7 @@ func _process(delta: float) -> void:
 	_gs.current_sector_label = String(_track.get_track_hud()["label"])
 	_gs.tick(dt)
 
-	var scroll_m: float = _gs.distance * 48.0 + (0.0 if _gs.started else t * 4.2)
+	var scroll_m: float = _gs.visual_scroll_m + (0.0 if _gs.started else t * 4.2)
 	_track.update(scroll_m)
 
 	_player.update_movement_and_camera(_gs, _track, dt, t)
@@ -384,7 +384,7 @@ func _process(delta: float) -> void:
 	_world.update_world(_gs, _track, t, _player.camera_mode, _weather.get_fog_color(), _weather.get_fog_density())
 
 	var running_now: bool = _gs.started and not _gs.paused and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == ""
-	_sound.sync_ambient(dt, running_now, _gs.pace, _gs.walking, _gs.sprinting, _gs.climb_active, _gs.weather_id, _player.camera_mode, _gs.turb_intensity if running_now else 0.0)
+	_sound.sync_ambient(dt, running_now, _gs.pace, _gs.walking, _gs.sprinting, _gs.climb_active, _gs.weather_id, _player.camera_mode, _gs.turb_intensity if running_now else 0.0, _gs.visual_speed_mps)
 
 	_mobile.visible = _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == ""
 

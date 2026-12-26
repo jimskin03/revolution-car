@@ -29,6 +29,11 @@ var _auto_walk_active: bool = false
 var _auto_walk_target_x: float = 0.0
 var _auto_walk_car_idx: int = -1
 
+# Speed feel: dynamic FOV widening + subtle high-frequency rail rumble
+const BASE_FOV: float = 58.0
+var _speed_fov_add: float = 0.0
+var speed_rumble_amp: float = 0.0
+
 
 func _ready() -> void:
 	camera = Camera3D.new()
@@ -310,6 +315,7 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 		camera.global_position = _smooth_pos
 		camera.look_at(_smooth_target, Vector3.UP)
 		_apply_turb_shake(gs, t)
+		_apply_speed_feel(gs, dt, t)
 		return
 
 	if _manual_orbit_cd > 0.0:
@@ -370,6 +376,30 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 	camera.look_at(_smooth_target, Vector3.UP)
 	_apply_turb_shake(gs, t)
 	_apply_camera_thud(gs)
+	_apply_speed_feel(gs, dt, t)
+
+
+func _apply_speed_feel(gs: GameState, dt: float, t: float) -> void:
+	var feel: float = GameState.speed_feel(gs.visual_speed_mps) if gs.started else 0.0
+	var exterior: bool = camera_mode == "fulltrain" or camera_mode == "exterior"
+	# Exterior / chase / full-train: up to +12 deg at FAST; interior follow / cutaway: subtle +4 deg
+	var max_add: float = 12.0 if exterior else 4.0
+	# Ease in so 1x stays near base and FAST opens up noticeably
+	var want_add: float = max_add * pow(feel, 3.0)
+	_speed_fov_add = lerpf(_speed_fov_add, want_add, 1.0 - exp(-dt * 2.2))
+	if absf(_speed_fov_add - want_add) < 0.01:
+		_speed_fov_add = want_add
+	camera.fov = BASE_FOV + _speed_fov_add
+
+	# Subtle high-frequency rail vibration, zero at STOP
+	var amp: float = (0.010 + 0.030 * feel) * feel * (1.6 if exterior else 1.0)
+	speed_rumble_amp = amp
+	if amp <= 0.00005:
+		return
+	var vx: float = sin(t * 47.0) * 0.6 + sin(t * 71.0 + 1.7) * 0.4
+	var vy: float = sin(t * 53.0 + 0.9) * 0.6 + cos(t * 83.0) * 0.4
+	camera.global_position += camera.global_transform.basis.x * vx * amp + camera.global_transform.basis.y * vy * amp
+	camera.rotate_object_local(Vector3.FORWARD, sin(t * 61.0) * amp * 0.05)
 
 
 func _apply_turb_shake(gs: GameState, t: float) -> void:
