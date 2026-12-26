@@ -131,6 +131,20 @@ func _find_near_loco_control() -> String:
 	return best
 
 
+func _medical_prop_choice(nn: Dictionary) -> String:
+	# Physical medical props (Agri herb table, Medical triage board / supply locker) win over
+	# talking only when the Commander is closer to the prop than to the NPC.
+	var mp: String = _gs.nearest_medical_prop(2.2)
+	if mp == "":
+		return ""
+	if nn.is_empty():
+		return mp
+	var pp: Vector2 = _gs.medical_prop_pos(mp)
+	var pd: float = Vector2(pp.x - _gs.player_x, pp.y - _gs.player_z).length()
+	var nd: float = Vector2(float(nn["x"]) - _gs.player_x, float(nn["z"]) - _gs.player_z).length()
+	return mp if pd <= nd + 0.3 else ""
+
+
 func _do_interact() -> void:
 	if not _gs.started or _gs.over_reason != "" or _gs.dialogue_npc_id != "" or _gs.active_log_id != "":
 		return
@@ -151,6 +165,10 @@ func _do_interact() -> void:
 			return # bulkhead is hold-to-crank
 		if nn.is_empty() and _gs.nearest_radiator(2.0) >= 0:
 			return # radiator is hold-to-purge
+		var mp_i: String = _medical_prop_choice(nn)
+		if mp_i != "":
+			_gs.interact_medical_prop(mp_i)
+			return
 	if _rear_door_has_priority(nn):
 		_gs.toggle_rear_door(_gs.floor_idx)
 		return
@@ -385,7 +403,12 @@ func _process(delta: float) -> void:
 	var rad_i: int = -1
 	if not rear_prio and loco_ctl == "" and nn.is_empty() and hz_near.is_empty() and bj < 0:
 		rad_i = _gs.nearest_radiator(2.0)
-	var nl: Dictionary = _find_near_log() if (nn.is_empty() and not rear_prio and loco_ctl == "" and bj < 0 and hz_near.is_empty() and rad_i < 0) else {}
+	var med_prop: String = ""
+	if not rear_prio and loco_ctl == "" and hz_near.is_empty() and bj < 0 and rad_i < 0:
+		med_prop = _medical_prop_choice(nn)
+		if med_prop != "":
+			nn = {}
+	var nl: Dictionary = _find_near_log() if (nn.is_empty() and not rear_prio and loco_ctl == "" and bj < 0 and hz_near.is_empty() and rad_i < 0 and med_prop == "") else {}
 	var prompt_kind: String = ""
 	var anchor_w: Vector3
 	var vis_p: bool = false
@@ -394,6 +417,11 @@ func _process(delta: float) -> void:
 		anchor_w = _track.local_to_world(hp.x, GameData.deck_base_y(int(hz_near["floor"])) + 2.2, hp.y)
 		vis_p = not _player.camera.is_position_behind(anchor_w)
 		prompt_kind = "hazard"
+	elif _gs.started and med_prop != "":
+		var mpp: Vector2 = _gs.medical_prop_pos(med_prop)
+		anchor_w = _track.local_to_world(mpp.x, GameData.deck_base_y(0) + 2.3, mpp.y + 0.2)
+		vis_p = not _player.camera.is_position_behind(anchor_w)
+		prompt_kind = "med_" + med_prop
 	elif _gs.started and rad_i >= 0:
 		var rp: Vector2 = _gs.radiator_world_pos(rad_i)
 		anchor_w = _track.local_to_world(rp.x, GameData.deck_base_y(_gs.floor_idx) + 1.6, rp.y - 0.3)

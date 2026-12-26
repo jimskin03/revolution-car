@@ -5,6 +5,7 @@ extends Node3D
 # density gradient across all 10 carriages, animated along the curved rail spline.
 
 var _hero_node: Node3D
+var _hero_crate: Node3D
 var _hero_limbs: Dictionary = {}
 var _hero_lantern_pos: Vector3 = Vector3.ZERO
 var _hero_bob: float = 0.0
@@ -182,6 +183,74 @@ func _build_hero() -> void:
 		lantern.add_child(bar)
 
 	_hero_node.add_child(lantern)
+
+	# HerbCrateProp: carried in front of the Commander's chest while carrying_crate == "herb_crate"
+	_hero_crate = Node3D.new()
+	_hero_crate.name = "HerbCrateProp"
+	_hero_crate.position = Vector3(0.0, 0.92, 0.46)
+	var cb_mat := StandardMaterial3D.new()
+	cb_mat.albedo_color = Color(0.10, 0.52, 0.30)
+	cb_mat.roughness = 0.55
+	var cw_mat := StandardMaterial3D.new()
+	cw_mat.albedo_color = Color(0.93, 0.96, 0.94)
+	cw_mat.roughness = 0.5
+	var cc_mat := StandardMaterial3D.new()
+	cc_mat.albedo_color = Color(0.55, 1.0, 0.70)
+	cc_mat.emission_enabled = true
+	cc_mat.emission = Color(0.45, 1.0, 0.62)
+	cc_mat.emission_energy_multiplier = 1.6
+	var cbox := MeshInstance3D.new()
+	var cbm := BoxMesh.new()
+	cbm.size = Vector3(0.56, 0.34, 0.40)
+	cbox.mesh = cbm
+	cbox.material_override = cb_mat
+	_hero_crate.add_child(cbox)
+	var clid := MeshInstance3D.new()
+	var clm := BoxMesh.new()
+	clm.size = Vector3(0.60, 0.05, 0.44)
+	clid.mesh = clm
+	clid.material_override = cw_mat
+	clid.position = Vector3(0.0, 0.18, 0.0)
+	_hero_crate.add_child(clid)
+	for sx in [-0.21, 0.21]:
+		var band := MeshInstance3D.new()
+		var bdm := BoxMesh.new()
+		bdm.size = Vector3(0.045, 0.34, 0.41)
+		band.mesh = bdm
+		band.material_override = cw_mat
+		band.position = Vector3(sx, 0.0, 0.0)
+		_hero_crate.add_child(band)
+	for sz in [-0.205, 0.205]:
+		var ch := MeshInstance3D.new()
+		var chm := BoxMesh.new()
+		chm.size = Vector3(0.18, 0.05, 0.015)
+		ch.mesh = chm
+		ch.material_override = cc_mat
+		ch.position = Vector3(0.0, 0.0, sz)
+		_hero_crate.add_child(ch)
+		var cv := MeshInstance3D.new()
+		var cvm := BoxMesh.new()
+		cvm.size = Vector3(0.05, 0.18, 0.015)
+		cv.mesh = cvm
+		cv.material_override = cc_mat
+		cv.position = Vector3(0.0, 0.0, sz)
+		_hero_crate.add_child(cv)
+	var leaf_mat := StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.35, 0.95, 0.45)
+	leaf_mat.emission_enabled = true
+	leaf_mat.emission = Color(0.35, 0.95, 0.45)
+	leaf_mat.emission_energy_multiplier = 0.8
+	for k in range(3):
+		var lf := MeshInstance3D.new()
+		var lfm := BoxMesh.new()
+		lfm.size = Vector3(0.05, 0.16, 0.025)
+		lf.mesh = lfm
+		lf.material_override = leaf_mat
+		lf.position = Vector3(-0.1 + float(k) * 0.1, 0.27, 0.0)
+		lf.rotation.z = -0.3 + float(k) * 0.3
+		_hero_crate.add_child(lf)
+	_hero_crate.visible = false
+	_hero_node.add_child(_hero_crate)
 	add_child(_hero_node)
 
 
@@ -304,6 +373,8 @@ func update_characters(gs: GameState, track: TrackSpline, dt: float, t: float, c
 		_hero_outside = is_out
 		_set_mesh_layers(_hero_node, 3 if is_out else 2)
 
+	if _hero_crate != null:
+		_hero_crate.visible = gs.carrying_crate == "herb_crate"
 	if gs.walking and not gs.climb_active:
 		_hero_bob += dt * (13.0 if gs.sprinting else 9.0)
 		_animate_limbs(_hero_limbs, 0.55 if gs.sprinting else 0.40, _hero_bob)

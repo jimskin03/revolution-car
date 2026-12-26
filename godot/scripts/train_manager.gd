@@ -158,6 +158,7 @@ func _ready() -> void:
 	_build_steam_and_mist()
 	_build_brake_sparks()
 	_build_survival_props()
+	_build_medical_props()
 
 
 func _enhance_carriage_steel_materials(root: Node, cid: String) -> void:
@@ -1793,6 +1794,7 @@ func _build_hazard_rig(h: Dictionary) -> Node3D:
 
 
 func _update_survival_props(gs: GameState, track: TrackSpline, t: float, dt: float, cam_mode: String) -> void:
+	_update_medical_props(gs, t, cam_mode != "fulltrain")
 	var interior_view: bool = gs.started and cam_mode != "fulltrain"
 	# Bulkhead cranks
 	for c in _cranks:
@@ -1951,3 +1953,252 @@ func _update_survival_props(gs: GameState, track: TrackSpline, t: float, dt: flo
 			var hn2: Dictionary = _haz_nodes[hid2]
 			(hn2["root"] as Node3D).queue_free()
 			_haz_nodes.erase(hid2)
+
+
+# --- Medical Sickness & Triage props: Agri herb harvest table, Medical triage board + supply locker ---
+var _herb_crate_node: Node3D
+var _herb_crate_glow: StandardMaterial3D
+var _triage_segs: Array[StandardMaterial3D] = []
+var _triage_lbl: Label3D
+var _triage_policy_lbl: Label3D
+var _ward_beacon: StandardMaterial3D
+var _ward_light: OmniLight3D
+var _locker_mat: StandardMaterial3D
+var _locker_lbl: Label3D
+var _locker_light: OmniLight3D
+var _med_props_built: bool = false
+const TRIAGE_SEG_COUNT: int = 12
+
+
+func _med_crate_mesh(parent: Node3D, glow: StandardMaterial3D) -> void:
+	# Emerald-and-white medical herb crate with a white cross on the front
+	var body := _surv_mat(Color(0.10, 0.52, 0.30), 0.15, 0.55)
+	var white := _surv_mat(Color(0.93, 0.96, 0.94), 0.05, 0.5)
+	_add_rbox(parent, Vector3(0.78, 0.46, 0.54), Vector3(0.0, 0.23, 0.0), body)
+	_add_rbox(parent, Vector3(0.84, 0.07, 0.60), Vector3(0.0, 0.47, 0.0), white)
+	for sx in [-0.30, 0.30]:
+		_add_rbox(parent, Vector3(0.06, 0.46, 0.56), Vector3(sx, 0.23, 0.0), white)
+	# White cross on both long faces
+	for sz in [-0.275, 0.275]:
+		_add_rbox(parent, Vector3(0.24, 0.07, 0.02), Vector3(0.0, 0.24, sz), glow)
+		_add_rbox(parent, Vector3(0.07, 0.24, 0.02), Vector3(0.0, 0.24, sz), glow)
+	# Herb sprigs poking out of the top
+	var leaf := _surv_glow(Color(0.35, 0.95, 0.45), 0.9)
+	for k in range(4):
+		var lf := MeshInstance3D.new()
+		var lb := BoxMesh.new()
+		lb.size = Vector3(0.06, 0.22, 0.03)
+		lf.mesh = lb
+		lf.material_override = leaf
+		lf.position = Vector3(-0.18 + float(k) * 0.12, 0.58, 0.04 * float(k % 2))
+		lf.rotation.z = -0.3 + float(k) * 0.2
+		lf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(lf)
+
+
+func _build_medical_props() -> void:
+	if _med_props_built:
+		return
+	_med_props_built = true
+	var iron := _surv_mat(Color(0.16, 0.17, 0.19), 0.7, 0.5)
+	var steel := _surv_mat(Color(0.55, 0.58, 0.60), 0.8, 0.35)
+	var wood := _surv_mat(Color(0.42, 0.30, 0.18), 0.05, 0.7)
+	var ly: float = GameData.LOWER_Y
+
+	# 07 · AGRI harvest table (lower deck, -Z side) holding the glowing herb crate
+	for rig in rigs:
+		var cid: String = String(rig["id"])
+		var interior: Node3D = rig["interior"]
+		if cid == "agri":
+			var table := Node3D.new()
+			table.name = "HerbHarvestTable"
+			table.position = Vector3(GameState.HERB_TABLE_LX, ly, GameState.HERB_TABLE_LZ - 0.25)
+			interior.add_child(table)
+			_add_rbox(table, Vector3(1.70, 0.08, 0.86), Vector3(0.0, 0.86, 0.0), wood)
+			for lx in [-0.75, 0.75]:
+				for lz in [-0.34, 0.34]:
+					_add_rbox(table, Vector3(0.08, 0.86, 0.08), Vector3(lx, 0.43, lz), iron)
+			_add_rbox(table, Vector3(1.50, 0.05, 0.70), Vector3(0.0, 0.30, 0.0), iron)
+			# Bundles of dried herbs on the shelf
+			var herb := _surv_mat(Color(0.30, 0.55, 0.24), 0.0, 0.8)
+			for k in range(3):
+				_add_rbox(table, Vector3(0.26, 0.12, 0.18), Vector3(-0.5 + float(k) * 0.5, 0.38, 0.0), herb)
+			_herb_crate_glow = _surv_glow(Color(0.55, 1.0, 0.70), 1.6)
+			_herb_crate_node = Node3D.new()
+			_herb_crate_node.name = "HerbCrateReady"
+			_herb_crate_node.position = Vector3(0.0, 0.90, 0.0)
+			table.add_child(_herb_crate_node)
+			_med_crate_mesh(_herb_crate_node, _herb_crate_glow)
+			var tl := Label3D.new()
+			tl.text = "HERB HARVEST"
+			tl.font_size = 44
+			tl.pixel_size = 0.0024
+			tl.modulate = Color(0.65, 1.0, 0.75)
+			tl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tl.position = Vector3(0.0, 1.95, 0.1)
+			table.add_child(tl)
+			_set_mesh_layers(table, 2)
+		elif cid == "medical":
+			# 3D Triage Console / Bed Occupancy Board
+			var board := Node3D.new()
+			board.name = "MedicalTriageBoard"
+			board.position = Vector3(GameState.MED_TRIAGE_LX, ly, GameState.MED_TRIAGE_LZ - 0.35)
+			interior.add_child(board)
+			_add_rbox(board, Vector3(1.55, 0.95, 0.42), Vector3(0.0, 0.475, 0.0), iron)
+			_add_rbox(board, Vector3(1.70, 1.25, 0.10), Vector3(0.0, 1.55, 0.10), steel)
+			var screen := _surv_mat(Color(0.03, 0.07, 0.06), 0.2, 0.4)
+			_add_rbox(board, Vector3(1.56, 1.12, 0.03), Vector3(0.0, 1.55, 0.16), screen)
+			# Occupancy bar: 12 segments
+			for k in range(TRIAGE_SEG_COUNT):
+				var seg := MeshInstance3D.new()
+				var sb := BoxMesh.new()
+				sb.size = Vector3(0.10, 0.22, 0.03)
+				seg.mesh = sb
+				var sm := _surv_glow(Color(0.25, 0.9, 0.45), 1.2)
+				seg.material_override = sm
+				seg.position = Vector3(-0.66 + float(k) * 0.12, 1.50, 0.19)
+				seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				board.add_child(seg)
+				_triage_segs.append(sm)
+			_triage_lbl = Label3D.new()
+			_triage_lbl.text = "WARD 0/12"
+			_triage_lbl.font_size = 52
+			_triage_lbl.pixel_size = 0.0024
+			_triage_lbl.modulate = Color(0.8, 1.0, 0.85)
+			_triage_lbl.position = Vector3(0.0, 1.86, 0.19)
+			board.add_child(_triage_lbl)
+			_triage_policy_lbl = Label3D.new()
+			_triage_policy_lbl.text = "TRIAGE: TREAT ALL"
+			_triage_policy_lbl.font_size = 40
+			_triage_policy_lbl.pixel_size = 0.0022
+			_triage_policy_lbl.modulate = Color(0.95, 0.9, 0.7)
+			_triage_policy_lbl.position = Vector3(0.0, 1.20, 0.19)
+			board.add_child(_triage_policy_lbl)
+			var hdr := Label3D.new()
+			hdr.text = "TRIAGE CONSOLE"
+			hdr.font_size = 40
+			hdr.pixel_size = 0.0022
+			hdr.modulate = Color(0.7, 0.95, 1.0)
+			hdr.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			hdr.position = Vector3(0.0, 2.75, 0.0)
+			board.add_child(hdr)
+			# Overhead ward status beacon
+			_add_rbox(board, Vector3(0.05, 0.55, 0.05), Vector3(0.0, 2.40, -0.10), iron)
+			var bcn := MeshInstance3D.new()
+			var bsph := SphereMesh.new()
+			bsph.radius = 0.11
+			bsph.height = 0.22
+			bcn.mesh = bsph
+			_ward_beacon = _surv_glow(Color("#3fdc7a"), 1.2)
+			bcn.material_override = _ward_beacon
+			bcn.position = Vector3(0.0, 2.12, -0.10)
+			bcn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			board.add_child(bcn)
+			_ward_light = OmniLight3D.new()
+			_ward_light.light_color = Color("#3fdc7a")
+			_ward_light.light_energy = 0.6
+			_ward_light.omni_range = 3.5
+			_ward_light.position = Vector3(0.0, 2.12, 0.2)
+			board.add_child(_ward_light)
+			_set_mesh_layers(board, 2)
+
+			# 3D Medical Supply Drop-Off Locker
+			var locker := Node3D.new()
+			locker.name = "MedicalSupplyLocker"
+			locker.position = Vector3(GameState.MED_LOCKER_LX, ly, GameState.MED_LOCKER_LZ - 0.30)
+			interior.add_child(locker)
+			_locker_mat = _surv_glow(Color(0.78, 0.84, 0.82), 0.15)
+			_locker_mat.metallic = 0.35
+			_add_rbox(locker, Vector3(1.20, 1.85, 0.62), Vector3(0.0, 0.925, 0.0), _locker_mat)
+			var seam := _surv_mat(Color(0.25, 0.30, 0.30), 0.6, 0.5)
+			_add_rbox(locker, Vector3(0.03, 1.75, 0.02), Vector3(0.0, 0.925, 0.32), seam)
+			for hx in [-0.08, 0.08]:
+				_add_rbox(locker, Vector3(0.03, 0.22, 0.04), Vector3(hx, 0.95, 0.33), steel)
+			var cross_g := _surv_glow(Color(0.20, 0.95, 0.55), 1.4)
+			_add_rbox(locker, Vector3(0.36, 0.10, 0.02), Vector3(0.0, 1.50, 0.32), cross_g)
+			_add_rbox(locker, Vector3(0.10, 0.36, 0.02), Vector3(0.0, 1.50, 0.32), cross_g)
+			_locker_lbl = Label3D.new()
+			_locker_lbl.text = "MED SUPPLY"
+			_locker_lbl.font_size = 44
+			_locker_lbl.pixel_size = 0.0024
+			_locker_lbl.modulate = Color(0.8, 1.0, 0.9)
+			_locker_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			_locker_lbl.position = Vector3(0.0, 2.25, 0.2)
+			locker.add_child(_locker_lbl)
+			_locker_light = OmniLight3D.new()
+			_locker_light.light_color = Color(0.3, 1.0, 0.8)
+			_locker_light.light_energy = 0.0
+			_locker_light.omni_range = 4.0
+			_locker_light.position = Vector3(0.0, 1.6, 0.8)
+			locker.add_child(_locker_light)
+			_set_mesh_layers(locker, 2)
+
+
+func _update_medical_props(gs: GameState, t: float, interior_view: bool) -> void:
+	if not _med_props_built:
+		return
+	if _herb_crate_node != null:
+		_herb_crate_node.visible = gs.herb_crate_ready
+		if _herb_crate_glow != null:
+			_herb_crate_glow.emission_energy_multiplier = 1.4 + 0.6 * sin(t * 2.6)
+	var beds: int = gs.get_med_beds()
+	var patients: int = gs.sick + gs.gravely_ill
+	var frac: float = float(patients) / float(maxi(1, beds))
+	var overflow: bool = patients > beds
+	var pulse_relief: float = clampf(gs.med_ward_pulse_t / 1.6, 0.0, 1.0)
+	var lit_n: int = int(ceil(clampf(frac, 0.0, 1.0) * float(TRIAGE_SEG_COUNT)))
+	if patients > 0:
+		lit_n = maxi(1, lit_n)
+	var base_col: Color = Color(0.25, 0.9, 0.45)
+	if overflow:
+		base_col = Color(1.0, 0.16, 0.10)
+	elif frac > 0.66:
+		base_col = Color(1.0, 0.66, 0.16)
+	for k in range(_triage_segs.size()):
+		var sm: StandardMaterial3D = _triage_segs[k]
+		var lit: bool = k < lit_n
+		var e: float = 1.4
+		if overflow:
+			e = 1.2 + 2.0 * (0.5 + 0.5 * sin(t * 7.0))
+		if pulse_relief > 0.0:
+			e += 2.0 * pulse_relief
+		sm.albedo_color = base_col if lit else Color(0.10, 0.14, 0.12)
+		sm.emission = Color(0.45, 1.0, 0.75) if pulse_relief > 0.3 else base_col
+		sm.emission_energy_multiplier = e if lit else 0.05
+	if _triage_lbl != null:
+		var txt: String = "WARD %d/%d" % [patients, beds]
+		if gs.gravely_ill > 0:
+			txt += "  GRAVE %d" % gs.gravely_ill
+		if overflow:
+			txt = "WARD FULL! %d/%d" % [patients, beds]
+		_triage_lbl.text = txt
+		_triage_lbl.modulate = Color(1.0, 0.4, 0.35) if overflow else (Color(1.0, 0.8, 0.4) if frac > 0.66 else Color(0.8, 1.0, 0.85))
+	if _triage_policy_lbl != null:
+		_triage_policy_lbl.text = "TRIAGE: %s" % gs.triage_label().to_upper()
+	if _ward_beacon != null:
+		var bc: Color = Color(1.0, 0.16, 0.10) if overflow else (Color(1.0, 0.66, 0.16) if frac > 0.66 else Color("#3fdc7a"))
+		if pulse_relief > 0.0:
+			bc = bc.lerp(Color(0.5, 1.0, 0.85), pulse_relief)
+		_ward_beacon.albedo_color = bc
+		_ward_beacon.emission = bc
+		_ward_beacon.emission_energy_multiplier = (1.0 + 2.2 * (0.5 + 0.5 * sin(t * 7.0))) if overflow else (1.2 + 2.5 * pulse_relief)
+		if _ward_light != null:
+			_ward_light.light_color = bc
+			_ward_light.light_energy = ((1.4 if overflow else 0.6) + 2.0 * pulse_relief) if interior_view else 0.0
+	if _locker_mat != null:
+		var carrying: bool = gs.carrying_crate == "herb_crate"
+		if carrying:
+			var pc: Color = Color(0.25, 1.0, 0.75).lerp(Color(0.35, 0.85, 1.0), 0.5 + 0.5 * sin(t * 4.0))
+			_locker_mat.emission = pc
+			_locker_mat.emission_energy_multiplier = 0.6 + 1.1 * (0.5 + 0.5 * sin(t * 5.0)) + 1.5 * pulse_relief
+			if _locker_lbl != null:
+				_locker_lbl.text = "DELIVER HERB CRATE"
+				_locker_lbl.modulate = Color(0.5, 1.0, 0.85)
+		else:
+			_locker_mat.emission = Color(0.78, 0.84, 0.82)
+			_locker_mat.emission_energy_multiplier = 0.15 + 1.8 * pulse_relief
+			if _locker_lbl != null:
+				_locker_lbl.text = "MED SUPPLY"
+				_locker_lbl.modulate = Color(0.8, 1.0, 0.9)
+		if _locker_light != null:
+			_locker_light.light_energy = ((1.2 + 0.8 * sin(t * 5.0)) if carrying else 1.6 * pulse_relief) if interior_view else 0.0
