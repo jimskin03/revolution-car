@@ -5,11 +5,11 @@ extends Node3D
 # canyon terrain, viaducts, avalanche tunnels, Cycles-baked & procedural collapsed ruins,
 # post-apocalyptic weathering shaders, rubble debris fields, valley mist, and turbulence VFX.
 
-const RIBBON_SEGS: int = 240
+const RIBBON_SEGS: int = 160
 const RIBBON_U_MIN: float = -860.0
 const RIBBON_U_MAX: float = 1540.0
-const TERRAIN_SEGS_U: int = 128
-const TERRAIN_SEGS_Z: int = 22
+const TERRAIN_SEGS_U: int = 84
+const TERRAIN_SEGS_Z: int = 16
 const TERRAIN_HALF_W: float = 1800.0
 
 const SLEEPER_COUNT: int = 540
@@ -181,6 +181,9 @@ var _rails_mi: MeshInstance3D
 var _rails_mesh: ArrayMesh
 var _girders_mi: MeshInstance3D
 var _girders_mesh: ArrayMesh
+var _catenary_cables_mi: MeshInstance3D
+var _catenary_cables_mesh: ArrayMesh
+var _chasm_mat: ShaderMaterial
 
 var _sleepers_mm: MultiMeshInstance3D
 var _piers_mm: MultiMeshInstance3D
@@ -227,6 +230,47 @@ var _turb_plume_mat: StandardMaterial3D
 var _spindrift_tex: Texture2D
 var _shared_apoc_mats: Dictionary = {}
 
+# Pre-allocated mesh rebuild buffers (eliminates per-frame heap/append churn)
+var _last_mesh_scroll_s: float = -1e9
+var _last_mesh_from: String = ""
+var _last_mesh_to: String = ""
+var _last_mesh_k: float = -1.0
+var _bal_verts := PackedVector3Array()
+var _bal_norms := PackedVector3Array()
+var _bal_uvs := PackedVector2Array()
+var _bal_idxs := PackedInt32Array()
+var _bal_arrays: Array = []
+var _cab_verts := PackedVector3Array()
+var _cab_norms := PackedVector3Array()
+var _cab_uvs := PackedVector2Array()
+var _cab_idxs := PackedInt32Array()
+var _cab_arrays: Array = []
+var _rail_verts := PackedVector3Array()
+var _rail_norms := PackedVector3Array()
+var _rail_uvs := PackedVector2Array()
+var _rail_idxs := PackedInt32Array()
+var _rail_arrays: Array = []
+var _gird_verts := PackedVector3Array()
+var _gird_norms := PackedVector3Array()
+var _gird_uvs := PackedVector2Array()
+var _gird_arrays: Array = []
+var _terr_l_verts := PackedVector3Array()
+var _terr_l_norms := PackedVector3Array()
+var _terr_l_cols := PackedColorArray()
+var _terr_r_verts := PackedVector3Array()
+var _terr_r_norms := PackedVector3Array()
+var _terr_r_cols := PackedColorArray()
+var _terr_idxs := PackedInt32Array()
+var _terr_arrays: Array = []
+var _terr_h_grid := PackedFloat32Array()
+var _terr_px := PackedFloat32Array()
+var _terr_py := PackedFloat32Array()
+var _terr_pz := PackedFloat32Array()
+var _terr_rx := PackedFloat32Array()
+var _terr_rz := PackedFloat32Array()
+var _terr_max_z := PackedFloat32Array()
+var _terr_tz_pow := PackedFloat32Array()
+
 
 func _seeded(n: float) -> float:
 	var x: float = sin(n * 127.1 + 311.7) * 43758.5453123
@@ -245,6 +289,7 @@ func _ready() -> void:
 	_spindrift_tex = make_soft_disc_tex()
 	_apoc_prop_shader = _make_apoc_prop_shader()
 	_build_shared_proc_mats()
+	_init_mesh_buffers()
 	_rubble_cluster_mesh = _build_rubble_cluster_mesh()
 	_build_sky_cylinders()
 	_build_abyss_floor()
@@ -1003,12 +1048,76 @@ func _build_abyss_floor() -> void:
 	abyss.name = "PolarAbyss"
 	var p := PlaneMesh.new()
 	p.size = Vector2(7600.0, 6400.0)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color8(22, 36, 51)
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var chasm_shader := Shader.new()
+	chasm_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+
+uniform float u_scroll_s = 0.0;
+uniform float u_time = 0.0;
+uniform vec3 u_fog_color : source_color = vec3(0.28, 0.36, 0.44);
+uniform float u_fog_density = 0.0020;
+
+varying vec3 v_world_pos;
+
+vec2 hash2(vec2 p) {
+	p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+	return fract(sin(p) * 43758.5453123);
+}
+
+vec2 voronoi_edge(vec2 x) {
+	vec2 n = floor(x);
+	vec2 f = fract(x);
+	float md1 = 8.0;
+	float md2 = 8.0;
+	float id = 0.0;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			vec2 g = vec2(float(i), float(j));
+			vec2 o = hash2(n + g);
+			vec2 r = g + o - f;
+			float d = dot(r, r);
+			if (d < md1) {
+				md2 = md1;
+				md1 = d;
+				id = o.x;
+			} else if (d < md2) {
+				md2 = d;
+			}
+		}
+	}
+	return vec2(sqrt(md2) - sqrt(md1), id);
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 p = vec2((v_world_pos.x + u_scroll_s) * 0.012, v_world_pos.z * 0.012);
+	vec2 v1 = voronoi_edge(p);
+	vec2 v2 = voronoi_edge(p * 2.35 + vec2(3.7, 1.9));
+	float fissure1 = 1.0 - smoothstep(0.03, 0.16, v1.x);
+	float fissure2 = 1.0 - smoothstep(0.02, 0.11, v2.x);
+	float fissure = clamp(fissure1 * 0.95 + fissure2 * 0.55, 0.0, 1.0);
+
+	vec3 floe_col = mix(vec3(0.40, 0.56, 0.70), vec3(0.72, 0.84, 0.94), v1.y * 0.7 + 0.15);
+	vec3 abyss_col = mix(vec3(0.024, 0.078, 0.133), vec3(0.094, 0.314, 0.447), 0.5 + 0.5 * sin(u_time * 0.4 + v1.y * 10.0));
+	float ridge_glint = smoothstep(0.14, 0.24, v1.x) * (1.0 - smoothstep(0.24, 0.38, v1.x));
+	vec3 col = mix(floe_col, abyss_col, fissure) + vec3(0.32, 0.48, 0.62) * ridge_glint * 0.38;
+
+	float dist = length(v_world_pos - CAMERA_POSITION_WORLD);
+	float fd = dist * u_fog_density;
+	float fog_f = 1.0 - exp(-(fd * fd));
+	ALBEDO = mix(col, u_fog_color, clamp(fog_f, 0.0, 1.0));
+}
+"""
+	_chasm_mat = ShaderMaterial.new()
+	_chasm_mat.shader = chasm_shader
 	abyss.mesh = p
-	abyss.material_override = m
+	abyss.material_override = _chasm_mat
 	abyss.position = Vector3(GameData.TRAIN_TOTAL_LEN * 0.5, -110.0, 0.0)
+	abyss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(abyss)
 
 
@@ -1021,47 +1130,77 @@ func _build_ribbons_and_terrain() -> void:
 	_terrain_left_mi.mesh = _terrain_left_mesh
 	_terrain_left_mi.material_override = _terrain_mat
 	_terrain_left_mi.extra_cull_margin = 4000.0
+	_terrain_left_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_terrain_right_mi = MeshInstance3D.new()
 	_terrain_right_mi.mesh = _terrain_right_mesh
 	_terrain_right_mi.material_override = _terrain_mat
 	_terrain_right_mi.extra_cull_margin = 4000.0
+	_terrain_right_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_terrain_left_mi)
 	add_child(_terrain_right_mi)
 
+	var ballast_tex: Dictionary = MeridianProceduralTextures.get_ballast_textures()
 	var ballast_mat := StandardMaterial3D.new()
-	ballast_mat.albedo_color = Color8(38, 48, 59)
+	ballast_mat.albedo_color = Color8(186, 198, 210)
+	ballast_mat.albedo_texture = ballast_tex["albedo"]
+	ballast_mat.roughness_texture = ballast_tex["rough"]
 	ballast_mat.roughness = 0.95
+	ballast_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	ballast_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_ballast_mesh = ArrayMesh.new()
 	_ballast_mi = MeshInstance3D.new()
 	_ballast_mi.mesh = _ballast_mesh
 	_ballast_mi.material_override = ballast_mat
 	_ballast_mi.extra_cull_margin = 4000.0
+	_ballast_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_ballast_mi)
 
+	var steel_tex: Dictionary = MeridianProceduralTextures.get_brushed_steel_textures()
 	var rail_mat := StandardMaterial3D.new()
-	rail_mat.albedo_color = Color8(120, 138, 155)
-	rail_mat.metallic = 0.85
-	rail_mat.roughness = 0.30
+	rail_mat.albedo_color = Color8(152, 168, 184)
+	rail_mat.albedo_texture = steel_tex["albedo"]
+	rail_mat.roughness_texture = steel_tex["rough"]
+	rail_mat.metallic = 0.90
+	rail_mat.roughness = 0.28
 	rail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_rails_mesh = ArrayMesh.new()
 	_rails_mi = MeshInstance3D.new()
 	_rails_mi.mesh = _rails_mesh
 	_rails_mi.material_override = rail_mat
 	_rails_mi.extra_cull_margin = 4000.0
+	_rails_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_rails_mi)
 
+	var conc_tex: Dictionary = MeridianProceduralTextures.get_concrete_textures()
 	var girder_mat := StandardMaterial3D.new()
-	girder_mat.albedo_color = Color8(46, 57, 69)
-	girder_mat.metallic = 0.72
-	girder_mat.roughness = 0.60
+	girder_mat.albedo_color = Color8(146, 160, 174)
+	girder_mat.albedo_texture = conc_tex["albedo"]
+	girder_mat.roughness_texture = conc_tex["rough"]
+	girder_mat.metallic = 0.18
+	girder_mat.roughness = 0.86
 	girder_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_girders_mesh = ArrayMesh.new()
 	_girders_mi = MeshInstance3D.new()
 	_girders_mi.mesh = _girders_mesh
 	_girders_mi.material_override = girder_mat
 	_girders_mi.extra_cull_margin = 4000.0
+	_girders_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_girders_mi)
+
+	# Continuous overhead catenary power lines (contact + sagging messenger + twin feeders)
+	var cable_mat := StandardMaterial3D.new()
+	cable_mat.albedo_color = Color8(28, 36, 44)
+	cable_mat.metallic = 0.72
+	cable_mat.roughness = 0.46
+	cable_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_catenary_cables_mesh = ArrayMesh.new()
+	_catenary_cables_mi = MeshInstance3D.new()
+	_catenary_cables_mi.name = "OverheadCatenaryCables"
+	_catenary_cables_mi.mesh = _catenary_cables_mesh
+	_catenary_cables_mi.material_override = cable_mat
+	_catenary_cables_mi.extra_cull_margin = 4000.0
+	_catenary_cables_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_catenary_cables_mi)
 
 
 func _make_mm(mesh: Mesh, count: int, mat: Material, node_name: String) -> MultiMeshInstance3D:
@@ -1100,13 +1239,17 @@ func _build_multimesh_props() -> void:
 	sl_mat.albedo_color = Color8(32, 38, 46)
 	sl_mat.roughness = 0.92
 	_sleepers_mm = _make_mm(sl_box, SLEEPER_COUNT, sl_mat, "Sleepers")
+	_sleepers_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+	var conc_tex_p: Dictionary = MeridianProceduralTextures.get_concrete_textures()
 	var pier_box := BoxMesh.new()
 	pier_box.size = Vector3(2.8, 110.0, 8.2)
 	var pier_mat := StandardMaterial3D.new()
-	pier_mat.albedo_color = Color8(40, 50, 62)
-	pier_mat.roughness = 0.78
-	pier_mat.metallic = 0.42
+	pier_mat.albedo_color = Color8(142, 156, 170)
+	pier_mat.albedo_texture = conc_tex_p["albedo"]
+	pier_mat.roughness_texture = conc_tex_p["rough"]
+	pier_mat.roughness = 0.86
+	pier_mat.metallic = 0.22
 	_piers_mm = _make_mm(pier_box, PIER_COUNT, pier_mat, "ViaductPiers")
 
 	var cat_mesh: ArrayMesh = _build_composite_catenary_mesh()
@@ -1131,6 +1274,7 @@ func _build_multimesh_props() -> void:
 	wall_mat.set_shader_parameter("u_is_building", 1.0)
 	wall_mat.set_shader_parameter("u_mat_kind", 0.0)
 	_retaining_mm = _make_mm(wall_box, RETAINING_COUNT, wall_mat, "RetainingWalls")
+	_retaining_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for i in range(RETAINING_COUNT):
 		_retaining_seeds.append((_seeded(float(i) * 29.7 + 4.1) - 0.5) * 0.16)
 
@@ -1535,6 +1679,7 @@ func _build_mid_ruins() -> void:
 				"min_y_off": -rot_min_y - sink_m,
 				"custom": Color(grime_amt, frost_amt, noise_seed, float(collapse_state) * 0.5),
 				"fade_seed": _seeded(seed_base + 14.0),
+				"hidden": false,
 			}
 			if not buckets.has(pid):
 				buckets[pid] = []
@@ -1553,6 +1698,7 @@ func _build_mid_ruins() -> void:
 					"basis": Basis(Vector3.UP, _seeded(seed_base + 18.0) * TAU).scaled(Vector3(r_scale, r_scale * 0.85, r_scale)),
 					"custom": Color(0.82, 0.65, noise_seed, 1.0),
 					"fade_seed": slot["fade_seed"],
+					"hidden": false,
 				})
 
 		var entries: Array[Dictionary] = []
@@ -1629,6 +1775,7 @@ func _build_valley_mist() -> void:
 	var qm := QuadMesh.new()
 	qm.size = Vector2(96.0, 26.0)
 	_valley_mist_mm = _make_mm(qm, VALLEY_MIST_COUNT, _valley_mist_mat, "ValleyMist")
+	_valley_mist_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for i in range(VALLEY_MIST_COUNT):
 		var sd: float = float(i) * 43.1
 		_valley_mist_slots.append({
@@ -1789,11 +1936,96 @@ func _continent_macro_relief(cid: String, ws: float, abs_z: float, side: float) 
 	return 0.0
 
 
-func terrain_height_at(s: Dictionary, side: float, abs_z: float) -> float:
-	var w_bridge: float = maxf(float(s["bridge_w"]), float(s["trestle_w"]))
-	var canyon_w: float = float(s.get("canyon_w", 0.0))
+func _init_mesh_buffers() -> void:
+	var rn: int = RIBBON_SEGS + 1
+	_bal_verts.resize(rn * 2)
+	_bal_norms.resize(rn * 2)
+	_bal_uvs.resize(rn * 2)
+	_bal_idxs.resize(RIBBON_SEGS * 6)
+	for i in range(RIBBON_SEGS):
+		var a: int = i * 2
+		var o: int = i * 6
+		_bal_idxs[o] = a; _bal_idxs[o + 1] = a + 2; _bal_idxs[o + 2] = a + 1
+		_bal_idxs[o + 3] = a + 1; _bal_idxs[o + 4] = a + 2; _bal_idxs[o + 5] = a + 3
+	_bal_arrays.resize(Mesh.ARRAY_MAX)
+	_bal_arrays[Mesh.ARRAY_INDEX] = _bal_idxs
+
+	_cab_verts.resize(rn * 8)
+	_cab_norms.resize(rn * 8)
+	_cab_uvs.resize(rn * 8)
+	_cab_idxs.resize(RIBBON_SEGS * 24)
+	var c_io: int = 0
+	for c_idx in range(4):
+		var v_base: int = c_idx * rn * 2
+		for i in range(RIBBON_SEGS):
+			var a_c: int = v_base + i * 2
+			_cab_idxs[c_io] = a_c; _cab_idxs[c_io + 1] = a_c + 2; _cab_idxs[c_io + 2] = a_c + 1
+			_cab_idxs[c_io + 3] = a_c + 1; _cab_idxs[c_io + 4] = a_c + 2; _cab_idxs[c_io + 5] = a_c + 3
+			c_io += 6
+	_cab_arrays.resize(Mesh.ARRAY_MAX)
+	_cab_arrays[Mesh.ARRAY_INDEX] = _cab_idxs
+
+	_rail_verts.resize(rn * 8)
+	_rail_norms.resize(rn * 8)
+	_rail_uvs.resize(rn * 8)
+	_gird_verts.resize(rn * 8)
+	_gird_norms.resize(rn * 8)
+	_gird_uvs.resize(rn * 8)
+	_rail_idxs.resize(RIBBON_SEGS * 36)
+	var r_io: int = 0
+	for side_i in range(2):
+		var v_off: int = side_i * rn * 4
+		for i in range(RIBBON_SEGS):
+			var o: int = v_off + i * 4
+			var n: int = v_off + (i + 1) * 4
+			_rail_idxs[r_io] = o; _rail_idxs[r_io + 1] = n; _rail_idxs[r_io + 2] = o + 1
+			_rail_idxs[r_io + 3] = o + 1; _rail_idxs[r_io + 4] = n; _rail_idxs[r_io + 5] = n + 1
+			_rail_idxs[r_io + 6] = o + 1; _rail_idxs[r_io + 7] = n + 1; _rail_idxs[r_io + 8] = o + 2
+			_rail_idxs[r_io + 9] = o + 2; _rail_idxs[r_io + 10] = n + 1; _rail_idxs[r_io + 11] = n + 2
+			_rail_idxs[r_io + 12] = o + 3; _rail_idxs[r_io + 13] = n + 3; _rail_idxs[r_io + 14] = o
+			_rail_idxs[r_io + 15] = o; _rail_idxs[r_io + 16] = n + 3; _rail_idxs[r_io + 17] = n
+			r_io += 18
+	_rail_arrays.resize(Mesh.ARRAY_MAX)
+	_rail_arrays[Mesh.ARRAY_INDEX] = _rail_idxs
+	_gird_arrays.resize(Mesh.ARRAY_MAX)
+	_gird_arrays[Mesh.ARRAY_INDEX] = _rail_idxs
+
+	var tu: int = TERRAIN_SEGS_U + 1
+	var tv: int = tu * TERRAIN_SEGS_Z
+	_terr_l_verts.resize(tv)
+	_terr_l_norms.resize(tv)
+	_terr_l_cols.resize(tv)
+	_terr_r_verts.resize(tv)
+	_terr_r_norms.resize(tv)
+	_terr_r_cols.resize(tv)
+	_terr_h_grid.resize(tv)
+	_terr_px.resize(tu)
+	_terr_py.resize(tu)
+	_terr_pz.resize(tu)
+	_terr_rx.resize(tu)
+	_terr_rz.resize(tu)
+	_terr_max_z.resize(tu)
+	_terr_tz_pow.resize(TERRAIN_SEGS_Z)
+	for j in range(TERRAIN_SEGS_Z):
+		var tz: float = float(j) / float(TERRAIN_SEGS_Z - 1)
+		_terr_tz_pow[j] = pow(tz, 1.85)
+	_terr_idxs.resize(TERRAIN_SEGS_U * (TERRAIN_SEGS_Z - 1) * 6)
+	var t_io: int = 0
+	for i in range(TERRAIN_SEGS_U):
+		for j in range(TERRAIN_SEGS_Z - 1):
+			var a: int = i * TERRAIN_SEGS_Z + j
+			var b: int = a + 1
+			var c: int = (i + 1) * TERRAIN_SEGS_Z + j
+			var d: int = c + 1
+			_terr_idxs[t_io] = a; _terr_idxs[t_io + 1] = c; _terr_idxs[t_io + 2] = b
+			_terr_idxs[t_io + 3] = b; _terr_idxs[t_io + 4] = c; _terr_idxs[t_io + 5] = d
+			t_io += 6
+	_terr_arrays.resize(Mesh.ARRAY_MAX)
+	_terr_arrays[Mesh.ARRAY_INDEX] = _terr_idxs
+
+
+func _terrain_height_params(w_bridge: float, canyon_w: float, ws: float, cliff_side: float, cliff_height: float, valley_depth: float, side: float, abs_z: float) -> float:
 	var tz: float = clampf((abs_z - 5.2) / (TERRAIN_HALF_W - 5.2), 0.0, 1.0)
-	var ws: float = float(s["world_s"])
 	var ridge: float = sin(ws * 0.038 + side * 1.4 + abs_z * 0.045) * 9.0 \
 		+ cos(ws * 0.085 - abs_z * 0.072) * 4.6 \
 		+ sin(ws * 0.017 + side * 2.1) * 12.0
@@ -1807,147 +2039,224 @@ func terrain_height_at(s: Dictionary, side: float, abs_z: float) -> float:
 		macro = lerpf(macro, _continent_macro_relief(_active_relief_to, ws, abs_z, side), _active_relief_k)
 
 	var chasm_h: float = -98.0 + ridge * 0.65 * tz + dist_mtn * 0.45
-	var sm: float = float(s["cliff_side"]) * side
+	var sm: float = cliff_side * side
 	var cliff_f: float = maxf(0.0, sm)
 	var val_f: float = maxf(0.0, -sm)
-	var cliff_h: float = pow(tz, 0.72) * float(s["cliff_height"]) * (0.65 + 0.55 * (0.5 + 0.5 * sin(ws * 0.029)))
-	var val_h: float = -pow(tz, 0.65) * float(s["valley_depth"])
+	var cliff_h: float = pow(tz, 0.72) * cliff_height * (0.65 + 0.55 * (0.5 + 0.5 * sin(ws * 0.029)))
+	var val_h: float = -pow(tz, 0.65) * valley_depth
 	var canyon_wall: float = canyon_w * pow(clampf((abs_z - 12.0) / 140.0, 0.0, 1.0), 0.58) * (78.0 + absf(ridge) * 1.2)
 	var normal_h: float = -1.05 + cliff_f * cliff_h + val_f * val_h + canyon_wall + pow(tz, 0.85) * ridge * 1.4 + dist_mtn + macro + (pow(tz, 1.25) * 16.0 if absf(sm) < 0.2 else 0.0)
 	var edge_drop: float = clampf((abs_z - 4.8) / 18.0, 0.0, 1.0)
 	return lerpf(normal_h, chasm_h, w_bridge * pow(edge_drop, 0.55))
 
 
-func _rebuild_ribbon_mesh(mesh: ArrayMesh, track: TrackSpline, mode: String) -> void:
-	mesh.clear_surfaces()
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var idxs := PackedInt32Array()
-
-	if mode == "ballast":
-		for i in range(RIBBON_SEGS + 1):
-			var u: float = lerpf(RIBBON_U_MIN, RIBBON_U_MAX, float(i) / float(RIBBON_SEGS))
-			var s: Dictionary = track.sample(u)
-			var w_brg: float = maxf(float(s["bridge_w"]), float(s["trestle_w"]))
-			var hw: float = lerpf(4.4, 3.6, w_brg)
-			var p: Vector3 = s["pos"]
-			var r: Vector3 = s["right"]
-			var up: Vector3 = s["up"]
-			verts.append(p - r * hw - up * 0.88)
-			verts.append(p + r * hw - up * 0.88)
-			norms.append(up)
-			norms.append(up)
-			if i < RIBBON_SEGS:
-				var a: int = i * 2
-				idxs.append(a); idxs.append(a + 2); idxs.append(a + 1)
-				idxs.append(a + 1); idxs.append(a + 2); idxs.append(a + 3)
-	else:
-		var is_rail: bool = (mode == "rails")
-		var zs: Array = [-1.62, 1.62] if is_rail else [-3.95, 3.95]
-		var hw: float = 0.14 if is_rail else 0.44
-		var v_off: int = 0
-		for zc in zs:
-			for i in range(RIBBON_SEGS + 1):
-				var u: float = lerpf(RIBBON_U_MIN, RIBBON_U_MAX, float(i) / float(RIBBON_SEGS))
-				var s: Dictionary = track.sample(u)
-				var w_brg: float = maxf(float(s["bridge_w"]), float(s["trestle_w"]))
-				var y_top: float = -0.60 if is_rail else lerpf(-0.92, -0.14, w_brg)
-				var y_bot: float = -0.84 if is_rail else lerpf(-1.28, -2.15, w_brg)
-				var p: Vector3 = s["pos"]
-				var r: Vector3 = s["right"]
-				var up: Vector3 = s["up"]
-				var zl: float = float(zc) - hw
-				var zr: float = float(zc) + hw
-				verts.append(p + r * zl + up * y_top)
-				verts.append(p + r * zr + up * y_top)
-				verts.append(p + r * zr + up * y_bot)
-				verts.append(p + r * zl + up * y_bot)
-				norms.append(up); norms.append(up); norms.append(r); norms.append(-r)
-				if i < RIBBON_SEGS:
-					var o: int = v_off + i * 4
-					var n: int = v_off + (i + 1) * 4
-					idxs.append(o + 0); idxs.append(n + 0); idxs.append(o + 1)
-					idxs.append(o + 1); idxs.append(n + 0); idxs.append(n + 1)
-					idxs.append(o + 1); idxs.append(n + 1); idxs.append(o + 2)
-					idxs.append(o + 2); idxs.append(n + 1); idxs.append(n + 2)
-					idxs.append(o + 3); idxs.append(n + 3); idxs.append(o + 0)
-					idxs.append(o + 0); idxs.append(n + 3); idxs.append(n + 0)
-			v_off += (RIBBON_SEGS + 1) * 4
-
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_INDEX] = idxs
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+func _terrain_height_ev(track: TrackSpline, side: float, abs_z: float) -> float:
+	return _terrain_height_params(
+		maxf(track.ev_bridge_w, track.ev_trestle_w),
+		track.ev_canyon_w, track.ev_world_s,
+		track.ev_cliff_side, track.ev_cliff_height, track.ev_valley_depth,
+		side, abs_z
+	)
 
 
-func _rebuild_terrain_side(mesh: ArrayMesh, track: TrackSpline, side: float) -> void:
-	mesh.clear_surfaces()
-	var verts := PackedVector3Array()
-	var cols := PackedColorArray()
-	var norms := PackedVector3Array()
-	var idxs := PackedInt32Array()
+func terrain_height_at(s: Dictionary, side: float, abs_z: float) -> float:
+	return _terrain_height_params(
+		maxf(float(s["bridge_w"]), float(s["trestle_w"])),
+		float(s.get("canyon_w", 0.0)), float(s["world_s"]),
+		float(s["cliff_side"]), float(s["cliff_height"]), float(s["valley_depth"]),
+		side, abs_z
+	)
 
+
+func _rebuild_all_ribbons(track: TrackSpline) -> void:
+	var rn: int = RIBBON_SEGS + 1
+	var inv_segs: float = 1.0 / float(RIBBON_SEGS)
+	var u_span: float = RIBBON_U_MAX - RIBBON_U_MIN
+	var cab_stride: int = rn * 2
+	var rg_stride: int = rn * 4
+
+	for i in range(rn):
+		var u: float = RIBBON_U_MIN + u_span * (float(i) * inv_segs)
+		track.eval_frame(u)
+		var p: Vector3 = track.ev_pos
+		var r: Vector3 = track.ev_right
+		var up: Vector3 = track.ev_up
+		var w_brg: float = maxf(track.ev_bridge_w, track.ev_trestle_w)
+		var ws: float = track.ev_world_s
+
+		# Ballast ribbon
+		var bi: int = i * 2
+		var hw_b: float = lerpf(4.4, 3.6, w_brg)
+		var p_bal: Vector3 = p - up * 0.88
+		_bal_verts[bi] = p_bal - r * hw_b
+		_bal_verts[bi + 1] = p_bal + r * hw_b
+		_bal_norms[bi] = up
+		_bal_norms[bi + 1] = up
+		var ws_b: float = ws * 0.11
+		_bal_uvs[bi] = Vector2(ws_b, 0.0)
+		_bal_uvs[bi + 1] = Vector2(ws_b, 1.0)
+
+		# Shared pass for all 4 catenary power lines
+		var tc: float = smoothstep(0.15, 0.45, track.ev_tunnel_w)
+		var sag: float = absf(cos((ws * PI) * (1.0 / 28.0)))
+		var uv_c: float = float(i) * 0.1
+		var c0y: float = lerpf(9.95, 9.52, tc)
+		var c1y: float = lerpf(10.28 + 0.58 * sag, 9.72, tc)
+		var c2y: float = lerpf(10.35 + 0.45 * sag, 9.65, tc)
+		var ci0: int = i * 2
+		var ci1: int = cab_stride + ci0
+		var ci2: int = cab_stride * 2 + ci0
+		var ci3: int = cab_stride * 3 + ci0
+		_cab_verts[ci0] = p + r * -0.036 + up * c0y
+		_cab_verts[ci0 + 1] = p + r * 0.036 + up * c0y
+		_cab_verts[ci1] = p + r * -0.042 + up * c1y
+		_cab_verts[ci1 + 1] = p + r * 0.042 + up * c1y
+		_cab_verts[ci2] = p + r * -4.298 + up * c2y
+		_cab_verts[ci2 + 1] = p + r * -4.202 + up * c2y
+		_cab_verts[ci3] = p + r * 4.202 + up * c2y
+		_cab_verts[ci3 + 1] = p + r * 4.298 + up * c2y
+		_cab_norms[ci0] = up; _cab_norms[ci0 + 1] = up
+		_cab_norms[ci1] = up; _cab_norms[ci1 + 1] = up
+		_cab_norms[ci2] = up; _cab_norms[ci2 + 1] = up
+		_cab_norms[ci3] = up; _cab_norms[ci3 + 1] = up
+		_cab_uvs[ci0] = Vector2(uv_c, 0.0); _cab_uvs[ci0 + 1] = Vector2(uv_c, 1.0)
+		_cab_uvs[ci1] = Vector2(uv_c, 0.0); _cab_uvs[ci1 + 1] = Vector2(uv_c, 1.0)
+		_cab_uvs[ci2] = Vector2(uv_c, 0.0); _cab_uvs[ci2 + 1] = Vector2(uv_c, 1.0)
+		_cab_uvs[ci3] = Vector2(uv_c, 0.0); _cab_uvs[ci3 + 1] = Vector2(uv_c, 1.0)
+
+		# Shared pass for left/right rails
+		var ws_r: float = ws * 0.25
+		var up_rt: Vector3 = up * -0.60
+		var up_rb: Vector3 = up * -0.84
+		var neg_r: Vector3 = -r
+		for s_i in range(2):
+			var zc_r: float = -1.62 if s_i == 0 else 1.62
+			var oi: int = s_i * rg_stride + i * 4
+			var rl: Vector3 = r * (zc_r - 0.14)
+			var rr: Vector3 = r * (zc_r + 0.14)
+			_rail_verts[oi] = p + rl + up_rt
+			_rail_verts[oi + 1] = p + rr + up_rt
+			_rail_verts[oi + 2] = p + rr + up_rb
+			_rail_verts[oi + 3] = p + rl + up_rb
+			_rail_norms[oi] = up; _rail_norms[oi + 1] = up; _rail_norms[oi + 2] = r; _rail_norms[oi + 3] = neg_r
+			_rail_uvs[oi] = Vector2(ws_r, 0.0); _rail_uvs[oi + 1] = Vector2(ws_r, 0.5)
+			_rail_uvs[oi + 2] = Vector2(ws_r, 1.0); _rail_uvs[oi + 3] = Vector2(ws_r, 0.5)
+
+		# Shared pass for left/right viaduct girders
+		var ws_g: float = ws * 0.08
+		var up_gt: Vector3 = up * lerpf(-0.92, -0.14, w_brg)
+		var up_gb: Vector3 = up * lerpf(-1.28, -2.15, w_brg)
+		for s_i in range(2):
+			var zc_g: float = -3.95 if s_i == 0 else 3.95
+			var oi: int = s_i * rg_stride + i * 4
+			var gl: Vector3 = r * (zc_g - 0.44)
+			var gr: Vector3 = r * (zc_g + 0.44)
+			_gird_verts[oi] = p + gl + up_gt
+			_gird_verts[oi + 1] = p + gr + up_gt
+			_gird_verts[oi + 2] = p + gr + up_gb
+			_gird_verts[oi + 3] = p + gl + up_gb
+			_gird_norms[oi] = up; _gird_norms[oi + 1] = up; _gird_norms[oi + 2] = r; _gird_norms[oi + 3] = neg_r
+			_gird_uvs[oi] = Vector2(ws_g, 0.0); _gird_uvs[oi + 1] = Vector2(ws_g, 0.5)
+			_gird_uvs[oi + 2] = Vector2(ws_g, 1.0); _gird_uvs[oi + 3] = Vector2(ws_g, 0.5)
+
+	_ballast_mesh.clear_surfaces()
+	_bal_arrays[Mesh.ARRAY_VERTEX] = _bal_verts
+	_bal_arrays[Mesh.ARRAY_NORMAL] = _bal_norms
+	_bal_arrays[Mesh.ARRAY_TEX_UV] = _bal_uvs
+	_ballast_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _bal_arrays)
+
+	_catenary_cables_mesh.clear_surfaces()
+	_cab_arrays[Mesh.ARRAY_VERTEX] = _cab_verts
+	_cab_arrays[Mesh.ARRAY_NORMAL] = _cab_norms
+	_cab_arrays[Mesh.ARRAY_TEX_UV] = _cab_uvs
+	_catenary_cables_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _cab_arrays)
+
+	_rails_mesh.clear_surfaces()
+	_rail_arrays[Mesh.ARRAY_VERTEX] = _rail_verts
+	_rail_arrays[Mesh.ARRAY_NORMAL] = _rail_norms
+	_rail_arrays[Mesh.ARRAY_TEX_UV] = _rail_uvs
+	_rails_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _rail_arrays)
+
+	_girders_mesh.clear_surfaces()
+	_gird_arrays[Mesh.ARRAY_VERTEX] = _gird_verts
+	_gird_arrays[Mesh.ARRAY_NORMAL] = _gird_norms
+	_gird_arrays[Mesh.ARRAY_TEX_UV] = _gird_uvs
+	_girders_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _gird_arrays)
+
+
+func _rebuild_terrain_side(mesh: ArrayMesh, verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedColorArray, track: TrackSpline, side: float) -> void:
 	var c_rock: Color = _ground_dark_color
 	var c_mid: Color = _ground_mid_color
 	var c_snow: Color = _ground_base_color.lerp(Color8(212, 224, 236), 0.55)
 	var c_ice := Color8(84, 134, 172)
+	var tu: int = TERRAIN_SEGS_U + 1
+	var inv_tu: float = 1.0 / float(TERRAIN_SEGS_U)
+	var u_span: float = RIBBON_U_MAX - RIBBON_U_MIN
 
-	for i in range(TERRAIN_SEGS_U + 1):
-		var u: float = lerpf(RIBBON_U_MIN, RIBBON_U_MAX, float(i) / float(TERRAIN_SEGS_U))
-		var s: Dictionary = track.sample(u)
-		var s_fwd: Dictionary = track.sample(minf(u + 4.0, RIBBON_U_MAX))
-		var s_a: Dictionary = track.sample(clampf(u - 40.0, RIBBON_U_MIN, RIBBON_U_MAX))
-		var s_b: Dictionary = track.sample(clampf(u + 40.0, RIBBON_U_MIN, RIBBON_U_MAX))
-		var avg_curv: float = (float(s["curvature"]) + float(s_a["curvature"]) + float(s_b["curvature"])) / 3.0
-		var concave_k: float = maxf(0.0, avg_curv * side)
-		var max_z: float = TERRAIN_HALF_W
-		if concave_k > 0.0004:
-			max_z = clampf(0.72 / concave_k, 58.0, TERRAIN_HALF_W)
-		var tang: Vector3 = s["tangent"]
+	# Pass 1: single TrackSpline sample & single height evaluation per vertex (3x fewer calls!)
+	for i in range(tu):
+		var u: float = RIBBON_U_MIN + u_span * (float(i) * inv_tu)
+		track.eval_frame(u)
+		var curv_mid: float = track.ev_curv
+		var tang: Vector3 = track.ev_tan
+		var p: Vector3 = track.ev_pos
+		var w_brg: float = maxf(track.ev_bridge_w, track.ev_trestle_w)
+		var cyn_w: float = track.ev_canyon_w
+		var ws: float = track.ev_world_s
+		var cs: float = track.ev_cliff_side
+		var ch: float = track.ev_cliff_height
+		var vd: float = track.ev_valley_depth
+
 		var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 		var rx: float = -tang.z / hlen
 		var rz: float = tang.x / hlen
-		var p: Vector3 = s["pos"]
+		_terr_px[i] = p.x; _terr_py[i] = p.y; _terr_pz[i] = p.z
+		_terr_rx[i] = rx; _terr_rz[i] = rz
+
+		var max_z: float = TERRAIN_HALF_W
+		var concave_k: float = maxf(0.0, curv_mid * side)
+		if concave_k > 0.0004:
+			max_z = clampf(0.72 / concave_k, 58.0, TERRAIN_HALF_W)
+		_terr_max_z[i] = max_z
+		var z_span: float = max_z - 5.2
+		var row_off: int = i * TERRAIN_SEGS_Z
 		for j in range(TERRAIN_SEGS_Z):
-			var tz: float = float(j) / float(TERRAIN_SEGS_Z - 1)
-			var abs_z: float = 5.2 + pow(tz, 1.85) * (max_z - 5.2)
-			var h: float = terrain_height_at(s, side, abs_z)
-			var h_u: float = terrain_height_at(s_fwd, side, abs_z)
-			var h_z: float = terrain_height_at(s, side, minf(abs_z + 4.0, max_z))
-			var du_vec: Vector3 = (s_fwd["pos"] as Vector3) - p
-			du_vec.y += (h_u - h)
-			var dz_vec := Vector3(rx * side * 4.0, h_z - h, rz * side * 4.0)
+			var abs_z: float = 5.2 + _terr_tz_pow[j] * z_span
+			var h: float = _terrain_height_params(w_brg, cyn_w, ws, cs, ch, vd, side, abs_z)
+			_terr_h_grid[row_off + j] = h
+			verts[row_off + j] = Vector3(p.x + rx * side * abs_z, p.y + h, p.z + rz * side * abs_z)
+
+	# Pass 2: normals & vertex colors derived directly from cached grid vertices
+	for i in range(tu):
+		var i_n: int = mini(TERRAIN_SEGS_U, i + 1)
+		var i_p: int = maxi(0, i - 1)
+		var row_off: int = i * TERRAIN_SEGS_Z
+		var row_n: int = i_n * TERRAIN_SEGS_Z
+		var row_p: int = i_p * TERRAIN_SEGS_Z
+		for j in range(TERRAIN_SEGS_Z):
+			var idx: int = row_off + j
+			var j_n: int = mini(TERRAIN_SEGS_Z - 1, j + 1)
+			var j_p: int = maxi(0, j - 1)
+			var du_vec: Vector3 = verts[row_n + j] - verts[row_p + j]
+			var dz_vec: Vector3 = verts[row_off + j_n] - verts[row_off + j_p]
 			var nrm: Vector3 = (dz_vec.cross(du_vec) if side > 0.0 else du_vec.cross(dz_vec)).normalized()
 			if nrm.y < 0.0:
 				nrm = -nrm
-			verts.append(Vector3(p.x + rx * side * abs_z, p.y + h, p.z + rz * side * abs_z))
-			norms.append(nrm)
+			norms[idx] = nrm
+			var h: float = _terr_h_grid[idx]
 			var slope: float = clampf(1.0 - nrm.y, 0.0, 1.0)
 			var col: Color = c_mid.lerp(c_snow, clampf((h + 6.0) / 36.0, 0.0, 1.0) * 0.72)
 			if slope > 0.14:
 				col = col.lerp(c_rock, clampf((slope - 0.14) / 0.34, 0.0, 1.0) * 0.88)
 			if h < -16.0:
 				col = col.lerp(c_ice, clampf((-h - 16.0) / 36.0, 0.0, 1.0) * 0.78)
-			cols.append(col)
+			cols[idx] = col
 
-	for i in range(TERRAIN_SEGS_U):
-		for j in range(TERRAIN_SEGS_Z - 1):
-			var a: int = i * TERRAIN_SEGS_Z + j
-			var b: int = a + 1
-			var c: int = (i + 1) * TERRAIN_SEGS_Z + j
-			var d: int = c + 1
-			idxs.append(a); idxs.append(c); idxs.append(b)
-			idxs.append(b); idxs.append(c); idxs.append(d)
-
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_COLOR] = cols
-	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_INDEX] = idxs
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.clear_surfaces()
+	_terr_arrays[Mesh.ARRAY_VERTEX] = verts
+	_terr_arrays[Mesh.ARRAY_COLOR] = cols
+	_terr_arrays[Mesh.ARRAY_NORMAL] = norms
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _terr_arrays)
 
 
 func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, zero_xf: Transform3D, hide_fn_mode: int, blend_k: float) -> void:
@@ -1966,13 +2275,16 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 			elif hide_fn_mode == 2 and float(sl["fade_seed"]) >= blend_k:
 				hide_slot = true
 			if hide_slot:
-				for part in parts:
-					(part["mm"] as MultiMesh).set_instance_transform(si, zero_xf)
+				if not bool(sl["hidden"]):
+					sl["hidden"] = true
+					for part in parts:
+						(part["mm"] as MultiMesh).set_instance_transform(si, zero_xf)
 				continue
+			sl["hidden"] = false
 			var wx: float = fposmod(float(sl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
 			var u: float = clampf(wx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0)
-			var s: Dictionary = track.sample(u)
-			var tang: Vector3 = s["tangent"]
+			track.eval_frame(u)
+			var tang: Vector3 = track.ev_tan
 			var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 			var rx: float = -tang.z / hlen
 			var rz: float = tang.x / hlen
@@ -1980,15 +2292,18 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 			var dz: float = float(sl["dist_z"])
 			var min_z: float = float(sl["min_safe_z"])
 			var wr: float = float(sl["world_r"])
-			var c_k: float = maxf(0.0, float(s["curvature"]) * side)
+			var c_k: float = maxf(0.0, track.ev_curv * side)
 			if c_k > 0.0004:
 				dz = maxf(min_z, minf(dz, 0.68 / c_k))
-			var probe: float = minf(wr * 0.7, 22.0)
-			var gy_mid: float = terrain_height_at(s, side, dz)
-			var gy_in: float = terrain_height_at(s, side, maxf(18.0, dz - probe))
-			var gy_out: float = terrain_height_at(s, side, dz + probe)
-			var gy: float = (s["pos"] as Vector3).y + minf(gy_mid, minf(gy_in, gy_out))
-			var pos := Vector3((s["pos"] as Vector3).x + rx * side * dz, gy + float(sl["min_y_off"]), (s["pos"] as Vector3).z + rz * side * dz)
+			var gy_mid: float = _terrain_height_ev(track, side, dz)
+			var gy_local: float = gy_mid
+			if dz < 280.0:
+				var probe: float = minf(wr * 0.7, 22.0)
+				gy_local = minf(gy_mid, minf(_terrain_height_ev(track, side, maxf(18.0, dz - probe)), _terrain_height_ev(track, side, dz + probe)))
+			else:
+				gy_local = minf(gy_mid, _terrain_height_ev(track, side, maxf(18.0, dz - 16.0)))
+			var gy: float = track.ev_pos.y + gy_local
+			var pos := Vector3(track.ev_pos.x + rx * side * dz, gy + float(sl["min_y_off"]), track.ev_pos.z + rz * side * dz)
 			var parent_xf := Transform3D(sl["rot_scaled_basis"] as Basis, pos)
 			for part in parts:
 				(part["mm"] as MultiMesh).set_instance_transform(si, parent_xf * (part["local_xf"] as Transform3D))
@@ -2004,27 +2319,30 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 			elif hide_fn_mode == 2 and float(rsl["fade_seed"]) >= blend_k:
 				hide_r = true
 			if hide_r:
-				r_mm.set_instance_transform(ri, zero_xf)
+				if not bool(rsl["hidden"]):
+					rsl["hidden"] = true
+					r_mm.set_instance_transform(ri, zero_xf)
 				continue
+			rsl["hidden"] = false
 			var rwx: float = fposmod(float(rsl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
 			var ru: float = clampf(rwx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0)
-			var rs: Dictionary = track.sample(ru)
-			var rtang: Vector3 = rs["tangent"]
+			track.eval_frame(ru)
+			var rtang: Vector3 = track.ev_tan
 			var rhlen: float = maxf(0.001, Vector2(rtang.x, rtang.z).length())
 			var rrx: float = -rtang.z / rhlen
 			var rrz: float = rtang.x / rhlen
 			var rside: float = float(rsl["side"])
 			var rdz: float = float(rsl["dist_z"])
 			var rmin_z: float = float(rsl["min_safe_z"])
-			var rck: float = maxf(0.0, float(rs["curvature"]) * rside)
+			var rck: float = maxf(0.0, track.ev_curv * rside)
 			if rck > 0.0004:
 				rdz = maxf(rmin_z, minf(rdz, 0.68 / rck))
-			var rgy: float = (rs["pos"] as Vector3).y + terrain_height_at(rs, rside, rdz)
-			var rpos := Vector3((rs["pos"] as Vector3).x + rrx * rside * rdz, rgy - 0.85, (rs["pos"] as Vector3).z + rrz * rside * rdz)
+			var rgy: float = track.ev_pos.y + _terrain_height_ev(track, rside, rdz)
+			var rpos := Vector3(track.ev_pos.x + rrx * rside * rdz, rgy - 0.85, track.ev_pos.z + rrz * rside * rdz)
 			r_mm.set_instance_transform(ri, Transform3D(rsl["basis"] as Basis, rpos))
 
 
-func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String, fog_color: Color) -> void:
+func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String, fog_color: Color, fog_density: float = 0.0020) -> void:
 	var blend: Dictionary = gs.get_biome_blend()
 	var bid: String = String(blend["id"])
 	var from_id: String = String(blend["from"])
@@ -2049,71 +2367,82 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	_mid_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.0010, 1.0))
 	_mid_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
 
-	_rebuild_ribbon_mesh(_ballast_mesh, track, "ballast")
-	_rebuild_ribbon_mesh(_rails_mesh, track, "rails")
-	_rebuild_ribbon_mesh(_girders_mesh, track, "girders")
-	_rebuild_terrain_side(_terrain_left_mesh, track, -1.0)
-	_rebuild_terrain_side(_terrain_right_mesh, track, 1.0)
+	if absf(track.scroll_s - _last_mesh_scroll_s) > 0.005 or from_id != _last_mesh_from or to_id != _last_mesh_to or absf(b_k - _last_mesh_k) > 0.005:
+		_last_mesh_scroll_s = track.scroll_s
+		_last_mesh_from = from_id
+		_last_mesh_to = to_id
+		_last_mesh_k = b_k
+		_rebuild_all_ribbons(track)
+		_rebuild_terrain_side(_terrain_left_mesh, _terr_l_verts, _terr_l_norms, _terr_l_cols, track, -1.0)
+		_rebuild_terrain_side(_terrain_right_mesh, _terr_r_verts, _terr_r_norms, _terr_r_cols, track, 1.0)
+	if _chasm_mat != null:
+		_chasm_mat.set_shader_parameter("u_scroll_s", track.scroll_s)
+		_chasm_mat.set_shader_parameter("u_time", t)
+		_chasm_mat.set_shader_parameter("u_fog_color", fog_color)
+		_chasm_mat.set_shader_parameter("u_fog_density", fog_density)
 
 	# MultiMesh sleepers
 	var sl_step: float = 4.4
 	var sl_off: float = fposmod(track.scroll_s, sl_step)
+	var sl_mm: MultiMesh = _sleepers_mm.multimesh
 	for i in range(SLEEPER_COUNT):
 		var u: float = -855.0 + float(i) * sl_step - sl_off
 		if u > 1535.0:
 			continue
-		var s: Dictionary = track.sample(u)
-		var xf := Transform3D(s["basis"], (s["pos"] as Vector3) - (s["up"] as Vector3) * 0.80)
-		_sleepers_mm.multimesh.set_instance_transform(i, xf)
+		track.eval_pose(u)
+		sl_mm.set_instance_transform(i, Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), track.ev_pos - track.ev_up * 0.80))
 
 	# MultiMesh viaduct piers
 	var pier_step: float = 32.0
 	var pier_off: float = fposmod(track.scroll_s, pier_step)
 	var zero_xf := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -200, 0))
+	var pi_mm: MultiMesh = _piers_mm.multimesh
 	for i in range(PIER_COUNT):
 		var u: float = -855.0 + float(i) * pier_step - pier_off
 		if u > 1535.0:
-			_piers_mm.multimesh.set_instance_transform(i, zero_xf)
+			pi_mm.set_instance_transform(i, zero_xf)
 			continue
-		var s: Dictionary = track.sample(u)
-		if maxf(float(s["bridge_w"]), float(s["trestle_w"])) > 0.22:
-			var p: Vector3 = s["pos"]
-			_piers_mm.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -float(s["yaw"])), Vector3(p.x, p.y - 56.0, p.z)))
+		track.eval_frame(u)
+		if maxf(track.ev_bridge_w, track.ev_trestle_w) > 0.22:
+			var p: Vector3 = track.ev_pos
+			pi_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -track.ev_yaw), Vector3(p.x, p.y - 56.0, p.z)))
 		else:
-			_piers_mm.multimesh.set_instance_transform(i, zero_xf)
+			pi_mm.set_instance_transform(i, zero_xf)
 
 	# Aged & storm-damaged composite catenary pylons
 	var cat_step: float = 28.0
 	var cat_off: float = fposmod(track.scroll_s, cat_step)
+	var cat_mm: MultiMesh = _catenary_mm.multimesh
 	for i in range(CATENARY_COUNT):
 		var u: float = -855.0 + float(i) * cat_step - cat_off
-		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.3 or u > 1535.0:
-			_catenary_mm.multimesh.set_instance_transform(i, zero_xf)
+		track.eval_frame(u)
+		if track.ev_tunnel_w > 0.3 or u > 1535.0:
+			cat_mm.set_instance_transform(i, zero_xf)
 		else:
-			var side: float = 1.0 if i % 2 == 0 else -1.0
+			var side: float = 1.0 if (i & 1) == 0 else -1.0
 			var cs: Dictionary = _catenary_seeds[i]
 			var snapped: bool = bool(cs["snapped"])
 			var lean: float = float(cs["lean"])
 			var y_scl: float = 0.56 if snapped else 1.0
-			var pos: Vector3 = (s["pos"] as Vector3) + (s["right"] as Vector3) * (side * 5.4) + (s["up"] as Vector3) * (4.8 * y_scl)
-			var c_yaw: float = -float(s["yaw"]) + (PI if side < 0.0 else 0.0)
+			var pos: Vector3 = track.ev_pos + track.ev_right * (side * 5.4) + track.ev_up * (4.8 * y_scl)
+			var c_yaw: float = -track.ev_yaw + (PI if side < 0.0 else 0.0)
 			var c_basis: Basis = Basis(Vector3.UP, c_yaw) * Basis.from_euler(Vector3(0.0, 0.0, lean)) * Basis.from_scale(Vector3(1.0, y_scl, 1.0))
-			_catenary_mm.multimesh.set_instance_transform(i, Transform3D(c_basis, pos))
+			cat_mm.set_instance_transform(i, Transform3D(c_basis, pos))
 
 	# Weathered & frost-heaved retaining walls
 	var w_step: float = 26.0
 	var w_off: float = fposmod(track.scroll_s, w_step)
+	var ret_mm: MultiMesh = _retaining_mm.multimesh
 	for i in range(RETAINING_COUNT):
 		var u: float = -850.0 + float(i) * w_step - w_off
-		var s: Dictionary = track.sample(u)
-		if maxf(float(s["bridge_w"]), float(s["trestle_w"])) > 0.32 or u > 1530.0:
-			_retaining_mm.multimesh.set_instance_transform(i, zero_xf)
+		track.eval_frame(u)
+		if maxf(track.ev_bridge_w, track.ev_trestle_w) > 0.32 or u > 1530.0:
+			ret_mm.set_instance_transform(i, zero_xf)
 		else:
-			var side: float = -1.0 if (float(s["cliff_side"]) < -0.15 or i % 2 == 0) else 1.0
-			var pos: Vector3 = (s["pos"] as Vector3) + (s["right"] as Vector3) * (side * 6.3) + (s["up"] as Vector3) * 1.3
-			var w_basis: Basis = Basis(Vector3.UP, -float(s["yaw"])) * Basis.from_euler(Vector3(0.0, 0.0, _retaining_seeds[i]))
-			_retaining_mm.multimesh.set_instance_transform(i, Transform3D(w_basis, pos))
+			var side: float = -1.0 if (track.ev_cliff_side < -0.15 or (i & 1) == 0) else 1.0
+			var pos: Vector3 = track.ev_pos + track.ev_right * (side * 6.3) + track.ev_up * 1.3
+			var w_basis: Basis = Basis(Vector3.UP, -track.ev_yaw) * Basis.from_euler(Vector3(0.0, 0.0, _retaining_seeds[i]))
+			ret_mm.set_instance_transform(i, Transform3D(w_basis, pos))
 
 	# Suspension bridge pylons (Colab-baked GLB)
 	var pylon_step: float = 135.0
@@ -2121,12 +2450,12 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	for i in range(_bridge_pylons.size()):
 		var slot: Node3D = _bridge_pylons[i]
 		var u: float = -820.0 + float(i) * pylon_step - pylon_off
-		var s: Dictionary = track.sample(u)
-		if float(s["bridge_w"]) > 0.30 and u > -855.0 and u < 1530.0:
+		track.eval_frame(u)
+		if track.ev_bridge_w > 0.30 and u > -855.0 and u < 1530.0:
 			slot.visible = true
-			var p: Vector3 = s["pos"]
+			var p: Vector3 = track.ev_pos
 			slot.position = Vector3(p.x, p.y - 1.0, p.z)
-			slot.rotation = Vector3(0.0, -float(s["yaw"]), 0.0)
+			slot.rotation = Vector3(0.0, -track.ev_yaw, 0.0)
 		else:
 			slot.visible = false
 
@@ -2136,10 +2465,10 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	for i in range(_tunnel_arches.size()):
 		var slot: Node3D = _tunnel_arches[i]
 		var u: float = -300.0 + float(i) * arch_step - arch_off
-		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.22 and u > -840.0 and u < 1520.0:
+		track.eval_frame(u)
+		if track.ev_tunnel_w > 0.22 and u > -840.0 and u < 1520.0:
 			slot.visible = true
-			slot.transform = Transform3D(s["basis"], (s["pos"] as Vector3) - (s["up"] as Vector3) * 0.8)
+			slot.transform = Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), track.ev_pos - track.ev_up * 0.8)
 		else:
 			slot.visible = false
 
@@ -2149,14 +2478,14 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	for i in range(_gantries.size()):
 		var g: Node3D = _gantries[i]
 		var u: float = -810.0 + float(i) * gan_step - gan_off
-		var s: Dictionary = track.sample(u)
-		if float(s["tunnel_w"]) > 0.25 or float(s["bridge_w"]) > 0.40 or u > 1520.0:
+		track.eval_frame(u)
+		if track.ev_tunnel_w > 0.25 or track.ev_bridge_w > 0.40 or u > 1520.0:
 			g.visible = false
 		else:
 			g.visible = true
 			var g_meta: Dictionary = _gantry_meta[i]
-			var g_basis: Basis = (s["basis"] as Basis) * Basis.from_euler(Vector3(float(g_meta["lean"]), 0.0, 0.0))
-			g.transform = Transform3D(g_basis, s["pos"])
+			var g_basis: Basis = Basis(track.ev_tan, track.ev_up, track.ev_right) * Basis.from_euler(Vector3(float(g_meta["lean"]), 0.0, 0.0))
+			g.transform = Transform3D(g_basis, track.ev_pos)
 			for linfo in g_meta["lamps"]:
 				if String(linfo["state"]) == "flicker":
 					var ph: float = float(linfo["phase"])
@@ -2180,20 +2509,21 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	if _valley_mist_mat != null:
 		_valley_mist_mat.albedo_color = fog_color.lightened(0.28)
 		_valley_mist_mat.albedo_color.a = 0.22
+	var vm_mm: MultiMesh = _valley_mist_mm.multimesh
 	for mi in range(_valley_mist_slots.size()):
 		var ms: Dictionary = _valley_mist_slots[mi]
 		var mwx: float = fposmod(float(ms["base_x"]) - scroll_m - t * float(ms["drift_spd"]) + 800.0, PROP_SPAN_X) - 800.0
 		var mu: float = clampf(mwx, RIBBON_U_MIN + 20.0, RIBBON_U_MAX - 20.0)
-		var mts: Dictionary = track.sample(mu)
-		var mtang: Vector3 = mts["tangent"]
+		track.eval_frame(mu)
+		var mtang: Vector3 = track.ev_tan
 		var mhlen: float = maxf(0.001, Vector2(mtang.x, mtang.z).length())
 		var mrx: float = -mtang.z / mhlen
 		var mrz: float = mtang.x / mhlen
 		var mside: float = float(ms["side"])
 		var mdz: float = float(ms["dist_z"])
-		var mgy: float = (mts["pos"] as Vector3).y + terrain_height_at(mts, mside, mdz) + float(ms["y_off"])
-		var mpos := Vector3((mts["pos"] as Vector3).x + mrx * mside * mdz, mgy, (mts["pos"] as Vector3).z + mrz * mside * mdz)
-		_valley_mist_mm.multimesh.set_instance_transform(mi, Transform3D(Basis.from_scale(Vector3.ONE * float(ms["scale"])), mpos))
+		var mgy: float = track.ev_pos.y + _terrain_height_ev(track, mside, mdz) + float(ms["y_off"])
+		var mpos := Vector3(track.ev_pos.x + mrx * mside * mdz, mgy, track.ev_pos.z + mrz * mside * mdz)
+		vm_mm.set_instance_transform(mi, Transform3D(Basis.from_scale(Vector3.ONE * float(ms["scale"])), mpos))
 
 	# Monumental frozen continent landmarks on sculpted promontories
 	var lm_u: float = clampf(1150.0 - float(blend["local_progress"]) * 1600.0, -450.0, 1180.0)
@@ -2202,15 +2532,15 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		var is_cur: bool = (cid == bid)
 		lm.visible = is_cur
 		if is_cur:
-			var s: Dictionary = track.sample(lm_u)
-			var tang: Vector3 = s["tangent"]
+			track.eval_frame(lm_u)
+			var tang: Vector3 = track.ev_tan
 			var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 			var rx: float = -tang.z / hlen
 			var rz: float = tang.x / hlen
 			var dist: float = maxf(absf(float(GameData.CONTINENTS[cid]["landmark_z"])) + 60.0, 145.0)
-			var gy: float = maxf(-28.0, (s["pos"] as Vector3).y + terrain_height_at(s, -1.0, dist))
-			lm.position = Vector3((s["pos"] as Vector3).x - rx * dist, gy - 3.0, (s["pos"] as Vector3).z - rz * dist)
-			lm.rotation = Vector3(0.0, -float(s["yaw"]), 0.0)
+			var gy: float = maxf(-28.0, track.ev_pos.y + _terrain_height_ev(track, -1.0, dist))
+			lm.position = Vector3(track.ev_pos.x - rx * dist, gy - 3.0, track.ev_pos.z - rz * dist)
+			lm.rotation = Vector3(0.0, -track.ev_yaw, 0.0)
 
 	# Window-visible exterior turbulence VFX (strictly outside CAR_HALF_W + 0.95)
 	var turb: float = gs.turb_intensity if gs.started else 0.0

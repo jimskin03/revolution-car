@@ -7,6 +7,7 @@ const U_MIN: float = -900.0
 const U_MAX: float = 1600.0
 const SAMPLE_COUNT: int = 626
 const DU: float = (U_MAX - U_MIN) / float(SAMPLE_COUNT - 1) # 4.0m
+const INV_DU: float = 1.0 / DU
 const U_REF: float = GameData.TRAIN_TOTAL_LEN * 0.5 # 90m
 
 const TRACK_SECTORS: Array = [
@@ -24,7 +25,55 @@ const TRACK_SECTORS: Array = [
 	{"id": "bore_tunnel", "icon": "O", "label": "Sub-Glacial Bore", "tagline": "Gentle descending rock-and-ice mountain bore tunnel", "start_s": 9900.0, "end_s": 10800.0, "jump_s": 10350.0},
 ]
 
-var samples: Array[Dictionary] = []
+# Typed parallel buffers eliminate per-frame Dictionary allocations across thousands of samples.
+var _pos := PackedVector3Array()
+var _tan := PackedVector3Array()
+var _right := PackedVector3Array()
+var _up := PackedVector3Array()
+var _yaw := PackedFloat32Array()
+var _pitch := PackedFloat32Array()
+var _bank := PackedFloat32Array()
+var _curv := PackedFloat32Array()
+var _bridge_w := PackedFloat32Array()
+var _trestle_w := PackedFloat32Array()
+var _tunnel_w := PackedFloat32Array()
+var _canyon_w := PackedFloat32Array()
+var _cliff_side := PackedFloat32Array()
+var _cliff_height := PackedFloat32Array()
+var _valley_depth := PackedFloat32Array()
+var _world_s := PackedFloat32Array()
+
+# Zero-allocation scratch output populated by eval_frame(u)
+var ev_pos: Vector3 = Vector3.ZERO
+var ev_tan: Vector3 = Vector3.RIGHT
+var ev_right: Vector3 = Vector3.BACK
+var ev_up: Vector3 = Vector3.UP
+var ev_yaw: float = 0.0
+var ev_pitch: float = 0.0
+var ev_bank: float = 0.0
+var ev_curv: float = 0.0
+var ev_bridge_w: float = 0.0
+var ev_trestle_w: float = 0.0
+var ev_tunnel_w: float = 0.0
+var ev_canyon_w: float = 0.0
+var ev_cliff_side: float = 0.0
+var ev_cliff_height: float = 0.0
+var ev_valley_depth: float = 0.0
+var ev_world_s: float = 0.0
+
+# Internal raw profile scratch populated by _eval_profile_raw()
+var _pf_curv: float = 0.0
+var _pf_grade: float = 0.0
+var _pf_bank: float = 0.0
+var _pf_bridge_w: float = 0.0
+var _pf_trestle_w: float = 0.0
+var _pf_tunnel_w: float = 0.0
+var _pf_canyon_w: float = 0.0
+var _pf_cliff_side: float = 0.0
+var _pf_cliff_height: float = 0.0
+var _pf_valley_depth: float = 0.0
+var _pf_sector_idx: int = 0
+
 var world_heading_rad: float = 0.0
 var scroll_s: float = 0.0
 var track_manual_offset: float = 250.0
@@ -35,16 +84,23 @@ var _prev_scroll_s: float = 0.0
 
 
 func _init() -> void:
-	_ref_idx = int(round((U_REF - U_MIN) / DU))
-	for i in range(SAMPLE_COUNT):
-		var u: float = U_MIN + float(i) * DU
-		samples.append({
-			"u": u, "pos": Vector3(u, 0, 0),
-			"tangent": Vector3.RIGHT, "right": Vector3.BACK, "up": Vector3.UP,
-			"basis": Basis.IDENTITY, "yaw": 0.0, "pitch": 0.0, "bank": 0.0,
-			"curvature": 0.0, "bridge_w": 0.0, "trestle_w": 0.0, "tunnel_w": 0.0, "canyon_w": 0.0,
-			"cliff_side": 0.0, "cliff_height": 0.0, "valley_depth": 0.0, "world_s": u,
-		})
+	_ref_idx = int(round((U_REF - U_MIN) * INV_DU))
+	_pos.resize(SAMPLE_COUNT)
+	_tan.resize(SAMPLE_COUNT)
+	_right.resize(SAMPLE_COUNT)
+	_up.resize(SAMPLE_COUNT)
+	_yaw.resize(SAMPLE_COUNT)
+	_pitch.resize(SAMPLE_COUNT)
+	_bank.resize(SAMPLE_COUNT)
+	_curv.resize(SAMPLE_COUNT)
+	_bridge_w.resize(SAMPLE_COUNT)
+	_trestle_w.resize(SAMPLE_COUNT)
+	_tunnel_w.resize(SAMPLE_COUNT)
+	_canyon_w.resize(SAMPLE_COUNT)
+	_cliff_side.resize(SAMPLE_COUNT)
+	_cliff_height.resize(SAMPLE_COUNT)
+	_valley_depth.resize(SAMPLE_COUNT)
+	_world_s.resize(SAMPLE_COUNT)
 	update(0.0)
 
 
@@ -61,7 +117,7 @@ func _sector_envelope(m: float, start_s: float, end_s: float, blend: float = 42.
 	var d: float = m - center
 	if d > TRACK_CYCLE_LEN * 0.5:
 		d -= TRACK_CYCLE_LEN
-	if d < -TRACK_CYCLE_LEN * 0.5:
+	elif d < -TRACK_CYCLE_LEN * 0.5:
 		d += TRACK_CYCLE_LEN
 	var ad: float = absf(d)
 	if ad >= half + blend:
@@ -71,7 +127,7 @@ func _sector_envelope(m: float, start_s: float, end_s: float, blend: float = 42.
 	return 1.0 - smoothstep(half - blend, half + blend, ad)
 
 
-func eval_profile(world_s: float) -> Dictionary:
+func _eval_profile_raw(world_s: float) -> void:
 	var m: float = _mod_cycle(world_s)
 	var b: float = 160.0
 	var w_str: float = _sector_envelope(m, 0.0, 900.0, b)
@@ -86,52 +142,56 @@ func eval_profile(world_s: float) -> Dictionary:
 	var w_hgc: float = _sector_envelope(m, 8100.0, 9000.0, b)
 	var w_sky: float = _sector_envelope(m, 9000.0, 9900.0, b)
 	var w_bor: float = _sector_envelope(m, 9900.0, 10800.0, b)
-	var total_w: float = maxf(0.00001, w_str + w_asc + w_brg + w_swp + w_dsc + w_trs + w_fst + w_sbn + w_cyn + w_hgc + w_sky + w_bor)
+	var inv_w: float = 1.0 / maxf(0.00001, w_str + w_asc + w_brg + w_swp + w_dsc + w_trs + w_fst + w_sbn + w_cyn + w_hgc + w_sky + w_bor)
 
-	var sbn_phase: float = clampf((m - 6300.0) / 900.0, 0.0, 1.0)
+	var sbn_phase: float = clampf((m - 6300.0) * (1.0 / 900.0), 0.0, 1.0)
 	var sbn_kappa: float = sin(sbn_phase * TAU) * 0.0014
 
-	var curvature: float = (
-		w_str * 0.0 + w_asc * 0.00035 + w_brg * 0.0 + w_swp * -0.0013 +
-		w_dsc * 0.0004 + w_trs * 0.0 + w_fst * 0.0 + w_sbn * sbn_kappa +
-		w_cyn * 0.0 + w_hgc * 0.0012 + w_sky * 0.0 + w_bor * -0.0007
-	) / total_w
+	_pf_curv = (
+		w_asc * 0.00035 + w_swp * -0.0013 +
+		w_dsc * 0.0004 + w_sbn * sbn_kappa +
+		w_hgc * 0.0012 + w_bor * -0.0007
+	) * inv_w
 
-	var grade: float = (
-		w_str * 0.0 + w_asc * 0.085 + w_brg * 0.0 + w_swp * -0.035 +
-		w_dsc * -0.095 + w_trs * -0.025 + w_fst * 0.0 + w_sbn * 0.020 +
-		w_cyn * 0.030 + w_hgc * 0.080 + w_sky * 0.0 + w_bor * -0.060
-	) / total_w
+	_pf_grade = (
+		w_asc * 0.085 + w_swp * -0.035 +
+		w_dsc * -0.095 + w_trs * -0.025 + w_sbn * 0.020 +
+		w_cyn * 0.030 + w_hgc * 0.080 + w_bor * -0.060
+	) * inv_w
 
-	var bank: float = clampf(curvature * 14.0, -0.055, 0.055)
-	var bridge_w: float = clampf((w_brg + w_fst * 0.95 + w_sky * 1.0) / total_w, 0.0, 1.0)
-	var trestle_w: float = clampf((w_trs + w_bor * 0.45) / total_w, 0.0, 1.0)
-	var bore_w: float = clampf(w_bor / total_w, 0.0, 1.0)
-	var tunnel_w: float = smoothstep(0.18, 0.55, maxf(trestle_w, bore_w))
-	var canyon_w: float = clampf(w_cyn / total_w, 0.0, 1.0)
-	var cliff_side: float = (
+	_pf_bank = clampf(_pf_curv * 14.0, -0.055, 0.055)
+	_pf_bridge_w = clampf((w_brg + w_fst * 0.95 + w_sky) * inv_w, 0.0, 1.0)
+	_pf_trestle_w = clampf((w_trs + w_bor * 0.45) * inv_w, 0.0, 1.0)
+	var bore_w: float = clampf(w_bor * inv_w, 0.0, 1.0)
+	_pf_tunnel_w = smoothstep(0.18, 0.55, maxf(_pf_trestle_w, bore_w))
+	_pf_canyon_w = clampf(w_cyn * inv_w, 0.0, 1.0)
+	_pf_cliff_side = (
 		w_asc * -1.0 + w_swp * -0.65 + w_dsc * -0.85 + w_sbn * -0.30 +
 		w_hgc * 1.0 + w_bor * -0.75
-	) / total_w
-	var cliff_height: float = (
+	) * inv_w
+	_pf_cliff_height = (
 		w_asc * 78.0 + w_swp * 52.0 + w_dsc * 82.0 + w_trs * 58.0 + w_sbn * 54.0 +
 		w_hgc * 94.0 + w_cyn * 92.0 + w_bor * 90.0
-	) / total_w
-	var valley_depth: float = (
+	) * inv_w
+	_pf_valley_depth = (
 		w_str * 18.0 + w_asc * 54.0 + w_brg * 95.0 + w_swp * 38.0 + w_dsc * 64.0 + w_trs * 74.0 +
 		w_fst * 78.0 + w_sbn * 36.0 + w_cyn * 10.0 + w_hgc * 52.0 + w_sky * 115.0 + w_bor * 42.0
-	) / total_w
-	var idx: int = mini(TRACK_SECTORS.size() - 1, int(floor(m / SECTOR_LEN)))
+	) * inv_w
+	_pf_sector_idx = mini(TRACK_SECTORS.size() - 1, int(floor(m / SECTOR_LEN)))
+
+
+func eval_profile(world_s: float) -> Dictionary:
+	_eval_profile_raw(world_s)
 	return {
-		"curvature": curvature, "grade": grade, "bank": bank,
-		"bridge_w": bridge_w, "trestle_w": trestle_w, "tunnel_w": tunnel_w, "canyon_w": canyon_w,
-		"cliff_side": cliff_side, "cliff_height": cliff_height, "valley_depth": valley_depth,
-		"sector_id": TRACK_SECTORS[idx]["id"],
+		"curvature": _pf_curv, "grade": _pf_grade, "bank": _pf_bank,
+		"bridge_w": _pf_bridge_w, "trestle_w": _pf_trestle_w, "tunnel_w": _pf_tunnel_w, "canyon_w": _pf_canyon_w,
+		"cliff_side": _pf_cliff_side, "cliff_height": _pf_cliff_height, "valley_depth": _pf_valley_depth,
+		"sector_id": TRACK_SECTORS[_pf_sector_idx]["id"],
 	}
 
 
-func _fill_frame(s: Dictionary, x: float, y: float, z: float, yaw: float, prof: Dictionary, world_s: float) -> void:
-	var pitch: float = atan(float(prof["grade"]))
+func _fill_frame_idx(idx: int, x: float, y: float, z: float, yaw: float, world_s: float) -> void:
+	var pitch: float = atan(_pf_grade)
 	var cp: float = cos(pitch)
 	var sp: float = sin(pitch)
 	var cy: float = cos(yaw)
@@ -141,43 +201,46 @@ func _fill_frame(s: Dictionary, x: float, y: float, z: float, yaw: float, prof: 
 	var right := Vector3(-sy, 0.0, cy).normalized()
 	var up := right.cross(tangent).normalized()
 
-	var roll_basis := Basis(tangent, float(prof["bank"]))
-	right = (roll_basis * right).normalized()
-	up = (roll_basis * up).normalized()
+	if absf(_pf_bank) > 0.0001:
+		var roll_basis := Basis(tangent, _pf_bank)
+		right = (roll_basis * right).normalized()
+		up = (roll_basis * up).normalized()
 
-	s["pos"] = Vector3(x, y, z)
-	s["tangent"] = tangent
-	s["right"] = right
-	s["up"] = up
-	s["basis"] = Basis(tangent, up, right)
-	s["yaw"] = yaw
-	s["pitch"] = pitch
-	s["bank"] = float(prof["bank"])
-	s["curvature"] = float(prof["curvature"])
-	s["bridge_w"] = float(prof["bridge_w"])
-	s["trestle_w"] = float(prof["trestle_w"])
-	s["tunnel_w"] = float(prof["tunnel_w"])
-	s["canyon_w"] = float(prof["canyon_w"])
-	s["cliff_side"] = float(prof["cliff_side"])
-	s["cliff_height"] = float(prof["cliff_height"])
-	s["valley_depth"] = float(prof["valley_depth"])
-	s["world_s"] = world_s
+	_pos[idx] = Vector3(x, y, z)
+	_tan[idx] = tangent
+	_right[idx] = right
+	_up[idx] = up
+	_yaw[idx] = yaw
+	_pitch[idx] = pitch
+	_bank[idx] = _pf_bank
+	_curv[idx] = _pf_curv
+	_bridge_w[idx] = _pf_bridge_w
+	_trestle_w[idx] = _pf_trestle_w
+	_tunnel_w[idx] = _pf_tunnel_w
+	_canyon_w[idx] = _pf_canyon_w
+	_cliff_side[idx] = _pf_cliff_side
+	_cliff_height[idx] = _pf_cliff_height
+	_valley_depth[idx] = _pf_valley_depth
+	_world_s[idx] = world_s
 
 
 func update(base_scroll_m: float) -> void:
 	var cur_s: float = base_scroll_m + track_manual_offset
+	if _has_prev and absf(cur_s - _prev_scroll_s) < 0.0005:
+		return
 	if _has_prev:
 		var ds: float = cur_s - _prev_scroll_s
 		if absf(ds) < 600.0:
-			var ref_prof: Dictionary = eval_profile(cur_s + U_REF)
-			world_heading_rad += float(ref_prof["curvature"]) * ds
+			_eval_profile_raw(cur_s + U_REF)
+			world_heading_rad += _pf_curv * ds
 	_has_prev = true
 	_prev_scroll_s = cur_s
 	scroll_s = cur_s
 	_last_ref_world_s = cur_s + U_REF
 
 	var ref_u: float = U_MIN + float(_ref_idx) * DU
-	_fill_frame(samples[_ref_idx], ref_u, 0.0, 0.0, 0.0, eval_profile(cur_s + ref_u), cur_s + ref_u)
+	_eval_profile_raw(cur_s + ref_u)
+	_fill_frame_idx(_ref_idx, ref_u, 0.0, 0.0, 0.0, cur_s + ref_u)
 
 	var x: float = ref_u
 	var y: float = 0.0
@@ -185,16 +248,17 @@ func update(base_scroll_m: float) -> void:
 	var yaw: float = 0.0
 	for i in range(_ref_idx + 1, SAMPLE_COUNT):
 		var u_mid: float = U_MIN + (float(i) - 0.5) * DU
-		var mid_p: Dictionary = eval_profile(cur_s + u_mid)
-		var mid_pitch: float = atan(float(mid_p["grade"]))
-		var mid_yaw: float = yaw + float(mid_p["curvature"]) * (DU * 0.5)
+		_eval_profile_raw(cur_s + u_mid)
+		var mid_pitch: float = atan(_pf_grade)
+		var mid_yaw: float = yaw + _pf_curv * (DU * 0.5)
 		var cp: float = cos(mid_pitch)
 		x += cp * cos(mid_yaw) * DU
 		y += sin(mid_pitch) * DU
 		z += cp * sin(mid_yaw) * DU
-		yaw += float(mid_p["curvature"]) * DU
+		yaw += _pf_curv * DU
 		var u: float = U_MIN + float(i) * DU
-		_fill_frame(samples[i], x, y, z, yaw, eval_profile(cur_s + u), cur_s + u)
+		_eval_profile_raw(cur_s + u)
+		_fill_frame_idx(i, x, y, z, yaw, cur_s + u)
 
 	x = ref_u
 	y = 0.0
@@ -202,64 +266,94 @@ func update(base_scroll_m: float) -> void:
 	yaw = 0.0
 	for i in range(_ref_idx - 1, -1, -1):
 		var u_mid: float = U_MIN + (float(i) + 0.5) * DU
-		var mid_p: Dictionary = eval_profile(cur_s + u_mid)
-		var mid_pitch: float = atan(float(mid_p["grade"]))
-		var mid_yaw: float = yaw - float(mid_p["curvature"]) * (DU * 0.5)
+		_eval_profile_raw(cur_s + u_mid)
+		var mid_pitch: float = atan(_pf_grade)
+		var mid_yaw: float = yaw - _pf_curv * (DU * 0.5)
 		var cp: float = cos(mid_pitch)
 		x -= cp * cos(mid_yaw) * DU
 		y -= sin(mid_pitch) * DU
 		z -= cp * sin(mid_yaw) * DU
-		yaw -= float(mid_p["curvature"]) * DU
+		yaw -= _pf_curv * DU
 		var u: float = U_MIN + float(i) * DU
-		_fill_frame(samples[i], x, y, z, yaw, eval_profile(cur_s + u), cur_s + u)
+		_eval_profile_raw(cur_s + u)
+		_fill_frame_idx(i, x, y, z, yaw, cur_s + u)
+
+
+# Zero-allocation frame sampler — writes into ev_* fields on self.
+func eval_frame(u: float) -> void:
+	var f: float = clampf((u - U_MIN) * INV_DU, 0.0, float(SAMPLE_COUNT) - 1.0001)
+	var i0: int = int(f)
+	var i1: int = i0 + 1
+	var t: float = f - float(i0)
+	ev_pos = _pos[i0].lerp(_pos[i1], t)
+	ev_tan = _tan[i0].lerp(_tan[i1], t).normalized()
+	ev_right = _right[i0].lerp(_right[i1], t).normalized()
+	ev_up = _up[i0].lerp(_up[i1], t).normalized()
+	ev_yaw = lerpf(_yaw[i0], _yaw[i1], t)
+	ev_pitch = lerpf(_pitch[i0], _pitch[i1], t)
+	ev_bank = lerpf(_bank[i0], _bank[i1], t)
+	ev_curv = lerpf(_curv[i0], _curv[i1], t)
+	ev_bridge_w = lerpf(_bridge_w[i0], _bridge_w[i1], t)
+	ev_trestle_w = lerpf(_trestle_w[i0], _trestle_w[i1], t)
+	ev_tunnel_w = lerpf(_tunnel_w[i0], _tunnel_w[i1], t)
+	ev_canyon_w = lerpf(_canyon_w[i0], _canyon_w[i1], t)
+	ev_cliff_side = lerpf(_cliff_side[i0], _cliff_side[i1], t)
+	ev_cliff_height = lerpf(_cliff_height[i0], _cliff_height[i1], t)
+	ev_valley_depth = lerpf(_valley_depth[i0], _valley_depth[i1], t)
+	ev_world_s = lerpf(_world_s[i0], _world_s[i1], t)
+
+
+# Ultra-fast position + axes sampler (skips terrain/structure floats).
+func eval_pose(u: float) -> void:
+	var f: float = clampf((u - U_MIN) * INV_DU, 0.0, float(SAMPLE_COUNT) - 1.0001)
+	var i0: int = int(f)
+	var i1: int = i0 + 1
+	var t: float = f - float(i0)
+	ev_pos = _pos[i0].lerp(_pos[i1], t)
+	ev_tan = _tan[i0].lerp(_tan[i1], t).normalized()
+	ev_right = _right[i0].lerp(_right[i1], t).normalized()
+	ev_up = _up[i0].lerp(_up[i1], t).normalized()
+	ev_yaw = lerpf(_yaw[i0], _yaw[i1], t)
+	ev_world_s = lerpf(_world_s[i0], _world_s[i1], t)
 
 
 func sample(u: float) -> Dictionary:
-	var f: float = clampf((u - U_MIN) / DU, 0.0, float(SAMPLE_COUNT) - 1.0001)
-	var i0: int = int(floor(f))
-	var i1: int = mini(SAMPLE_COUNT - 1, i0 + 1)
-	var t: float = f - float(i0)
-	var a: Dictionary = samples[i0]
-	var b: Dictionary = samples[i1]
-
-	var tang: Vector3 = (a["tangent"] as Vector3).lerp(b["tangent"] as Vector3, t).normalized()
-	var right: Vector3 = (a["right"] as Vector3).lerp(b["right"] as Vector3, t).normalized()
-	var up: Vector3 = (a["up"] as Vector3).lerp(b["up"] as Vector3, t).normalized()
+	eval_frame(u)
 	return {
 		"u": u,
-		"pos": (a["pos"] as Vector3).lerp(b["pos"] as Vector3, t),
-		"tangent": tang,
-		"right": right,
-		"up": up,
-		"basis": Basis(tang, up, right),
-		"yaw": lerpf(float(a["yaw"]), float(b["yaw"]), t),
-		"pitch": lerpf(float(a["pitch"]), float(b["pitch"]), t),
-		"bank": lerpf(float(a["bank"]), float(b["bank"]), t),
-		"curvature": lerpf(float(a["curvature"]), float(b["curvature"]), t),
-		"bridge_w": lerpf(float(a["bridge_w"]), float(b["bridge_w"]), t),
-		"trestle_w": lerpf(float(a["trestle_w"]), float(b["trestle_w"]), t),
-		"tunnel_w": lerpf(float(a["tunnel_w"]), float(b["tunnel_w"]), t),
-		"canyon_w": lerpf(float(a["canyon_w"]), float(b["canyon_w"]), t),
-		"cliff_side": lerpf(float(a["cliff_side"]), float(b["cliff_side"]), t),
-		"cliff_height": lerpf(float(a["cliff_height"]), float(b["cliff_height"]), t),
-		"valley_depth": lerpf(float(a["valley_depth"]), float(b["valley_depth"]), t),
-		"world_s": lerpf(float(a["world_s"]), float(b["world_s"]), t),
+		"pos": ev_pos,
+		"tangent": ev_tan,
+		"right": ev_right,
+		"up": ev_up,
+		"basis": Basis(ev_tan, ev_up, ev_right),
+		"yaw": ev_yaw,
+		"pitch": ev_pitch,
+		"bank": ev_bank,
+		"curvature": ev_curv,
+		"bridge_w": ev_bridge_w,
+		"trestle_w": ev_trestle_w,
+		"tunnel_w": ev_tunnel_w,
+		"canyon_w": ev_canyon_w,
+		"cliff_side": ev_cliff_side,
+		"cliff_height": ev_cliff_height,
+		"valley_depth": ev_valley_depth,
+		"world_s": ev_world_s,
 	}
 
 
 func local_to_world(lx: float, ly: float, lz: float) -> Vector3:
-	var s: Dictionary = sample(lx)
-	return (s["pos"] as Vector3) + (s["up"] as Vector3) * ly + (s["right"] as Vector3) * lz
+	eval_pose(lx)
+	return ev_pos + ev_up * ly + ev_right * lz
 
 
 func world_to_local_at(world_pos: Vector3, car_idx: int) -> Vector3:
 	var center_u: float = (float(car_idx) + 0.5) * GameData.CAR_LEN
-	var s: Dictionary = sample(center_u)
-	var delta: Vector3 = world_pos - (s["pos"] as Vector3)
+	eval_pose(center_u)
+	var delta: Vector3 = world_pos - ev_pos
 	return Vector3(
-		center_u + delta.dot(s["tangent"] as Vector3),
-		delta.dot(s["up"] as Vector3),
-		delta.dot(s["right"] as Vector3)
+		center_u + delta.dot(ev_tan),
+		delta.dot(ev_up),
+		delta.dot(ev_right)
 	)
 
 
@@ -276,19 +370,15 @@ func cycle_sector() -> Dictionary:
 
 
 func get_track_hud() -> Dictionary:
-	var p: Dictionary = eval_profile(_last_ref_world_s)
-	var info: Dictionary = TRACK_SECTORS[0]
-	for s in TRACK_SECTORS:
-		if s["id"] == p["sector_id"]:
-			info = s
-			break
+	_eval_profile_raw(_last_ref_world_s)
+	var info: Dictionary = TRACK_SECTORS[_pf_sector_idx]
 	return {
 		"id": info["id"],
 		"icon": info["icon"],
 		"label": info["label"],
 		"tagline": info["tagline"],
-		"grade_deg": int(round(rad_to_deg(atan(float(p["grade"]))))),
-		"curve_deg": int(round(rad_to_deg(float(p["curvature"]) * GameData.TRAIN_TOTAL_LEN))),
-		"is_bridge": float(p["bridge_w"]) > 0.35 or float(p["trestle_w"]) > 0.35,
-		"is_tunnel": float(p["tunnel_w"]) > 0.35,
+		"grade_deg": int(round(rad_to_deg(atan(_pf_grade)))),
+		"curve_deg": int(round(rad_to_deg(_pf_curv * GameData.TRAIN_TOTAL_LEN))),
+		"is_bridge": _pf_bridge_w > 0.35 or _pf_trestle_w > 0.35,
+		"is_tunnel": _pf_tunnel_w > 0.35,
 	}

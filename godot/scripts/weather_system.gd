@@ -1,20 +1,22 @@
 class_name MeridianWeatherSystem
 extends Node3D
 
-# Adapted from SummerEngine/template-3d-procedural-road-world/scripts/weather_system.gd
-# Snowpiercer sub-zero overcast sky, exponential depth fog, polar aurora ribbons,
-# avalanche-tunnel darkness plunge, and curve-safe multi-layer blizzard particles.
+# Snowpiercer polar sky shader (backlit storm clouds, 22-degree lunar halo, twinkling stars),
+# flowing emerald-cyan-violet aurora curtains, biome-reactive tri-point lighting with soft shadows,
+# exponential depth fog, tunnel darkness plunge, and soft crystalline snowflake blizzard.
 
 const FAR_SNOW_COUNT: int = 520
 const STREAK_COUNT: int = 420
 const BOGIE_SNOW_COUNT: int = 260
 
 var _env: Environment
-var _sky_mat: ProceduralSkyMaterial
+var _sky_shader_mat: ShaderMaterial
 var _sun: DirectionalLight3D
 var _sky_fill: DirectionalLight3D
+var _rim_light: DirectionalLight3D
 var _tunnel_dim: float = 0.0
 var _current_fog_color: Color = Color8(72, 92, 112)
+var _moon_base_dir: Vector3 = Vector3(0.596, 0.401, -0.697).normalized()
 
 var _aurora_group: Node3D
 var _aurora_mats: Array[ShaderMaterial] = []
@@ -39,19 +41,149 @@ func _ready() -> void:
 	if we != null:
 		_env = we.environment
 		if _env != null and _env.sky != null:
-			_sky_mat = _env.sky.sky_material as ProceduralSkyMaterial
+			_install_polar_sky_shader()
 	_sun = get_node_or_null("../Sun") as DirectionalLight3D
 	_sky_fill = get_node_or_null("../SkyFill") as DirectionalLight3D
+	_rim_light = get_node_or_null("../RimLight") as DirectionalLight3D
 
 	if _env != null:
 		_env.fog_enabled = true
 		_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		_env.fog_density = 0.0020
 		_env.fog_light_color = _current_fog_color
-		_env.fog_light_energy = 0.85
+		_env.fog_light_energy = 0.88
 
 	_build_aurora()
 	_build_blizzard()
+
+
+func _install_polar_sky_shader() -> void:
+	var sky_shader := Shader.new()
+	sky_shader.code = """
+shader_type sky;
+
+uniform vec3 u_top : source_color = vec3(0.05, 0.09, 0.14);
+uniform vec3 u_mid : source_color = vec3(0.17, 0.24, 0.31);
+uniform vec3 u_horizon : source_color = vec3(0.42, 0.50, 0.58);
+uniform vec3 u_moon_dir = vec3(0.596, 0.401, -0.697);
+uniform float u_cloud_cover = 0.72;
+uniform float u_aurora = 0.12;
+uniform float u_star_vis = 0.65;
+uniform float u_time = 0.0;
+
+float hash21(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+		u.y
+	);
+}
+
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 4; i++) {
+		v += a * vnoise(p);
+		p *= 2.05;
+		a *= 0.5;
+	}
+	return v;
+}
+
+float fbm3(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 3; i++) {
+		v += a * vnoise(p);
+		p *= 2.05;
+		a *= 0.5;
+	}
+	return v;
+}
+
+void sky() {
+	vec3 dir = normalize(EYEDIR);
+	float h = clamp(dir.y, -0.25, 1.0);
+	float hc = max(0.0, h);
+	vec3 col = hc < 0.28
+		? mix(u_horizon, u_mid, hc / 0.28)
+		: mix(u_mid, u_top, (hc - 0.28) / 0.72);
+	if (h < 0.0) {
+		col = mix(u_horizon * 0.78, u_top * 0.42, clamp(-h / 0.35, 0.0, 1.0));
+	}
+
+	// Procedural twinkling stars with spectral tints (ice-blue, white, faint warm gold)
+	if (hc > 0.05 && u_star_vis > 0.02) {
+		vec2 suv = vec2(atan(dir.z, dir.x) * 28.0, hc * 56.0);
+		vec2 cell = floor(suv);
+		vec2 f = fract(suv) - vec2(0.5);
+		float s_rnd = hash21(cell);
+		if (s_rnd > 0.942) {
+			vec2 off = (vec2(hash21(cell + 3.1), hash21(cell + 7.7)) - 0.5) * 0.52;
+			float d = length(f - off);
+			float freq = 1.6 + hash21(cell + 13.3) * 3.2;
+			float ph = hash21(cell + 19.7) * 6.28318;
+			float tw = 0.52 + 0.32 * sin(u_time * freq + ph) + 0.16 * sin(u_time * freq * 2.1 + ph);
+			float spot = smoothstep(0.11, 0.0, d);
+			float tint = hash21(cell + 29.1);
+			vec3 s_col = tint < 0.35 ? vec3(0.76, 0.89, 1.0) : (tint < 0.82 ? vec3(0.96, 0.98, 1.0) : vec3(1.0, 0.92, 0.78));
+			col += s_col * spot * tw * u_star_vis * smoothstep(0.05, 0.22, hc) * 1.15;
+		}
+	}
+
+	// Multi-layer scrolling backlit storm clouds
+	vec2 uv1 = vec2(atan(dir.z, dir.x) * 1.6 + u_time * 0.012, hc * 5.2 - u_time * 0.004);
+	vec2 uv2 = vec2(atan(dir.z, dir.x) * 2.9 - u_time * 0.008, hc * 7.8 + u_time * 0.003);
+	float c1 = fbm(uv1 * 1.85);
+	float c2 = fbm3(uv2 * 2.5 + vec2(2.4, -u_time * 0.007));
+	float cloud = smoothstep(0.56 - u_cloud_cover * 0.30, 0.84, c1 * 0.62 + c2 * 0.38);
+	float cloud_band = smoothstep(0.0, 0.12, hc) * (1.0 - smoothstep(0.78, 1.0, hc));
+
+	vec3 mdir = normalize(u_moon_dir);
+	float cos_t = clamp(dot(dir, mdir), -1.0, 1.0);
+	float fwd = pow(max(0.0, cos_t), 6.0);
+	float tight = pow(max(0.0, cos_t), 24.0);
+	float c_edge = cloud * (1.0 - cloud * 0.65);
+	vec3 dark_cloud = u_top * 0.72;
+	vec3 cloud_col = mix(dark_cloud, u_horizon * 0.84, 0.42 - hc * 0.22);
+	col = mix(col, cloud_col, cloud * cloud_band * 0.76);
+	col += vec3(0.84, 0.92, 1.0) * c_edge * (0.28 * fwd + 0.68 * tight) * cloud_band;
+
+	// Polar moon disc + corona + 22-degree ice-crystal halo + parselene moon-dog brightening
+	float ang_deg = degrees(acos(cos_t));
+	float halo_vis = smoothstep(-0.02, 0.10, hc) * mix(1.0, 0.30, clamp((u_cloud_cover - 0.75) * 3.0, 0.0, 1.0));
+	float moon_disc = smoothstep(2.2, 1.45, ang_deg) * 1.65;
+	float corona = exp(-ang_deg * 0.26) * 0.42;
+	float ring22 = exp(-pow((ang_deg - 22.0) / 1.55, 2.0));
+	float warm_in = exp(-pow((ang_deg - 21.1) / 0.85, 2.0));
+	float cyan_out = exp(-pow((ang_deg - 22.9) / 0.95, 2.0));
+	vec3 halo_col = vec3(0.76, 0.88, 1.0) * ring22 * 0.30
+		+ vec3(1.0, 0.82, 0.62) * warm_in * 0.11
+		+ vec3(0.56, 0.86, 1.0) * cyan_out * 0.12;
+	float alt_match = exp(-pow((dir.y - mdir.y) * 9.0, 2.0));
+	float moon_dog = exp(-pow((ang_deg - 22.0) / 2.2, 2.0)) * alt_match * 0.24;
+	col += (vec3(0.92, 0.96, 1.0) * (moon_disc + corona) + halo_col + vec3(0.92, 0.96, 1.0) * moon_dog) * halo_vis;
+
+	// Eerie polar aurora sky glow band when active
+	float aur_band = smoothstep(0.08, 0.36, hc) * (1.0 - smoothstep(0.45, 0.78, hc));
+	col += vec3(0.12, 0.68, 0.56) * aur_band * u_aurora * (0.28 * (0.5 + 0.5 * c1));
+
+	// Horizon mist blend
+	col = mix(col, u_horizon, exp(-abs(h) * 11.0) * 0.52);
+
+	COLOR = max(col, vec3(0.0));
+}
+"""
+	_sky_shader_mat = ShaderMaterial.new()
+	_sky_shader_mat.shader = sky_shader
+	_env.sky.sky_material = _sky_shader_mat
 
 
 func _build_aurora() -> void:
@@ -65,49 +197,54 @@ func _build_aurora() -> void:
 shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
 
-uniform vec3 u_color_a : source_color = vec3(0.14, 0.88, 0.62);
-uniform vec3 u_color_b : source_color = vec3(0.20, 0.56, 0.86);
+uniform vec3 u_color_low : source_color = vec3(0.15, 0.94, 0.66);
+uniform vec3 u_color_mid : source_color = vec3(0.14, 0.78, 0.76);
+uniform vec3 u_color_high : source_color = vec3(0.36, 0.32, 0.78);
 uniform float u_time = 0.0;
 uniform float u_strength = 0.35;
 uniform float u_phase = 0.0;
 
 void vertex() {
-	float sway = sin(UV.x * 7.5 + u_time * 0.45 + u_phase) * 14.0 + cos(UV.x * 13.0 - u_time * 0.30 + u_phase) * 6.0;
+	float sway = sin(UV.x * 7.5 + u_time * 0.52 + u_phase) * 18.0 + cos(UV.x * 13.0 - u_time * 0.34 + u_phase * 1.4) * 8.5;
 	VERTEX.z += sway * (0.25 + UV.y * 0.75);
 }
 
 void fragment() {
 	float edge_x = smoothstep(0.0, 0.16, UV.x) * (1.0 - smoothstep(0.84, 1.0, UV.x));
-	float edge_y = smoothstep(0.0, 0.24, UV.y) * (1.0 - smoothstep(0.42, 1.0, UV.y));
-	float curtain = 0.5 + 0.5 * sin(UV.x * 22.0 + u_time * 0.75 + u_phase + sin(UV.x * 6.0 - u_time * 0.35) * 2.1);
-	float ray = pow(0.5 + 0.5 * sin(UV.x * 64.0 - u_time * 1.1 + u_phase * 2.3), 2.2);
-	float alpha = edge_x * edge_y * (0.45 + 0.55 * curtain) * (0.55 + 0.45 * ray) * u_strength;
-	ALBEDO = mix(u_color_a, u_color_b, clamp(UV.y * 1.25, 0.0, 1.0));
-	ALPHA = clamp(alpha, 0.0, 0.72);
+	float edge_y = smoothstep(0.0, 0.18, UV.y) * (1.0 - smoothstep(0.55, 1.0, UV.y));
+	float curtain = 0.5 + 0.5 * sin(UV.x * 20.0 + u_time * 0.68 + u_phase + sin(UV.x * 6.0 - u_time * 0.32) * 2.1);
+	float ray = pow(0.5 + 0.5 * sin(UV.x * 68.0 - u_time * 1.15 + u_phase * 2.7), 2.0);
+	float alpha = edge_x * edge_y * (0.38 + 0.62 * curtain) * (0.42 + 0.58 * ray) * u_strength;
+	vec3 col = UV.y < 0.45
+		? mix(u_color_low, u_color_mid, UV.y / 0.45)
+		: mix(u_color_mid, u_color_high, (UV.y - 0.45) / 0.55);
+	ALBEDO = col;
+	ALPHA = clamp(alpha, 0.0, 0.74);
 }
 """
 	var palettes: Array = [
-		[Color8(36, 224, 162), Color8(48, 152, 214)],
-		[Color8(28, 186, 154), Color8(72, 134, 218)],
-		[Color8(68, 214, 188), Color8(40, 128, 198)],
+		[Color8(38, 240, 170), Color8(34, 200, 194), Color8(92, 82, 200)],
+		[Color8(24, 224, 158), Color8(48, 180, 216), Color8(72, 98, 208)],
+		[Color8(58, 232, 182), Color8(34, 188, 206), Color8(88, 86, 198)],
 	]
 	for i in range(3):
 		var qm := PlaneMesh.new()
-		qm.size = Vector2(1800.0, 360.0)
+		qm.size = Vector2(2000.0, 420.0)
 		qm.orientation = PlaneMesh.FACE_Z
-		qm.subdivide_width = 28
-		qm.subdivide_depth = 2
+		qm.subdivide_width = 40
+		qm.subdivide_depth = 3
 		var mat := ShaderMaterial.new()
 		mat.shader = aurora_shader
-		mat.set_shader_parameter("u_color_a", palettes[i][0])
-		mat.set_shader_parameter("u_color_b", palettes[i][1])
+		mat.set_shader_parameter("u_color_low", palettes[i][0])
+		mat.set_shader_parameter("u_color_mid", palettes[i][1])
+		mat.set_shader_parameter("u_color_high", palettes[i][2])
 		mat.set_shader_parameter("u_phase", float(i) * 2.1)
 		mat.set_shader_parameter("u_strength", 0.35)
 		var mi := MeshInstance3D.new()
 		mi.mesh = qm
 		mi.material_override = mat
-		mi.position = Vector3((i - 1) * 320.0, 320.0 + i * 52.0, -980.0 - i * 160.0)
-		mi.rotation.y = (i - 1) * 0.22
+		mi.position = Vector3((i - 1) * 340.0, 340.0 + i * 56.0, -980.0 - i * 165.0)
+		mi.rotation.y = (i - 1) * 0.24
 		mi.extra_cull_margin = 2000.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_aurora_group.add_child(mi)
@@ -118,22 +255,27 @@ void fragment() {
 func _build_blizzard() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4219
+	var flake_tex: ImageTexture = MeridianProceduralTextures.get_snowflake_texture()
 
-	# Layer 1: Fine distant snow veil
+	# Layer 1: Soft crystalline snowflakes (billboarded quads)
 	var fm := MultiMesh.new()
 	fm.transform_format = MultiMesh.TRANSFORM_3D
 	fm.instance_count = FAR_SNOW_COUNT
-	var f_quad := BoxMesh.new()
-	f_quad.size = Vector3(0.18, 0.18, 0.18)
+	var f_quad := QuadMesh.new()
+	f_quad.size = Vector2(0.42, 0.42)
 	fm.mesh = f_quad
 	_far_snow_mat = StandardMaterial3D.new()
-	_far_snow_mat.albedo_color = Color(0.86, 0.92, 0.96, 0.62)
+	_far_snow_mat.albedo_texture = flake_tex
+	_far_snow_mat.albedo_color = Color(0.90, 0.95, 1.0, 0.72)
 	_far_snow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_far_snow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_far_snow_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_far_snow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_far_snow_mm = MultiMeshInstance3D.new()
 	_far_snow_mm.multimesh = fm
 	_far_snow_mm.material_override = _far_snow_mat
 	_far_snow_mm.extra_cull_margin = 400.0
+	_far_snow_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_far_snow_mm)
 	for _i in range(FAR_SNOW_COUNT):
 		_far_snow_pos.append(Vector3(rng.randf_range(-20.0, 200.0), rng.randf_range(-4.0, 32.0), rng.randf_range(-56.0, 56.0)))
@@ -153,26 +295,31 @@ func _build_blizzard() -> void:
 	_streak_mm.multimesh = sm
 	_streak_mm.material_override = _streak_mat
 	_streak_mm.extra_cull_margin = 400.0
+	_streak_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_streak_mm)
 	for _i in range(STREAK_COUNT):
 		_streak_pos.append(Vector3(rng.randf_range(-10.0, 195.0), rng.randf_range(-1.0, 24.0), rng.randf_range(-44.0, 44.0)))
 		_streak_spd.append(rng.randf_range(0.75, 1.35))
 
-	# Layer 3: Low swirling undercarriage & bogie spindrift
+	# Layer 3: Soft billowing undercarriage & bogie snowflake spray
 	var bm := MultiMesh.new()
 	bm.transform_format = MultiMesh.TRANSFORM_3D
 	bm.instance_count = BOGIE_SNOW_COUNT
-	var b_box := BoxMesh.new()
-	b_box.size = Vector3(0.45, 0.35, 0.45)
-	bm.mesh = b_box
+	var b_quad := QuadMesh.new()
+	b_quad.size = Vector2(0.78, 0.78)
+	bm.mesh = b_quad
 	_bogie_mat = StandardMaterial3D.new()
-	_bogie_mat.albedo_color = Color(0.90, 0.94, 0.97, 0.40)
+	_bogie_mat.albedo_texture = flake_tex
+	_bogie_mat.albedo_color = Color(0.92, 0.96, 1.0, 0.48)
 	_bogie_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_bogie_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_bogie_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_bogie_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_bogie_mm = MultiMeshInstance3D.new()
 	_bogie_mm.multimesh = bm
 	_bogie_mm.material_override = _bogie_mat
 	_bogie_mm.extra_cull_margin = 400.0
+	_bogie_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_bogie_mm)
 	for _i in range(BOGIE_SNOW_COUNT):
 		_bogie_seeds.append(Vector3(rng.randf(), rng.randf(), rng.randf()))
@@ -180,6 +327,10 @@ func _build_blizzard() -> void:
 
 func get_fog_color() -> Color:
 	return _current_fog_color
+
+
+func get_fog_density() -> float:
+	return _env.fog_density if _env != null else 0.0020
 
 
 func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_pos: Vector3, cam_mode: String) -> void:
@@ -206,8 +357,8 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 			hor_c = hor_c.lerp(Color8(56, 156, 148), 0.36)
 
 	var sample_u: float = gs.player_x if gs.started else GameData.TRAIN_TOTAL_LEN * 0.5
-	var t_sample: Dictionary = track.sample(clampf(sample_u, 0.0, GameData.TRAIN_TOTAL_LEN))
-	var tw: float = float(t_sample["tunnel_w"])
+	track.eval_frame(clampf(sample_u, 0.0, GameData.TRAIN_TOTAL_LEN))
+	var tw: float = track.ev_tunnel_w
 	var target_dim: float = clampf((tw - 0.15) / 0.55, 0.0, 1.0) if tw > 0.2 else 0.0
 	_tunnel_dim += (target_dim - _tunnel_dim) * minf(1.0, dt * 3.5)
 	var light_scale: float = 1.0 - _tunnel_dim * 0.84
@@ -226,56 +377,78 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		var target_dens: float = minf(0.0034 if cam_mode == "fulltrain" else 0.0068, base_dens * fog_scale + _tunnel_dim * 0.0024)
 		_env.fog_density += (target_dens - _env.fog_density) * minf(1.0, dt * 2.2)
 		_env.ambient_light_color = haze_c.lightened(0.14)
-		_env.ambient_light_energy = 0.62 * light_scale
-	if _sky_mat != null:
-		_sky_mat.sky_top_color = top_c
-		_sky_mat.sky_horizon_color = hor_c
-		_sky_mat.ground_horizon_color = haze_c.darkened(0.18)
-		_sky_mat.ground_bottom_color = top_c.darkened(0.35)
+		_env.ambient_light_energy = 0.58 * light_scale
+
+	var aur_str: float = clampf(maxf(float(blend["aurora_base"]), 0.95 if gs.weather_id == "aurora_storm" else (0.25 if gs.weather_id == "clear" else 0.08)), 0.0, 1.0)
+	var cloud_cov: float = 0.94 if gs.weather_id == "whiteout" else (0.80 if gs.weather_id in ["icestorm", "snow"] else (0.44 if gs.weather_id == "clear" else 0.68))
+	var star_vis: float = 0.10 if gs.weather_id == "whiteout" else (0.95 if gs.weather_id == "clear" else (0.84 if gs.weather_id == "aurora_storm" else 0.52))
+	if _sky_shader_mat != null:
+		var moon_rot := Basis(Vector3.UP, -track.world_heading_rad) * _moon_base_dir
+		_sky_shader_mat.set_shader_parameter("u_top", top_c)
+		_sky_shader_mat.set_shader_parameter("u_mid", mid_c)
+		_sky_shader_mat.set_shader_parameter("u_horizon", hor_c)
+		_sky_shader_mat.set_shader_parameter("u_moon_dir", moon_rot.normalized())
+		_sky_shader_mat.set_shader_parameter("u_cloud_cover", cloud_cov)
+		_sky_shader_mat.set_shader_parameter("u_aurora", aur_str)
+		_sky_shader_mat.set_shader_parameter("u_star_vis", star_vis)
+		_sky_shader_mat.set_shader_parameter("u_time", t)
+
+	# Biome-reactive tri-point lighting (Key Sun + SkyFill + RimLight)
+	var c_from: String = String(blend["from"])
+	var c_to: String = String(blend["to"])
+	var c_k: float = float(blend["k"])
+	var sun_map: Dictionary = {
+		"europe": Color(0.80, 0.88, 0.96),
+		"asia": Color(0.78, 0.86, 0.94),
+		"africa": Color(0.90, 0.85, 0.76),
+		"north_america": Color(0.76, 0.86, 0.96),
+		"south_america": Color(0.82, 0.89, 0.91),
+		"oceania": Color(0.88, 0.83, 0.76),
+		"antarctica": Color(0.66, 0.92, 0.90),
+	}
+	var fill_map: Dictionary = {
+		"europe": Color(0.46, 0.58, 0.72),
+		"asia": Color(0.44, 0.54, 0.66),
+		"africa": Color(0.58, 0.56, 0.52),
+		"north_america": Color(0.42, 0.56, 0.70),
+		"south_america": Color(0.44, 0.58, 0.64),
+		"oceania": Color(0.56, 0.54, 0.56),
+		"antarctica": Color(0.32, 0.68, 0.68),
+	}
+	var rim_map: Dictionary = {
+		"europe": Color(0.56, 0.72, 0.90),
+		"asia": Color(0.52, 0.68, 0.84),
+		"africa": Color(0.76, 0.66, 0.54),
+		"north_america": Color(0.54, 0.74, 0.92),
+		"south_america": Color(0.52, 0.76, 0.80),
+		"oceania": Color(0.74, 0.64, 0.56),
+		"antarctica": Color(0.36, 0.88, 0.82),
+	}
 	if _sun != null:
-		_sun.light_energy = 0.95 * light_scale
-		var sun_tint := Color(0.78, 0.88, 0.96)
-		var fill_tint := Color(0.46, 0.59, 0.72)
-		var c_from: String = String(blend["from"])
-		var c_to: String = String(blend["to"])
-		var c_k: float = float(blend["k"])
-		var sun_map: Dictionary = {
-			"europe": Color(0.78, 0.86, 0.95),
-			"asia": Color(0.76, 0.84, 0.92),
-			"africa": Color(0.88, 0.84, 0.76),
-			"north_america": Color(0.74, 0.85, 0.95),
-			"south_america": Color(0.80, 0.88, 0.90),
-			"oceania": Color(0.86, 0.82, 0.76),
-			"antarctica": Color(0.62, 0.90, 0.88),
-		}
-		var fill_map: Dictionary = {
-			"europe": Color(0.46, 0.58, 0.72),
-			"asia": Color(0.44, 0.54, 0.66),
-			"africa": Color(0.58, 0.56, 0.52),
-			"north_america": Color(0.42, 0.56, 0.70),
-			"south_america": Color(0.44, 0.58, 0.64),
-			"oceania": Color(0.56, 0.54, 0.56),
-			"antarctica": Color(0.32, 0.68, 0.68),
-		}
-		sun_tint = (sun_map.get(c_from, sun_tint) as Color).lerp(sun_map.get(c_to, sun_tint) as Color, c_k)
-		fill_tint = (fill_map.get(c_from, fill_tint) as Color).lerp(fill_map.get(c_to, fill_tint) as Color, c_k)
+		var sun_tint: Color = (sun_map.get(c_from, Color(0.82, 0.90, 0.98)) as Color).lerp(sun_map.get(c_to, Color(0.82, 0.90, 0.98)) as Color, c_k)
+		var sun_energy: float = 1.48 if gs.weather_id == "clear" else (0.92 if gs.weather_id == "whiteout" else 1.24)
 		_sun.light_color = sun_tint
-		if _sky_fill != null:
-			_sky_fill.light_color = fill_tint
-			_sky_fill.light_energy = 0.62 * light_scale
-	elif _sky_fill != null:
-		_sky_fill.light_energy = 0.62 * light_scale
+		_sun.light_energy = sun_energy * light_scale
+	if _sky_fill != null:
+		var fill_tint: Color = (fill_map.get(c_from, Color(0.46, 0.59, 0.72)) as Color).lerp(fill_map.get(c_to, Color(0.46, 0.59, 0.72)) as Color, c_k)
+		_sky_fill.light_color = fill_tint
+		_sky_fill.light_energy = (0.72 if gs.weather_id == "whiteout" else 0.54) * light_scale
+	if _rim_light != null:
+		var rim_tint: Color = (rim_map.get(c_from, Color(0.56, 0.74, 0.90)) as Color).lerp(rim_map.get(c_to, Color(0.56, 0.74, 0.90)) as Color, c_k)
+		if gs.weather_id == "aurora_storm":
+			rim_tint = rim_tint.lerp(Color(0.34, 0.88, 0.72), 0.55)
+		_rim_light.light_color = rim_tint
+		_rim_light.light_energy = (0.94 if gs.weather_id == "aurora_storm" else 0.68) * light_scale
 
 	# Polar Aurora ribbons
-	var aur_str: float = clampf(maxf(float(blend["aurora_base"]), 0.95 if gs.weather_id == "aurora_storm" else (0.25 if gs.weather_id == "clear" else 0.06)), 0.0, 1.0)
 	_aurora_group.visible = aur_str > 0.14
 	_aurora_group.rotation.y = -track.world_heading_rad
 	if _aurora_group.visible:
 		for i in range(_aurora_meshes.size()):
-			var wave: float = (0.48 + 0.18 * sin(t * 1.1 + i * 1.9)) if gs.weather_id == "aurora_storm" else (0.28 + 0.10 * sin(t * 0.65 + i * 2.1))
+			var wave: float = (0.56 + 0.20 * sin(t * 1.1 + i * 1.9)) if gs.weather_id == "aurora_storm" else (0.30 + 0.12 * sin(t * 0.65 + i * 2.1))
 			_aurora_mats[i].set_shader_parameter("u_time", t)
-			_aurora_mats[i].set_shader_parameter("u_strength", clampf(aur_str * wave, 0.0, 0.72))
-			_aurora_meshes[i].position.y = 320.0 + i * 52.0 + sin(t * 0.32 + i) * 14.0
+			_aurora_mats[i].set_shader_parameter("u_strength", clampf(aur_str * wave, 0.0, 0.74))
+			_aurora_meshes[i].position.y = 340.0 + i * 56.0 + sin(t * 0.32 + i) * 16.0
 
 	# Curve-safe Multi-Layer Blizzard
 	var is_gust: bool = gs.turb_cause_id in ["storm_gust", "bridge_resonance"]
@@ -293,14 +466,16 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	var cy: float = 6.0 if is_wide else cam_pos.y
 	var cz: float = 0.0 if is_wide else cam_pos.z
 
-	var ac: Dictionary = track.sample(clampf(gs.player_x, 0.0, GameData.TRAIN_TOTAL_LEN))
-	var ac_pos: Vector3 = ac["pos"]
-	var ac_t: Vector3 = ac["tangent"]
-	var ac_r: Vector3 = ac["right"]
-	var ac_u: Vector3 = ac["up"]
-	var ac_basis: Basis = ac["basis"]
+	track.eval_pose(clampf(gs.player_x, 0.0, GameData.TRAIN_TOTAL_LEN))
+	var ac_pos: Vector3 = track.ev_pos
+	var ac_t: Vector3 = track.ev_tan
+	var ac_r: Vector3 = track.ev_right
+	var ac_u: Vector3 = track.ev_up
+	var ac_basis := Basis(ac_t, ac_u, ac_r)
+	var avoid_z_pad: float = GameData.CAR_HALF_W + 1.4
+	var far_mm: MultiMesh = _far_snow_mm.multimesh
 
-	_far_snow_mat.albedo_color.a = clampf(0.32 + intensity * 0.36, 0.2, 0.85)
+	_far_snow_mat.albedo_color.a = clampf(0.36 + intensity * 0.36, 0.24, 0.88)
 	for i in range(FAR_SNOW_COUNT):
 		var p: Vector3 = _far_snow_pos[i]
 		p.x -= wind_speed * 0.45 * dt
@@ -312,18 +487,22 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		if p.z - cz < -hz: p.z += hz * 2.0
 		elif p.z - cz > hz: p.z -= hz * 2.0
 		_far_snow_pos[i] = p
-		var d: Vector3 = p - ac_pos
-		var lx: float = d.dot(ac_t)
-		var ly: float = d.dot(ac_u)
-		var lz: float = d.dot(ac_r)
 		var out_p: Vector3 = p
-		if absf(lx) < 28.0 and ly > -0.6 and ly < GameData.ROOF_Y + 1.5 and absf(lz) < GameData.CAR_HALF_W + 1.2:
-			out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 2.0 - absf(lz)))
-		_far_snow_mm.multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, out_p))
+		if absf(p.z - ac_pos.z) < 12.0:
+			var d: Vector3 = p - ac_pos
+			var lx: float = d.dot(ac_t)
+			if absf(lx) < 28.0:
+				var ly: float = d.dot(ac_u)
+				if ly > -0.6 and ly < GameData.ROOF_Y + 1.5:
+					var lz: float = d.dot(ac_r)
+					if absf(lz) < GameData.CAR_HALF_W + 1.2:
+						out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 2.0 - absf(lz)))
+		far_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, out_p))
 
 	_streak_mat.albedo_color.a = clampf(0.18 + intensity * 0.38, 0.12, 0.72)
 	var s_len_scale: float = clampf(0.75 + intensity * 0.85, 0.6, 2.2)
 	var streak_basis: Basis = ac_basis.scaled(Vector3(s_len_scale, 1.0, 1.0))
+	var streak_mm: MultiMesh = _streak_mm.multimesh
 	for i in range(STREAK_COUNT):
 		var p: Vector3 = _streak_pos[i]
 		p.x -= wind_speed * _streak_spd[i] * dt
@@ -335,23 +514,28 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		if p.z - cz < -hz: p.z += hz * 2.0
 		elif p.z - cz > hz: p.z -= hz * 2.0
 		_streak_pos[i] = p
-		var d: Vector3 = p - ac_pos
-		var lx: float = d.dot(ac_t)
-		var ly: float = d.dot(ac_u)
-		var lz: float = d.dot(ac_r)
 		var out_p: Vector3 = p
-		if absf(lx) < 30.0 and ly > -0.7 and ly < GameData.ROOF_Y + 1.6 and absf(lz) < GameData.CAR_HALF_W + 1.4:
-			out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 2.2 - absf(lz)))
-		_streak_mm.multimesh.set_instance_transform(i, Transform3D(streak_basis, out_p))
+		if absf(p.z - ac_pos.z) < 12.0:
+			var d: Vector3 = p - ac_pos
+			var lx: float = d.dot(ac_t)
+			if absf(lx) < 30.0:
+				var ly: float = d.dot(ac_u)
+				if ly > -0.7 and ly < GameData.ROOF_Y + 1.6:
+					var lz: float = d.dot(ac_r)
+					if absf(lz) < avoid_z_pad:
+						out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 2.2 - absf(lz)))
+		streak_mm.set_instance_transform(i, Transform3D(streak_basis, out_p))
 
-	_bogie_mat.albedo_color.a = clampf(0.22 + intensity * 0.24, 0.14, 0.62)
+	_bogie_mat.albedo_color.a = clampf(0.24 + intensity * 0.24, 0.16, 0.64)
+	var bogie_mm: MultiMesh = _bogie_mm.multimesh
+	var bogie_rate: float = 1.1 + gs.throttle_cur * 1.4
 	for i in range(BOGIE_SNOW_COUNT):
 		var sd: Vector3 = _bogie_seeds[i]
-		var ph: float = fposmod(t * (1.1 + gs.throttle_cur * 1.4) + sd.x * 10.0, 1.0)
+		var ph: float = fposmod(t * bogie_rate + sd.x * 10.0, 1.0)
 		var u: float = sd.y * (GameData.TRAIN_TOTAL_LEN + 16.0) - 4.0
-		var side: float = 1.0 if i % 2 == 0 else -1.0
-		var s: Dictionary = track.sample(u - ph * 14.0)
+		var side: float = 1.0 if (i & 1) == 0 else -1.0
+		track.eval_pose(u - ph * 14.0)
 		var oz: float = side * (GameData.CAR_HALF_W + 0.55 + ph * 2.5 + sd.z * 0.8)
 		var oy: float = -0.35 + ph * 2.1 + sin(t * 7.0 + float(i)) * 0.22
-		var pos: Vector3 = (s["pos"] as Vector3) + (s["right"] as Vector3) * oz + (s["up"] as Vector3) * oy
-		_bogie_mm.multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
+		var pos: Vector3 = track.ev_pos + track.ev_right * oz + track.ev_up * oy
+		bogie_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))

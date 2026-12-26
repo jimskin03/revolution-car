@@ -182,7 +182,7 @@ func _process(delta: float) -> void:
 	_npcs.update_characters(_gs, _track, dt, t, _player.camera_mode)
 	_train.update_train(_gs, _track, t, cam_pos, _npcs.get_hero_lantern_world_pos(), _player.camera_mode)
 	_weather.update_weather(_gs, _track, dt, t, cam_pos, _player.camera_mode)
-	_world.update_world(_gs, _track, t, _player.camera_mode, _weather.get_fog_color())
+	_world.update_world(_gs, _track, t, _player.camera_mode, _weather.get_fog_color(), _weather.get_fog_density())
 
 	var running_now: bool = _gs.started and not _gs.paused and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == ""
 	_sound.sync_ambient(dt, running_now, _gs.pace, _gs.walking, _gs.sprinting, _gs.climb_active, _gs.weather_id, _player.camera_mode, _gs.turb_intensity if running_now else 0.0)

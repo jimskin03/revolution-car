@@ -1,0 +1,212 @@
+class_name MeridianProceduralTextures
+extends RefCounted
+
+# Fast deterministic procedural PBR & particle textures for Godot 4.8 WebGL 2.
+# Keeps index.pck small while adding crisp surface micro-detail across terrain,
+# scrolling ballast, weathered concrete viaducts, brushed steel hulls, snowflakes, and steam.
+
+static var _cache: Dictionary = {}
+
+
+static func _h2(ix: int, iy: int, seed_v: int) -> float:
+	var n: int = (ix * 374761393 + iy * 668265263 + seed_v * 1442695041) & 0x7fffffff
+	n = ((n ^ (n >> 13)) * 1274126177) & 0x7fffffff
+	return float((n ^ (n >> 16)) & 0x7fffffff) / 2147483647.0
+
+
+static func _vnoise(x: float, y: float, px: int, py: int, seed_v: int) -> float:
+	var x0: int = int(floor(x))
+	var y0: int = int(floor(y))
+	var fx: float = x - float(x0)
+	var fy: float = y - float(y0)
+	var ux: float = fx * fx * (3.0 - 2.0 * fx)
+	var uy: float = fy * fy * (3.0 - 2.0 * fy)
+	var wx0: int = ((x0 % px) + px) % px
+	var wx1: int = (wx0 + 1) % px
+	var wy0: int = ((y0 % py) + py) % py
+	var wy1: int = (wy0 + 1) % py
+	var a: float = _h2(wx0, wy0, seed_v)
+	var b: float = _h2(wx1, wy0, seed_v)
+	var c: float = _h2(wx0, wy1, seed_v)
+	var d: float = _h2(wx1, wy1, seed_v)
+	return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+
+
+static func _fbm(u: float, v: float, bx: int, by: int, octaves: int, seed_v: int) -> float:
+	var total: float = 0.0
+	var amp: float = 0.5
+	var norm: float = 0.0
+	var fx: int = bx
+	var fy: int = by
+	for i in range(octaves):
+		total += amp * _vnoise(u * float(fx), v * float(fy), fx, fy, seed_v + i * 37)
+		norm += amp
+		amp *= 0.5
+		fx *= 2
+		fy *= 2
+	return total / maxf(norm, 0.0001)
+
+
+static func get_ballast_textures() -> Dictionary:
+	if _cache.has("ballast"):
+		return _cache["ballast"]
+	var sz: int = 128
+	var img_c := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var img_r := Image.create(sz, sz, false, Image.FORMAT_L8)
+	for y in range(sz):
+		var v: float = float(y) / float(sz)
+		var oil: float = exp(-pow((v - 0.5) / 0.14, 2.0)) * 0.42
+		var shoulder: float = pow(absf(v - 0.5) * 2.0, 2.1)
+		for x in range(sz):
+			var u: float = float(x) / float(sz)
+			var peb: float = _fbm(u, v, 14, 14, 3, 307)
+			var peb_hi: float = _h2(x, y, 311)
+			var n_snow: float = _fbm(u, v, 6, 6, 2, 419)
+			var snow: float = clampf((n_snow - 0.58) * 2.8 + shoulder * 0.52 - oil * 0.65, 0.0, 1.0)
+			var g: float = (0.14 + peb * 0.30 + peb_hi * 0.10) * (1.0 - oil * 0.5)
+			var r: float = lerpf(g * 0.94, 0.78, snow)
+			var gr: float = lerpf(g, 0.84, snow)
+			var bl: float = lerpf(g * 1.12, 0.90, snow)
+			img_c.set_pixel(x, y, Color(r, gr, bl, 1.0))
+			var rv: float = lerpf(0.84 + (1.0 - peb) * 0.14, 0.92, snow)
+			img_r.set_pixel(x, y, Color(rv, rv, rv, 1.0))
+	var res := {
+		"albedo": ImageTexture.create_from_image(img_c),
+		"rough": ImageTexture.create_from_image(img_r),
+	}
+	_cache["ballast"] = res
+	return res
+
+
+static func get_concrete_textures() -> Dictionary:
+	if _cache.has("concrete"):
+		return _cache["concrete"]
+	var sz: int = 128
+	var img_c := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var img_r := Image.create(sz, sz, false, Image.FORMAT_L8)
+	for y in range(sz):
+		var v: float = float(y) / float(sz)
+		var h_seam: float = 1.0 if (y % 32 < 2) else 0.0
+		for x in range(sz):
+			var u: float = float(x) / float(sz)
+			var v_seam: float = 0.85 if (x % 64 < 2) else 0.0
+			var seam: float = maxf(h_seam, v_seam)
+			var base_n: float = _fbm(u, v, 6, 6, 3, 521)
+			var streak: float = _fbm(u, v, 16, 2, 3, 613)
+			var rime: float = clampf((_fbm(u, v, 6, 4, 2, 709) - 0.60) * 2.5, 0.0, 1.0)
+			var rust: float = clampf((streak - 0.56) * 2.2, 0.0, 1.0) * (1.0 - rime * 0.6)
+			var spall: float = 0.70 if base_n < 0.36 else 1.0
+			var r: float = (0.30 + base_n * 0.22) * spall
+			var g: float = (0.34 + base_n * 0.23) * spall
+			var b: float = (0.39 + base_n * 0.24) * spall
+			r = lerpf(r, 0.32, rust * 0.45)
+			g = lerpf(g, 0.21, rust * 0.52)
+			b = lerpf(b, 0.17, rust * 0.55)
+			r = lerpf(r, 0.76, rime * 0.52)
+			g = lerpf(g, 0.83, rime * 0.52)
+			b = lerpf(b, 0.90, rime * 0.52)
+			var s_mul: float = 1.0 - seam * 0.44
+			img_c.set_pixel(x, y, Color(r * s_mul, g * s_mul, b * s_mul, 1.0))
+			var rv: float = clampf(0.84 + seam * 0.10 - rime * 0.06, 0.5, 1.0)
+			img_r.set_pixel(x, y, Color(rv, rv, rv, 1.0))
+	var res := {
+		"albedo": ImageTexture.create_from_image(img_c),
+		"rough": ImageTexture.create_from_image(img_r),
+	}
+	_cache["concrete"] = res
+	return res
+
+
+static func get_brushed_steel_textures() -> Dictionary:
+	if _cache.has("steel"):
+		return _cache["steel"]
+	var sz: int = 128
+	var img_c := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var img_r := Image.create(sz, sz, false, Image.FORMAT_L8)
+	for y in range(sz):
+		var v: float = float(y) / float(sz)
+		var row_s: float = (_h2(0, y, 1103) - 0.5) * 0.10
+		var h_seam: float = 1.0 if (y % 32 == 0) else 0.0
+		for x in range(sz):
+			var u: float = float(x) / float(sz)
+			var v_seam: float = 1.0 if (x % 32 == 0) else 0.0
+			var seam: float = maxf(h_seam, v_seam)
+			var brush: float = _fbm(u, v, 3, 24, 2, 1201)
+			var frost: float = clampf((_fbm(u, v, 4, 4, 2, 1409) - 0.68) * 2.2, 0.0, 1.0)
+			var rivet: bool = ((x % 32 == 3 or x % 32 == 29) and (y % 8 == 4)) or ((y % 32 == 3 or y % 32 == 29) and (x % 8 == 4))
+			var base: float = clampf(0.74 + row_s + (brush - 0.5) * 0.18 + (0.14 if rivet else 0.0), 0.25, 1.0)
+			base *= (1.0 - seam * 0.42)
+			var r: float = lerpf(base * 0.96, 0.86, frost * 0.25)
+			var g: float = lerpf(base, 0.90, frost * 0.25)
+			var b: float = lerpf(minf(1.0, base * 1.05), 0.95, frost * 0.25)
+			img_c.set_pixel(x, y, Color(r, g, b, 1.0))
+			var rv: float = clampf(0.28 + (1.0 - brush) * 0.20 + frost * 0.42 + seam * 0.24, 0.16, 0.96)
+			img_r.set_pixel(x, y, Color(rv, rv, rv, 1.0))
+	var res := {
+		"albedo": ImageTexture.create_from_image(img_c),
+		"rough": ImageTexture.create_from_image(img_r),
+	}
+	_cache["steel"] = res
+	return res
+
+
+static func get_snowflake_texture() -> ImageTexture:
+	if _cache.has("snowflake"):
+		return _cache["snowflake"]
+	var sz: int = 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = float(sz) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx: float = (float(x) + 0.5 - half) / half
+			var dy: float = (float(y) + 0.5 - half) / half
+			var dist: float = sqrt(dx * dx + dy * dy)
+			if dist >= 1.0:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
+				continue
+			var ang: float = atan2(dy, dx)
+			var spoke: float = pow(absf(cos(ang * 3.0)), 6.0) * smoothstep(0.05, 0.72, 1.0 - dist) * 0.45
+			var core: float = pow(clampf(1.0 - dist, 0.0, 1.0), 1.8)
+			var alpha: float = clampf(core * 0.88 + spoke, 0.0, 1.0)
+			img.set_pixel(x, y, Color(0.92, 0.97, 1.0, alpha))
+	var tex := ImageTexture.create_from_image(img)
+	_cache["snowflake"] = tex
+	return tex
+
+
+static func get_steam_cloud_texture() -> ImageTexture:
+	if _cache.has("steam"):
+		return _cache["steam"]
+	var sz: int = 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var lobes: Array = [
+		[0.50, 0.50, 0.34, 0.42],
+		[0.36, 0.46, 0.25, 0.34],
+		[0.64, 0.46, 0.24, 0.34],
+		[0.49, 0.36, 0.23, 0.38],
+		[0.32, 0.57, 0.20, 0.25],
+		[0.68, 0.58, 0.21, 0.25],
+		[0.50, 0.62, 0.26, 0.29],
+	]
+	for y in range(sz):
+		var vy: float = (float(y) + 0.5) / float(sz)
+		for x in range(sz):
+			var vx: float = (float(x) + 0.5) / float(sz)
+			var a_sum: float = 0.0
+			var bright_sum: float = 0.0
+			for lb in lobes:
+				var d: float = Vector2(vx - float(lb[0]), vy - float(lb[1])).length() / float(lb[2])
+				if d < 1.0:
+					var w: float = (1.0 - d)
+					w = w * w * float(lb[3])
+					a_sum = 1.0 - (1.0 - a_sum) * (1.0 - w)
+					var shade: float = 0.98 if float(lb[1]) < 0.49 else 0.80
+					bright_sum += w * shade
+			if a_sum <= 0.004:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
+			else:
+				var b: float = clampf(bright_sum / maxf(a_sum, 0.05), 0.72, 1.0)
+				img.set_pixel(x, y, Color(b * 0.96, b * 0.98, minf(1.0, b * 1.03), clampf(a_sum * 1.25, 0.0, 1.0)))
+	var tex := ImageTexture.create_from_image(img)
+	_cache["steam"] = tex
+	return tex

@@ -14,8 +14,11 @@ var _lantern_light: OmniLight3D
 var _headlight_center: MeshInstance3D
 var _headlight_l: MeshInstance3D
 var _headlight_r: MeshInstance3D
-var _headlight_mat_c: StandardMaterial3D
-var _headlight_mat_s: StandardMaterial3D
+var _headlight_mat_c: ShaderMaterial
+var _headlight_mat_s: ShaderMaterial
+var _prow_spot: SpotLight3D
+var _steel_tex: Dictionary = {}
+var _steam_tex: ImageTexture
 
 var _steam_puffs: Array[Dictionary] = []
 var _mist_puffs: Array[Dictionary] = []
@@ -34,6 +37,7 @@ var _steel_dark_mat: StandardMaterial3D
 var _log_screens: Array[Dictionary] = []
 var _interiors: CarriageInteriors
 var _last_t: float = -1.0
+var _last_headlight_mode: int = -1
 
 
 func _ready() -> void:
@@ -56,15 +60,20 @@ func _ready() -> void:
 	_brass_mat.metallic = 0.88
 	_brass_mat.roughness = 0.28
 
+	_steel_tex = MeridianProceduralTextures.get_brushed_steel_textures()
+	_steam_tex = MeridianProceduralTextures.get_steam_cloud_texture()
+
 	_steel_dark_mat = StandardMaterial3D.new()
-	_steel_dark_mat.albedo_color = Color8(18, 23, 30)
-	_steel_dark_mat.metallic = 0.78
-	_steel_dark_mat.roughness = 0.44
+	_steel_dark_mat.albedo_color = Color8(24, 30, 38)
+	_steel_dark_mat.albedo_texture = _steel_tex["albedo"]
+	_steel_dark_mat.roughness_texture = _steel_tex["rough"]
+	_steel_dark_mat.metallic = 0.82
+	_steel_dark_mat.roughness = 0.42
 
 	_interiors = CarriageInteriors.new(_steel_dark_mat, _brass_mat, _interior_glass_mat)
 
-	# Fixed WebGL 2 light pool: 5 interior OmniLight3D + 1 Commander lantern (+ 2 global directional = 8 total)
-	for i in range(5):
+	# Lean WebGL 2 light pool: 4 interior OmniLight3D + 1 Commander lantern + 1 Prow SpotLight3D
+	for i in range(4):
 		var pl := OmniLight3D.new()
 		pl.name = "InteriorLight_%d" % i
 		pl.light_color = Color(1.0, 0.80, 0.52)
@@ -91,6 +100,27 @@ func _ready() -> void:
 	_build_headlights()
 	_build_steam_and_mist()
 	_build_brake_sparks()
+
+
+func _enhance_carriage_steel_materials(root: Node) -> void:
+	if root is MeshInstance3D:
+		var mi := root as MeshInstance3D
+		if mi.mesh != null:
+			for si in range(mi.mesh.get_surface_count()):
+				var mat: Material = mi.get_active_material(si)
+				if mat is StandardMaterial3D:
+					var mname: String = mat.resource_name.to_lower()
+					if ("glass" in mname) or ("glazing" in mname) or ("sightgauge" in mname) or ("glow" in mname) or ("snow" in mname) or ("foliage" in mname):
+						continue
+					if ("hull" in mname) or ("trim" in mname) or ("stripe" in mname) or ("steel" in mname) or ("rib" in mname) or ("brass" in mname):
+						var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						if dup.albedo_texture == null:
+							dup.albedo_texture = _steel_tex["albedo"]
+						dup.roughness_texture = _steel_tex["rough"]
+						dup.metallic = maxf(dup.metallic, 0.78)
+						mi.set_surface_override_material(si, dup)
+	for ch in root.get_children():
+		_enhance_carriage_steel_materials(ch)
 
 
 func _load_glb(path: String) -> Node3D:
@@ -170,6 +200,7 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	# Colab-GPU Cycles-baked Snowpiercer GLB carriage shell (PR #28)
 	var glb := _load_glb("res://models/carriages/%s.glb" % cid)
 	_hide_glb_nodes(glb, cid)
+	_enhance_carriage_steel_materials(glb)
 	holder.add_child(glb)
 
 	var walls_pos: Array[Node3D] = []
@@ -361,85 +392,143 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 		"win_meshes": win_meshes,
 		"ext_win_mat": ext_win_mat,
 		"lamp_mat": lamp_mat,
+		"last_solid_ext": -1,
+		"last_hide_pos_z": -1,
+		"last_hide_neg_z": -1,
+		"last_hide_roof": -1,
 	})
+
+
+func _make_volumetric_beam_mat(col: Color, intensity: float) -> ShaderMaterial:
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec3 u_color : source_color = vec3(1.0, 0.94, 0.78);
+uniform float u_intensity = 0.28;
+uniform float u_time = 0.0;
+
+float h21(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x),
+		mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x),
+		u.y
+	);
+}
+
+void fragment() {
+	float axial = smoothstep(0.0, 0.85, 1.0 - UV.y) * (1.0 - smoothstep(0.94, 1.0, 1.0 - UV.y));
+	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.7);
+	float scatter = 0.74 + 0.26 * vnoise(vec2(UV.x * 10.0 + u_time * 0.9, UV.y * 6.0 + u_time * 2.1));
+	float alpha = axial * edge * scatter * u_intensity;
+	ALBEDO = u_color * (0.92 + 0.32 * (1.0 - UV.y));
+	ALPHA = clamp(alpha, 0.0, 0.65);
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("u_color", col)
+	mat.set_shader_parameter("u_intensity", intensity)
+	return mat
 
 
 func _build_headlights() -> void:
 	if rigs.is_empty():
 		return
 	var loco_holder: Node3D = rigs[rigs.size() - 1]["holder"]
-	_headlight_mat_c = StandardMaterial3D.new()
-	_headlight_mat_c.albedo_color = Color(1.0, 0.94, 0.78, 0.22)
-	_headlight_mat_c.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_headlight_mat_c.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_headlight_mat_c.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_headlight_mat_c.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	_headlight_mat_s = _headlight_mat_c.duplicate() as StandardMaterial3D
-	_headlight_mat_s.albedo_color = Color(1.0, 0.89, 0.66, 0.16)
+	_headlight_mat_c = _make_volumetric_beam_mat(Color(1.0, 0.94, 0.78), 0.30)
+	_headlight_mat_s = _make_volumetric_beam_mat(Color(1.0, 0.89, 0.66), 0.22)
 
 	var c_cone := CylinderMesh.new()
-	c_cone.top_radius = 0.22
-	c_cone.bottom_radius = 3.8
-	c_cone.height = 46.0
-	c_cone.radial_segments = 16
+	c_cone.top_radius = 0.24
+	c_cone.bottom_radius = 4.2
+	c_cone.height = 50.0
+	c_cone.radial_segments = 18
 	c_cone.cap_top = false
 	c_cone.cap_bottom = false
 	_headlight_center = MeshInstance3D.new()
 	_headlight_center.mesh = c_cone
 	_headlight_center.material_override = _headlight_mat_c
-	_headlight_center.rotation.z = PI * 0.5 - 0.06
-	_headlight_center.position = Vector3(42.0, GameData.ROOF_Y + 0.28, 0.0)
+	_headlight_center.rotation.z = PI * 0.5 - 0.07
+	_headlight_center.position = Vector3(44.0, GameData.ROOF_Y + 0.22, 0.0)
+	_headlight_center.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	loco_holder.add_child(_headlight_center)
 
 	var s_cone := CylinderMesh.new()
 	s_cone.top_radius = 0.18
-	s_cone.bottom_radius = 3.1
-	s_cone.height = 36.0
-	s_cone.radial_segments = 14
+	s_cone.bottom_radius = 3.4
+	s_cone.height = 40.0
+	s_cone.radial_segments = 16
 	s_cone.cap_top = false
 	s_cone.cap_bottom = false
 	_headlight_l = MeshInstance3D.new()
 	_headlight_l.mesh = s_cone
 	_headlight_l.material_override = _headlight_mat_s
-	_headlight_l.rotation.z = PI * 0.5
-	_headlight_l.position = Vector3(41.0, 1.92, -0.82)
+	_headlight_l.rotation.z = PI * 0.5 - 0.03
+	_headlight_l.position = Vector3(42.5, 1.98, -0.95)
+	_headlight_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_headlight_r = _headlight_l.duplicate() as MeshInstance3D
-	_headlight_r.position.z = 0.82
+	_headlight_r.position.z = 0.95
 	loco_holder.add_child(_headlight_l)
 	loco_holder.add_child(_headlight_r)
 
+	# Real SpotLight3D illuminating rails, sleepers, ballast & tunnel walls ahead
+	_prow_spot = SpotLight3D.new()
+	_prow_spot.name = "ProwFloodlight"
+	_prow_spot.light_color = Color(1.0, 0.94, 0.80)
+	_prow_spot.light_energy = 18.0
+	_prow_spot.spot_range = 125.0
+	_prow_spot.spot_angle = 32.0
+	_prow_spot.spot_angle_attenuation = 0.65
+	_prow_spot.spot_attenuation = 1.25
+	_prow_spot.shadow_enabled = false
+	add_child(_prow_spot)
+
 
 func _build_steam_and_mist() -> void:
-	var puff_m := SphereMesh.new()
-	puff_m.radius = 0.72
-	puff_m.height = 1.25
-	puff_m.radial_segments = 7
-	puff_m.rings = 4
-	for i in range(16):
+	var puff_q := QuadMesh.new()
+	puff_q.size = Vector2(2.6, 2.6)
+	for i in range(28):
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.86, 0.90, 0.94, 0.34)
+		mat.albedo_texture = _steam_tex
+		mat.albedo_color = Color(0.92, 0.94, 0.97, 0.42)
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.billboard_keep_scale = true
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var mi := MeshInstance3D.new()
-		mi.mesh = puff_m
+		mi.mesh = puff_q
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
-		_steam_puffs.append({"node": mi, "mat": mat, "phase": float(i % 8) / 8.0, "side": -1.1 if i < 8 else 1.1})
+		_steam_puffs.append({
+			"node": mi, "mat": mat,
+			"phase": float(i % 14) / 14.0,
+			"side": -1.15 if i < 14 else 1.15,
+		})
 
-	var mist_m := SphereMesh.new()
-	mist_m.radius = 0.52
-	mist_m.height = 0.95
-	mist_m.radial_segments = 6
-	mist_m.rings = 3
+	var mist_q := QuadMesh.new()
+	mist_q.size = Vector2(1.7, 1.7)
 	for i in range(20):
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.84, 0.91, 0.96, 0.26)
+		mat.albedo_texture = _steam_tex
+		mat.albedo_color = Color(0.84, 0.91, 0.96, 0.28)
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.billboard_keep_scale = true
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var mi := MeshInstance3D.new()
-		mi.mesh = mist_m
+		mi.mesh = mist_q
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
@@ -469,6 +558,7 @@ func _build_brake_sparks() -> void:
 	_spark_mm.multimesh = mm
 	_spark_mm.material_override = _spark_mat
 	_spark_mm.extra_cull_margin = 300.0
+	_spark_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_spark_mm.visible = false
 	add_child(_spark_mm)
 	var rng := RandomNumberGenerator.new()
@@ -490,15 +580,15 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 	# Articulate every carriage along TrackSpline with subtle phase-offset turbulence rocking
 	for i in range(rigs.size()):
 		var rig: Dictionary = rigs[i]
-		var s: Dictionary = track.sample((float(i) + 0.5) * GameData.CAR_LEN)
-		var pos: Vector3 = s["pos"]
-		var basis: Basis = s["basis"]
+		track.eval_pose((float(i) + 0.5) * GameData.CAR_LEN)
+		var pos: Vector3 = track.ev_pos
+		var basis := Basis(track.ev_tan, track.ev_up, track.ev_right)
 		if turb > 0.005:
 			var ph: float = float(i) * 0.92
 			var dy: float = (sin(t * 14.5 + ph) * 0.65 + sin(t * 23.0 + ph * 1.3) * 0.35) * turb * (0.12 if is_sev else 0.042)
 			var dz: float = (sin(t * 11.2 + ph * 1.7) * 0.7 + cos(t * 19.3 + ph) * 0.3) * turb * (0.09 if is_sev else 0.03)
 			var roll: float = sin(t * 8.6 + ph * 1.1) * turb * (0.022 if is_sev else 0.007)
-			pos += (s["up"] as Vector3) * dy + (s["right"] as Vector3) * dz
+			pos += track.ev_up * dy + track.ev_right * dz
 			basis = basis * Basis(Vector3.RIGHT, roll)
 		(rig["pivot"] as Node3D).transform = Transform3D(basis, pos)
 
@@ -506,13 +596,12 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 	_lantern_light.global_position = lantern_pos
 	_lantern_light.light_energy = (2.8 + sin(t * 9.0) * 0.22) if (not solid_ext and gs.started) else 0.0
 
-	# Pooled 5 interior OmniLight3D lights centered on active carriage
+	# Pooled 4 interior OmniLight3D lights centered on active carriage
 	var offsets: Array[Vector3] = [
 		Vector3(0.0, GameData.LOWER_Y + 2.2, 0.0),
 		Vector3(0.0, GameData.UPPER_Y + 2.2, 0.0),
 		Vector3(-GameData.CAR_LEN, GameData.LOWER_Y + 2.2, 0.0),
 		Vector3(GameData.CAR_LEN, GameData.LOWER_Y + 2.2, 0.0),
-		Vector3(GameData.CAR_LEN * 0.5, GameData.UPPER_Y + 2.2, 0.0),
 	]
 	var active_x: float = (float(active_car) + 0.5) * GameData.CAR_LEN
 	for i in range(_interior_lights.size()):
@@ -548,23 +637,39 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		var flick: float = (0.65 + 0.35 * absf(sin(t * 23.0 + float(i) * 7.0))) if brownout else 1.0
 		var tf: float = (1.0 - turb * (0.42 if is_sev else 0.18) * (0.5 + 0.5 * sin(t * 29.0 + float(i) * 3.7))) if turb > 0.02 else 1.0
 
-		(rig["interior"] as Node3D).visible = not solid_ext
-		(rig["ext_seal"] as Node3D).visible = solid_ext
-		for w in rig["walls_pos"]:
-			(w as Node3D).visible = true if solid_ext else (not hide_pos_z)
-		for w in rig["walls_neg"]:
-			(w as Node3D).visible = true if solid_ext else (not hide_neg_z)
-		for rf in rig["roofs"]:
-			(rf as Node3D).visible = true if solid_ext else (not hide_roof)
+		var solid_i: int = 1 if solid_ext else 0
+		if int(rig["last_solid_ext"]) != solid_i:
+			rig["last_solid_ext"] = solid_i
+			(rig["interior"] as Node3D).visible = not solid_ext
+			(rig["ext_seal"] as Node3D).visible = solid_ext
+			var target_win_mat: Material = rig["ext_win_mat"] if solid_ext else _interior_glass_mat
+			for wm in rig["win_meshes"]:
+				(wm as MeshInstance3D).material_override = target_win_mat
 
-		var target_win_mat: Material = rig["ext_win_mat"] if solid_ext else _interior_glass_mat
+		var hp_i: int = 1 if (not solid_ext and hide_pos_z) else 0
+		if int(rig["last_hide_pos_z"]) != hp_i:
+			rig["last_hide_pos_z"] = hp_i
+			var show_pos: bool = (hp_i == 0)
+			for w in rig["walls_pos"]:
+				(w as Node3D).visible = show_pos
+		var hn_i: int = 1 if (not solid_ext and hide_neg_z) else 0
+		if int(rig["last_hide_neg_z"]) != hn_i:
+			rig["last_hide_neg_z"] = hn_i
+			var show_neg: bool = (hn_i == 0)
+			for w in rig["walls_neg"]:
+				(w as Node3D).visible = show_neg
+		var hr_i: int = 1 if (not solid_ext and hide_roof) else 0
+		if int(rig["last_hide_roof"]) != hr_i:
+			rig["last_hide_roof"] = hr_i
+			var show_rf: bool = (hr_i == 0)
+			for rf in rig["roofs"]:
+				(rf as Node3D).visible = show_rf
+
 		if solid_ext:
 			var is_cool: bool = String(c["id"]) in ["medical", "water", "security"]
 			var emat: StandardMaterial3D = rig["ext_win_mat"]
 			emat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else (Color("#c8ecff") if is_cool else Color("#ffc868"))
 			emat.emission_energy_multiplier = ((1.55 + float(c["power"]) * 0.35) * flick * tf) if lit else 0.05
-		for wm in rig["win_meshes"]:
-			(wm as MeshInstance3D).material_override = target_win_mat
 
 		var lmat: StandardMaterial3D = rig["lamp_mat"]
 		lmat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else Color(String(c["glow"]))
@@ -587,46 +692,68 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 	for d in _doors:
 		var dist: float = absf(gs.player_x - float(d["world_x"]))
 		var want: float = 1.0 if (gs.started and int(d["floor"]) == gs.floor_idx and dist < 4.2) else 0.0
-		d["open"] = lerpf(float(d["open"]), want, minf(1.0, 0.14))
-		var op: float = float(d["open"])
-		(d["left"] as MeshInstance3D).position.z = -GameData.DOOR_HALF_Z * 0.5 - op * 1.05
-		(d["right"] as MeshInstance3D).position.z = GameData.DOOR_HALF_Z * 0.5 + op * 1.05
+		var prev_op: float = float(d["open"])
+		if absf(want - prev_op) > 0.002:
+			var op: float = lerpf(prev_op, want, 0.14)
+			d["open"] = op
+			(d["left"] as MeshInstance3D).position.z = -GameData.DOOR_HALF_Z * 0.5 - op * 1.05
+			(d["right"] as MeshInstance3D).position.z = GameData.DOOR_HALF_Z * 0.5 + op * 1.05
 
-	# Headlight beams
+	# Volumetric headlight cones + dynamic SpotLight3D illuminating rails ahead
 	var loco_lit: bool = int(gs.carriages.back()["power"]) > 0
 	_headlight_center.visible = loco_lit
 	_headlight_l.visible = loco_lit
 	_headlight_r.visible = loco_lit
+	_prow_spot.visible = loco_lit
 	if loco_lit:
 		var hm: int = gs.headlight_mode
-		var cc: Color = Color(1.0, 0.68, 0.22, 0.28) if hm == 2 else (Color(0.95, 0.98, 1.0, 0.32) if hm == 1 else Color(1.0, 0.94, 0.78, 0.22))
-		_headlight_mat_c.albedo_color = cc
-		_headlight_mat_s.albedo_color = Color(cc.r, cc.g, cc.b, cc.a * 0.72)
+		if hm != _last_headlight_mode:
+			_last_headlight_mode = hm
+			var cc: Color = Color(1.0, 0.68, 0.22) if hm == 2 else (Color(0.91, 0.96, 1.0) if hm == 1 else Color(1.0, 0.94, 0.80))
+			var ci_c: float = 0.36 if hm == 2 else (0.44 if hm == 1 else 0.30)
+			_headlight_mat_c.set_shader_parameter("u_color", cc)
+			_headlight_mat_c.set_shader_parameter("u_intensity", ci_c)
+			_headlight_mat_s.set_shader_parameter("u_color", cc)
+			_headlight_mat_s.set_shader_parameter("u_intensity", ci_c * 0.72)
+			_prow_spot.light_color = cc
+			_prow_spot.light_energy = 26.0 if hm == 1 else (19.0 if hm == 2 else 17.0)
+			_prow_spot.spot_range = 160.0 if hm == 1 else (105.0 if hm == 2 else 125.0)
+			_prow_spot.spot_angle = 36.0 if hm == 2 else (33.0 if hm == 1 else 30.0)
+		_headlight_mat_c.set_shader_parameter("u_time", t)
+		_headlight_mat_s.set_shader_parameter("u_time", t)
 
-	# Exhaust steam plumes
-	var horn_boost: float = 1.55 if gs.loco_horn_pull_t > 0.0 else 1.0
+		var prow_pos: Vector3 = track.local_to_world(GameData.TRAIN_TOTAL_LEN + 3.6, 4.4, 0.0)
+		var aim_pos: Vector3 = track.local_to_world(GameData.TRAIN_TOTAL_LEN + 38.0, -0.5, 0.0)
+		_prow_spot.global_position = prow_pos
+		_prow_spot.look_at(aim_pos, Vector3.UP)
+
+	# Billowing cumulus exhaust steam plumes (warm-to-cool shift + sinusoidal fade)
+	var horn_boost: float = 1.48 if gs.loco_horn_pull_t > 0.0 else 1.0
 	var s_drv: float = gs.steam_t if gs.started else t
 	var base_u: float = GameData.TRAIN_TOTAL_LEN - 4.4
 	for sp in _steam_puffs:
-		var ph: float = fposmod(s_drv * 0.38 + float(sp["phase"]), 1.0)
-		var s: Dictionary = track.sample(base_u - ph * 26.0)
+		var ph: float = fposmod(s_drv * 0.34 + float(sp["phase"]), 1.0)
+		track.eval_pose(base_u - ph * 34.0)
 		var node: MeshInstance3D = sp["node"]
-		node.position = (s["pos"] as Vector3) + (s["up"] as Vector3) * (GameData.ROOF_Y + 0.75 + ph * 6.0 * horn_boost) + (s["right"] as Vector3) * (float(sp["side"]) + sin(t * 1.4 + float(sp["phase"]) * 12.0) * 0.8)
-		node.scale = Vector3.ONE * (0.85 + ph * 3.6) * horn_boost
-		(sp["mat"] as StandardMaterial3D).albedo_color.a = minf(0.58, 0.32 * horn_boost) * (1.0 - ph)
+		node.position = track.ev_pos + track.ev_up * (GameData.ROOF_Y + 0.85 + ph * 8.0 * horn_boost) + track.ev_right * (float(sp["side"]) + sin(t * 1.3 + float(sp["phase"]) * 12.0) * (0.7 + ph * 1.3))
+		node.scale = Vector3.ONE * (0.85 + ph * 4.5) * horn_boost
+		var smat: StandardMaterial3D = sp["mat"]
+		var sc: Color = Color(0.96, 0.92, 0.84).lerp(Color(0.71, 0.79, 0.86), minf(1.0, ph * 1.35))
+		sc.a = minf(0.58, 0.44 * horn_boost) * sin(ph * PI)
+		smat.albedo_color = sc
 
-	# Pneumatic coupling & brake-line mist (intensified during severe turbulence)
+	# Pneumatic coupling & brake-line mist billboards (intensified during severe turbulence)
 	var mist_boost: float = 1.0 + turb * (2.2 if is_sev else 0.7)
 	for cm in _mist_puffs:
 		var is_br: bool = bool(cm["is_brake"])
 		var rate: float = (0.95 + turb * (1.6 if is_sev else 0.5)) if is_br else (0.58 + turb * 0.8)
 		var ph: float = fposmod(t * rate + float(cm["phase"]), 1.0)
 		var ju: float = float(cm["junc"]) * GameData.CAR_LEN - (3.5 if is_br else 0.0)
-		var s: Dictionary = track.sample(ju - ph * 5.2)
+		track.eval_pose(ju - ph * 5.2)
 		var node: MeshInstance3D = cm["node"]
-		node.position = (s["pos"] as Vector3) + (s["right"] as Vector3) * (float(cm["side"]) * (2.3 + ph * 2.4)) + (s["up"] as Vector3) * ((0.18 if is_br else 1.25) + ph * 1.1)
-		node.scale = Vector3.ONE * (0.6 + ph * 2.0) * (1.0 + turb * (0.8 if is_sev else 0.25))
-		(cm["mat"] as StandardMaterial3D).albedo_color.a = minf(0.68, (0.22 if is_br else 0.28) * mist_boost * (1.0 - ph))
+		node.position = track.ev_pos + track.ev_right * (float(cm["side"]) * (2.3 + ph * 2.4)) + track.ev_up * ((0.18 if is_br else 1.25) + ph * 1.1)
+		node.scale = Vector3.ONE * (0.65 + ph * 2.2) * (1.0 + turb * (0.8 if is_sev else 0.25))
+		(cm["mat"] as StandardMaterial3D).albedo_color.a = minf(0.68, (0.24 if is_br else 0.30) * mist_boost * sin(ph * PI))
 
 	# Undercarriage emergency brake & rail-snap sparks
 	var show_sparks: bool = turb > 0.05 and (is_sev or spark_cause)
@@ -634,12 +761,13 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 	if show_sparks:
 		_spark_mat.albedo_color.a = minf(0.95, 0.35 + turb * 0.65)
 		var is_wide: bool = (cam_mode == "fulltrain")
+		var sp_mm: MultiMesh = _spark_mm.multimesh
 		for i in range(_spark_seeds.size()):
 			var sd: Vector4 = _spark_seeds[i]
 			var ph: float = fposmod(t * (1.8 + sd.w * 1.1) + sd.x, 1.0)
-			var u_base: float = clampf(gs.player_x + (sd.y - 0.5) * 24.0, 2.0, GameData.TRAIN_TOTAL_LEN - 2.0) if (not is_wide and i % 2 == 0) else (4.0 + sd.y * (GameData.TRAIN_TOTAL_LEN - 8.0))
-			var s: Dictionary = track.sample(u_base - ph * 10.0)
+			var u_base: float = clampf(gs.player_x + (sd.y - 0.5) * 24.0, 2.0, GameData.TRAIN_TOTAL_LEN - 2.0) if (not is_wide and (i & 1) == 0) else (4.0 + sd.y * (GameData.TRAIN_TOTAL_LEN - 8.0))
+			track.eval_pose(u_base - ph * 10.0)
 			var arc_z: float = sd.z * (GameData.CAR_HALF_W + 0.35 + ph * 1.8)
 			var arc_y: float = -0.2 + sin(ph * PI) * (2.5 * sd.w + (0.9 if is_sev else 0.3))
-			var pos: Vector3 = (s["pos"] as Vector3) + (s["right"] as Vector3) * arc_z + (s["up"] as Vector3) * arc_y
-			_spark_mm.multimesh.set_instance_transform(i, Transform3D(s["basis"], pos))
+			var pos: Vector3 = track.ev_pos + track.ev_right * arc_z + track.ev_up * arc_y
+			sp_mm.set_instance_transform(i, Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), pos))
