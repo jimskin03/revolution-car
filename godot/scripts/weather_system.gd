@@ -449,7 +449,7 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		var target_dens: float = minf(0.0021 if cam_mode == "fulltrain" else 0.0046, base_dens * fog_scale + _tunnel_dim * 0.0018)
 		_env.fog_density += (target_dens - _env.fog_density) * minf(1.0, dt * 2.2)
 		_env.ambient_light_color = haze_c.lightened(0.08)
-		_env.ambient_light_energy = 0.68 * light_scale
+		_env.ambient_light_energy = 0.40 * light_scale
 
 	var c_from: String = String(blend["from"])
 	var c_to: String = String(blend["to"])
@@ -509,19 +509,19 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	}
 	if _sun != null:
 		var sun_tint: Color = (sun_map.get(c_from, Color(0.949, 0.969, 1.0)) as Color).lerp(sun_map.get(c_to, Color(0.949, 0.969, 1.0)) as Color, c_k)
-		var sun_energy: float = 1.66 if gs.weather_id == "clear" else (1.22 if gs.weather_id == "whiteout" else 1.48)
+		var sun_energy: float = 1.16 if gs.weather_id == "clear" else (0.86 if gs.weather_id == "whiteout" else 1.04)
 		_sun.light_color = sun_tint
 		_sun.light_energy = sun_energy * light_scale
 	if _sky_fill != null:
 		var fill_tint: Color = (fill_map.get(c_from, Color(0.60, 0.75, 0.90)) as Color).lerp(fill_map.get(c_to, Color(0.60, 0.75, 0.90)) as Color, c_k)
 		_sky_fill.light_color = fill_tint
-		_sky_fill.light_energy = (0.76 if gs.weather_id == "whiteout" else 0.64) * light_scale
+		_sky_fill.light_energy = (0.46 if gs.weather_id == "whiteout" else 0.38) * light_scale
 	if _rim_light != null:
 		var rim_tint: Color = (rim_map.get(c_from, Color(0.72, 0.86, 0.98)) as Color).lerp(rim_map.get(c_to, Color(0.72, 0.86, 0.98)) as Color, c_k)
 		if gs.weather_id == "aurora_storm":
 			rim_tint = rim_tint.lerp(Color(0.36, 0.92, 0.74), 0.55)
 		_rim_light.light_color = rim_tint
-		_rim_light.light_energy = (1.05 if gs.weather_id == "aurora_storm" else 0.82) * light_scale
+		_rim_light.light_energy = (0.60 if gs.weather_id == "aurora_storm" else 0.46) * light_scale
 
 	# Polar Aurora ribbons (always softly drifting overhead along forward dusk horizon)
 	_aurora_group.visible = aur_str > 0.14

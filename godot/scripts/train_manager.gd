@@ -702,7 +702,7 @@ func _build_brake_sparks() -> void:
 
 func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3, lantern_pos: Vector3, cam_mode: String) -> void:
 	var solid_ext: bool = (cam_mode == "fulltrain" or not gs.started)
-	var allow_cutaway: bool = (cam_mode == "exterior" or cam_mode == "cutaway")
+	var allow_cutaway: bool = (cam_mode == "cutaway") # wall/roof cutaway only in 3D Cutaway; Exterior 3D keeps the intact armored hull
 	var is_follow: bool = (cam_mode == "follow")
 	var active_car: int = gs.get_player_car_idx() if gs.started else 8
 	var brownout: bool = gs.is_brownout()
@@ -750,7 +750,7 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 		var flick: float = (0.65 + 0.35 * absf(sin(t * 21.0 + float(ci) * 5.0))) if brownout else 1.0
 		var tf: float = (1.0 - turb * (0.40 if is_sev else 0.16) * (0.5 + 0.5 * sin(t * 31.0 + float(ci) * 4.1))) if turb > 0.02 else 1.0
 		pl.light_color = Color("#ff6848") if float(car["condition"]) < 38.0 else Color(String(car["glow"]))
-		pl.light_energy = ((1.85 + float(car["power"]) * 0.65) * flick * tf) if int(car["power"]) > 0 else 0.28
+		pl.light_energy = ((0.95 + float(car["power"]) * 0.32) * flick * tf) if int(car["power"]) > 0 else 0.18
 
 	# Smart Cutaway in active carriage local frame (zero diagonal artifacts on curves!)
 	var cam_local: Vector3 = track.world_to_local_at(cam_pos, active_car)
@@ -806,7 +806,7 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 
 		var lmat: StandardMaterial3D = rig["lamp_mat"]
 		lmat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else Color(String(c["glow"]))
-		lmat.emission_energy_multiplier = ((1.2 + float(c["power"]) * 0.45) * flick * tf) if lit else 0.08
+		lmat.emission_energy_multiplier = ((0.85 + float(c["power"]) * 0.30) * flick * tf) if lit else 0.08
 
 	var dt: float = clampf(t - _last_t, 0.0, 0.05) if _last_t >= 0.0 else 0.016
 	_last_t = t

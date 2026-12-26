@@ -52,10 +52,11 @@ func set_camera_mode(mode: String) -> void:
 		_cam_pitch = 0.16
 		_manual_orbit_cd = 0.0
 	elif mode == "exterior":
-		_cam_yaw = 0.34
-		_cam_dist = 24.0
-		_target_dist = 24.0
-		_cam_pitch = 0.26
+		# Sweeping high-3/4 exterior hero shot along the armored train, viaduct & suspension cables
+		_cam_yaw = 0.62
+		_cam_dist = 27.0
+		_target_dist = 27.0
+		_cam_pitch = 0.34
 	elif mode == "cutaway":
 		_cam_yaw = -PI * 0.5
 		_cam_dist = 15.8
