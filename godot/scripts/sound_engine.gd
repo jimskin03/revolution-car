@@ -281,7 +281,7 @@ func sync_ambient(dt: float, running: bool, pace: float, walking: bool, sprintin
 	var halted: bool = running and pace < 0.004
 	_pace_norm = clampf(pace / 0.16, 0.18, 1.4) if (running and not halted) else 0.0
 	# Speed feel from visual scroll speed: FAST pushes wind rush / rail rumble well past 1x
-	var feel: float = clampf(visual_mps / 285.0, 0.0, 1.0) if (visual_mps >= 0.0 and running and not halted) else 0.0
+	var feel: float = GameState.speed_feel(visual_mps) if (visual_mps >= 0.0 and running and not halted) else 0.0
 	if visual_mps >= 0.0 and running and not halted:
 		_pace_norm = maxf(_pace_norm, 0.18) + feel * feel * 1.3
 	_ambient_target = 1.0 if running else 0.0
@@ -302,7 +302,7 @@ func sync_ambient(dt: float, running: bool, pace: float, walking: bool, sprintin
 		var interval: float = maxf(0.20, 0.58 - _pace_norm * 0.24 - _turb * 0.14)
 		if visual_mps >= 0.0:
 			# Rail-clack cadence follows visual speed: ~0.40 s at 1x, ~0.09 s at FAST
-			interval = lerpf(0.62, 0.09, clampf(visual_mps / 285.0, 0.0, 1.0))
+			interval = lerpf(0.62, 0.09, GameState.speed_feel(visual_mps))
 			interval = maxf(0.08, interval - _turb * 0.03)
 		_clack_acc += dt
 		if _clack_acc >= interval:
