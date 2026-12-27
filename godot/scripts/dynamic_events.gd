@@ -133,7 +133,7 @@ static func roll_turbulence_event(
 	forced_cause: String = ""
 ) -> Dictionary:
 	var high_risk_w: bool = weather_id in ["whiteout", "icestorm", "duststorm"]
-	var high_risk_s: bool = sector_label in ["Abyssal Viaduct", "Eastbound Sweep", "Ridge Descent", "Mountain Ledge", "Highland Sky-Bridge", "Highland Climb", "Frozen Strait Causeway"]
+	var high_risk_s: bool = sector_label in ["Abyssal Viaduct", "Eastbound Sweep", "Spiral Descent", "Mountain Ledge", "Highland Sky-Bridge", "Highland Climb", "Frozen Strait Causeway"]
 	var sev_prob: float = 0.34 + (0.08 if high_risk_w else 0.0) + (0.07 if high_risk_s else 0.0)
 	var severity: String = forced_sev if forced_sev in ["mild", "severe"] else ("severe" if randf() < sev_prob else "mild")
 
@@ -157,7 +157,7 @@ static func roll_turbulence_event(
 				w *= 1.5
 			if sector_label in ["Abyssal Viaduct", "Eastbound Sweep", "Highland Sky-Bridge", "Frozen Strait Causeway"] and cid == "bridge_resonance":
 				w *= 2.4
-			if sector_label in ["Mountain Ledge", "Ridge Descent", "Avalanche Tunnel", "Highland Climb", "Rift Ice Canyon", "Sub-Glacial Bore"] and cid in ["avalanche", "icefall"]:
+			if sector_label in ["Mountain Ledge", "Spiral Descent", "Avalanche Tunnel", "Highland Climb", "Rift Ice Canyon", "Sub-Glacial Bore"] and cid in ["avalanche", "icefall"]:
 				w *= 1.75
 			if sector_label in ["Glacier S-Bend", "Meridian Straight"] and cid in ["broken_track", "rail_snap"]:
 				w *= 1.4

@@ -10,12 +10,27 @@ const DU: float = (U_MAX - U_MIN) / float(SAMPLE_COUNT - 1) # 4.0m
 const INV_DU: float = 1.0 / DU
 const U_REF: float = GameData.TRAIN_TOTAL_LEN * 0.5 # 90m
 
+# Spiral Descent (sector 4: world_s 3600..4500) — full 360-degree R=115 m helical descent
+const SPIRAL_SECTOR_START: float = 3600.0
+const SPIRAL_SECTOR_END: float = 4500.0
+const SPIRAL_CENTER_S: float = 4050.0
+const SPIRAL_RADIUS_M: float = 115.0
+const SPIRAL_DROP_M: float = 60.0
+const SPIRAL_GRADE: float = -0.083
+const SPIRAL_RAMP_M: float = 32.0
+const SPIRAL_PITCH: float = atan(SPIRAL_GRADE)
+const SPIRAL_KAPPA: float = -cos(SPIRAL_PITCH) / SPIRAL_RADIUS_M
+const SPIRAL_EFF_LEN: float = TAU / absf(SPIRAL_KAPPA)
+const SPIRAL_HALF_SPAN: float = 0.5 * (SPIRAL_EFF_LEN + SPIRAL_RAMP_M)
+const SPIRAL_HELIX_START: float = SPIRAL_CENTER_S - SPIRAL_HALF_SPAN
+const SPIRAL_HELIX_END: float = SPIRAL_CENTER_S + SPIRAL_HALF_SPAN
+
 const TRACK_SECTORS: Array = [
 	{"id": "meridian_straight", "icon": "-", "label": "Meridian Straight", "tagline": "Arrow-straight transcontinental main line across vast frozen plains", "start_s": 0.0, "end_s": 900.0, "jump_s": 450.0},
 	{"id": "mountain_ascent", "icon": "^", "label": "Mountain Ledge", "tagline": "Long steady climb ascending sheer rock-and-ice canyon walls", "start_s": 900.0, "end_s": 1800.0, "jump_s": 1350.0},
 	{"id": "abyssal_bridge", "icon": "=", "label": "Abyssal Viaduct", "tagline": "Arrow-straight monumental steel span over a deep glacial chasm", "start_s": 1800.0, "end_s": 2700.0, "jump_s": 2250.0},
 	{"id": "eastbound_sweep", "icon": ">", "label": "Eastbound Sweep", "tagline": "Gentle sweeping left curve skirting frozen megacity ruins", "start_s": 2700.0, "end_s": 3600.0, "jump_s": 3150.0},
-	{"id": "mountain_descent", "icon": "v", "label": "Ridge Descent", "tagline": "Long steady downhill grade plunging down a windswept glacier pass", "start_s": 3600.0, "end_s": 4500.0, "jump_s": 4050.0},
+	{"id": "spiral_descent", "icon": "v", "label": "Spiral Descent", "tagline": "Full 360-degree stone-arched alpine spiral viaduct plunging down a sheer mountain chasm", "start_s": 3600.0, "end_s": 4500.0, "jump_s": 4050.0},
 	{"id": "trestle_gorge", "icon": "n", "label": "Avalanche Tunnel", "tagline": "Arrow-straight snow-crusted avalanche sheds across the gorge", "start_s": 4500.0, "end_s": 5400.0, "jump_s": 4950.0},
 	{"id": "frozen_strait", "icon": "#", "label": "Frozen Strait Causeway", "tagline": "Arrow-straight endless sea-ice viaduct across a shattered glacier strait", "start_s": 5400.0, "end_s": 6300.0, "jump_s": 5850.0},
 	{"id": "crater_sbend", "icon": "~", "label": "Glacier S-Bend", "tagline": "Wide, graceful gentle S-skew through frozen river valleys", "start_s": 6300.0, "end_s": 7200.0, "jump_s": 6750.0},
@@ -38,6 +53,7 @@ var _bridge_w := PackedFloat32Array()
 var _trestle_w := PackedFloat32Array()
 var _tunnel_w := PackedFloat32Array()
 var _canyon_w := PackedFloat32Array()
+var _spiral_w := PackedFloat32Array()
 var _cliff_side := PackedFloat32Array()
 var _cliff_height := PackedFloat32Array()
 var _valley_depth := PackedFloat32Array()
@@ -56,6 +72,7 @@ var ev_bridge_w: float = 0.0
 var ev_trestle_w: float = 0.0
 var ev_tunnel_w: float = 0.0
 var ev_canyon_w: float = 0.0
+var ev_spiral_w: float = 0.0
 var ev_cliff_side: float = 0.0
 var ev_cliff_height: float = 0.0
 var ev_valley_depth: float = 0.0
@@ -69,6 +86,7 @@ var _pf_bridge_w: float = 0.0
 var _pf_trestle_w: float = 0.0
 var _pf_tunnel_w: float = 0.0
 var _pf_canyon_w: float = 0.0
+var _pf_spiral_w: float = 0.0
 var _pf_cliff_side: float = 0.0
 var _pf_cliff_height: float = 0.0
 var _pf_valley_depth: float = 0.0
@@ -97,6 +115,7 @@ func _init() -> void:
 	_trestle_w.resize(SAMPLE_COUNT)
 	_tunnel_w.resize(SAMPLE_COUNT)
 	_canyon_w.resize(SAMPLE_COUNT)
+	_spiral_w.resize(SAMPLE_COUNT)
 	_cliff_side.resize(SAMPLE_COUNT)
 	_cliff_height.resize(SAMPLE_COUNT)
 	_valley_depth.resize(SAMPLE_COUNT)
@@ -127,6 +146,16 @@ func _sector_envelope(m: float, start_s: float, end_s: float, blend: float = 42.
 	return 1.0 - smoothstep(half - blend, half + blend, ad)
 
 
+func _spiral_helix_w(m: float) -> float:
+	if m <= SPIRAL_HELIX_START or m >= SPIRAL_HELIX_END:
+		return 0.0
+	if m < SPIRAL_HELIX_START + SPIRAL_RAMP_M:
+		return smoothstep(SPIRAL_HELIX_START, SPIRAL_HELIX_START + SPIRAL_RAMP_M, m)
+	if m > SPIRAL_HELIX_END - SPIRAL_RAMP_M:
+		return 1.0 - smoothstep(SPIRAL_HELIX_END - SPIRAL_RAMP_M, SPIRAL_HELIX_END, m)
+	return 1.0
+
+
 func _eval_profile_raw(world_s: float) -> void:
 	var m: float = _mod_cycle(world_s)
 	var b: float = 160.0
@@ -144,20 +173,31 @@ func _eval_profile_raw(world_s: float) -> void:
 	var w_bor: float = _sector_envelope(m, 9900.0, 10800.0, b)
 	var inv_w: float = 1.0 / maxf(0.00001, w_str + w_asc + w_brg + w_swp + w_dsc + w_trs + w_fst + w_sbn + w_cyn + w_hgc + w_sky + w_bor)
 
+	# Prevent Eastbound Sweep and Avalanche Tunnel envelopes from bleeding into the 360-degree helix
+	if m > 3500.0 and m < 3800.0:
+		w_swp *= 1.0 - smoothstep(3550.0, 3655.0, m)
+	if m > 4300.0 and m < 4600.0:
+		w_trs *= smoothstep(4445.0, 4550.0, m)
+	inv_w = 1.0 / maxf(0.00001, w_str + w_asc + w_brg + w_swp + w_dsc + w_trs + w_fst + w_sbn + w_cyn + w_hgc + w_sky + w_bor)
+
+	var w_helix: float = _spiral_helix_w(m)
+	var w_sp_sector: float = _sector_envelope(m, SPIRAL_SECTOR_START, SPIRAL_SECTOR_END, 55.0)
+	_pf_spiral_w = w_sp_sector
+
 	var sbn_phase: float = clampf((m - 6300.0) * (1.0 / 900.0), 0.0, 1.0)
 	var sbn_kappa: float = sin(sbn_phase * TAU) * 0.0014
 
 	_pf_curv = (
 		w_asc * 0.00035 + w_swp * -0.0013 +
-		w_dsc * 0.0004 + w_sbn * sbn_kappa +
+		w_sbn * sbn_kappa +
 		w_hgc * 0.0012 + w_bor * -0.0007
-	) * inv_w
+	) * inv_w + w_helix * SPIRAL_KAPPA
 
 	_pf_grade = (
 		w_asc * 0.085 + w_swp * -0.035 +
-		w_dsc * -0.095 + w_trs * -0.025 + w_sbn * 0.020 +
+		w_trs * -0.025 + w_sbn * 0.020 +
 		w_cyn * 0.030 + w_hgc * 0.080 + w_bor * -0.060
-	) * inv_w
+	) * inv_w + w_helix * SPIRAL_GRADE
 
 	_pf_bank = clampf(_pf_curv * 14.0, -0.055, 0.055)
 	_pf_bridge_w = clampf((w_brg + w_fst * 0.95 + w_sky) * inv_w, 0.0, 1.0)
@@ -166,15 +206,15 @@ func _eval_profile_raw(world_s: float) -> void:
 	_pf_tunnel_w = smoothstep(0.18, 0.55, maxf(_pf_trestle_w, bore_w))
 	_pf_canyon_w = clampf(w_cyn * inv_w, 0.0, 1.0)
 	_pf_cliff_side = (
-		w_asc * -1.0 + w_swp * -0.65 + w_dsc * -0.85 + w_sbn * -0.30 +
+		w_asc * -1.0 + w_swp * -0.65 + w_dsc * -1.0 + w_sbn * -0.30 +
 		w_hgc * 1.0 + w_bor * -0.75
 	) * inv_w
 	_pf_cliff_height = (
-		w_asc * 78.0 + w_swp * 52.0 + w_dsc * 82.0 + w_trs * 58.0 + w_sbn * 54.0 +
+		w_asc * 78.0 + w_swp * 52.0 + w_dsc * 140.0 + w_trs * 58.0 + w_sbn * 54.0 +
 		w_hgc * 94.0 + w_cyn * 92.0 + w_bor * 90.0
 	) * inv_w
 	_pf_valley_depth = (
-		w_str * 18.0 + w_asc * 54.0 + w_brg * 95.0 + w_swp * 38.0 + w_dsc * 64.0 + w_trs * 74.0 +
+		w_str * 18.0 + w_asc * 54.0 + w_brg * 95.0 + w_swp * 38.0 + w_dsc * 180.0 + w_trs * 74.0 +
 		w_fst * 78.0 + w_sbn * 36.0 + w_cyn * 10.0 + w_hgc * 52.0 + w_sky * 115.0 + w_bor * 42.0
 	) * inv_w
 	_pf_sector_idx = mini(TRACK_SECTORS.size() - 1, int(floor(m / SECTOR_LEN)))
@@ -184,7 +224,7 @@ func eval_profile(world_s: float) -> Dictionary:
 	_eval_profile_raw(world_s)
 	return {
 		"curvature": _pf_curv, "grade": _pf_grade, "bank": _pf_bank,
-		"bridge_w": _pf_bridge_w, "trestle_w": _pf_trestle_w, "tunnel_w": _pf_tunnel_w, "canyon_w": _pf_canyon_w,
+		"bridge_w": _pf_bridge_w, "trestle_w": _pf_trestle_w, "tunnel_w": _pf_tunnel_w, "canyon_w": _pf_canyon_w, "spiral_w": _pf_spiral_w,
 		"cliff_side": _pf_cliff_side, "cliff_height": _pf_cliff_height, "valley_depth": _pf_valley_depth,
 		"sector_id": TRACK_SECTORS[_pf_sector_idx]["id"],
 	}
@@ -218,6 +258,7 @@ func _fill_frame_idx(idx: int, x: float, y: float, z: float, yaw: float, world_s
 	_trestle_w[idx] = _pf_trestle_w
 	_tunnel_w[idx] = _pf_tunnel_w
 	_canyon_w[idx] = _pf_canyon_w
+	_spiral_w[idx] = _pf_spiral_w
 	_cliff_side[idx] = _pf_cliff_side
 	_cliff_height[idx] = _pf_cliff_height
 	_valley_depth[idx] = _pf_valley_depth
@@ -297,6 +338,7 @@ func eval_frame(u: float) -> void:
 	ev_trestle_w = lerpf(_trestle_w[i0], _trestle_w[i1], t)
 	ev_tunnel_w = lerpf(_tunnel_w[i0], _tunnel_w[i1], t)
 	ev_canyon_w = lerpf(_canyon_w[i0], _canyon_w[i1], t)
+	ev_spiral_w = lerpf(_spiral_w[i0], _spiral_w[i1], t)
 	ev_cliff_side = lerpf(_cliff_side[i0], _cliff_side[i1], t)
 	ev_cliff_height = lerpf(_cliff_height[i0], _cliff_height[i1], t)
 	ev_valley_depth = lerpf(_valley_depth[i0], _valley_depth[i1], t)
@@ -334,6 +376,7 @@ func sample(u: float) -> Dictionary:
 		"trestle_w": ev_trestle_w,
 		"tunnel_w": ev_tunnel_w,
 		"canyon_w": ev_canyon_w,
+		"spiral_w": ev_spiral_w,
 		"cliff_side": ev_cliff_side,
 		"cliff_height": ev_cliff_height,
 		"valley_depth": ev_valley_depth,
@@ -379,6 +422,6 @@ func get_track_hud() -> Dictionary:
 		"tagline": info["tagline"],
 		"grade_deg": int(round(rad_to_deg(atan(_pf_grade)))),
 		"curve_deg": int(round(rad_to_deg(_pf_curv * GameData.TRAIN_TOTAL_LEN))),
-		"is_bridge": _pf_bridge_w > 0.35 or _pf_trestle_w > 0.35,
+		"is_bridge": _pf_bridge_w > 0.35 or _pf_trestle_w > 0.35 or _pf_spiral_w > 0.35,
 		"is_tunnel": _pf_tunnel_w > 0.35,
 	}
