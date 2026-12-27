@@ -1626,28 +1626,35 @@ func get_log_live_telemetry(log_id: String) -> String:
 	return ""
 
 
+const VISUAL_SPEED_SLOW: float = 10.0
+const VISUAL_SPEED_NORMAL: float = 22.8
+const VISUAL_SPEED_FAST: float = 68.1
+
+
 static func visual_speed_for(thr: float, pace_kms: float) -> float:
-	# Target visual scroll speeds (m/s): STOP 0 · SLOW ~22 · 1x ~72 · FAST ~285.
-	# Legacy visual speed was distance_km * 48 -> pace * 48 m/s (~4 / ~9 / ~15 m/s).
+	# Exact visual scroll speeds (m/s): STOP 0 · SLOW 10.0 · 1x 22.8 · FAST 68.1.
+	# Intermediate throttle values interpolate smoothly while accelerating or braking.
 	var tc: float = clampf(thr, 0.0, 1.65)
 	if tc <= 0.001 or pace_kms <= 0.0005:
 		return 0.0
-	var v: float
 	if tc <= 0.45:
-		v = lerpf(0.0, 22.0, tc / 0.45)
+		return lerpf(0.0, VISUAL_SPEED_SLOW, tc / 0.45)
 	elif tc <= 1.0:
-		v = lerpf(22.0, 72.0, (tc - 0.45) / 0.55)
-	else:
-		v = lerpf(72.0, 285.0, (tc - 1.0) / 0.65)
-	# Keep weather / loco-efficiency / boost influence subtle (+/- ~15%)
-	var nominal: float = 0.19 * tc
-	var ratio: float = clampf(pace_kms / maxf(nominal, 0.0001), 0.6, 1.6)
-	return v * lerpf(1.0, ratio, 0.2)
+		return lerpf(VISUAL_SPEED_SLOW, VISUAL_SPEED_NORMAL, (tc - 0.45) / 0.55)
+	return lerpf(VISUAL_SPEED_NORMAL, VISUAL_SPEED_FAST, (tc - 1.0) / 0.65)
 
 
 static func speed_feel(gs_visual_mps: float) -> float:
-	# 0 at STOP, ~0.25 at 1x, 1.0 at FAST
-	return clampf(gs_visual_mps / 285.0, 0.0, 1.0)
+	# Preserve each throttle mode's previous effect intensity on the new speed scale:
+	# 0 at STOP, ~0.077 at SLOW, ~0.253 at 1x, 1.0 at FAST.
+	var v: float = maxf(gs_visual_mps, 0.0)
+	var slow_feel: float = 22.0 / 285.0
+	var normal_feel: float = 72.0 / 285.0
+	if v <= VISUAL_SPEED_SLOW:
+		return lerpf(0.0, slow_feel, v / VISUAL_SPEED_SLOW)
+	elif v <= VISUAL_SPEED_NORMAL:
+		return lerpf(slow_feel, normal_feel, (v - VISUAL_SPEED_SLOW) / (VISUAL_SPEED_NORMAL - VISUAL_SPEED_SLOW))
+	return lerpf(normal_feel, 1.0, clampf((v - VISUAL_SPEED_NORMAL) / (VISUAL_SPEED_FAST - VISUAL_SPEED_NORMAL), 0.0, 1.0))
 
 
 func get_revolution() -> int:

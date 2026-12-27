@@ -605,7 +605,7 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		0.25, 1.35
 	)
 	var wind_speed: float = 26.0 + intensity * 32.0 + gs.throttle_cur * 26.0 + turb * (62.0 if is_gust else 20.0)
-	# Speed feel: 0 at STOP, ~0.25 at 1x, 1.0 at FAST (visual scroll m/s / 285)
+	# Speed feel: 0 at STOP, ~0.25 at 1x, 1.0 at FAST (normalized to the 10.0 / 22.8 / 68.1 m/s visual speeds)
 	var feel: float = GameState.speed_feel(gs.visual_speed_mps) if gs.started else 0.0
 	slipstream_intensity = feel
 	var moving_k: float = clampf(gs.throttle_cur / 0.45, 0.0, 1.0) if gs.started else 0.0
