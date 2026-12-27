@@ -94,6 +94,7 @@ func _ready() -> void:
 	_sun = get_node_or_null("../Sun") as DirectionalLight3D
 	_sky_fill = get_node_or_null("../SkyFill") as DirectionalLight3D
 	_rim_light = get_node_or_null("../RimLight") as DirectionalLight3D
+	_aim_side_sun()
 
 	if _env != null:
 		_env.fog_enabled = true
@@ -230,22 +231,24 @@ void sky() {
 	float aur_wave = 0.5 + 0.5 * sin(atan(dir.z, dir.x) * 4.5 + u_time * 0.25);
 	col += u_aur_sky * aur_band * max(u_aurora, 0.38) * (0.30 + 0.24 * aur_wave) * (0.45 + 0.55 * c1);
 
-	// Biome-specific warm dusk horizon scatter toward the low sun/forward direction
-	vec3 dusk_dir = normalize(vec3(0.90, 0.12, -0.42));
+	// Dusk scatter sits on the low side sun. Kept dim so the horizon stays under the snow.
+	vec3 dusk_dir = normalize(vec3(-0.80, 0.28, 0.53));
 	float dusk_az = pow(max(0.0, dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(dusk_dir.x, 0.0, dusk_dir.z)))), 1.9);
 	float dusk_band = exp(-abs(h - 0.04) * 6.8);
 	vec3 dusk_col = mix(u_dusk_low, u_dusk_high, clamp(hc * 2.8, 0.0, 1.0));
-	col += dusk_col * dusk_az * dusk_band * 0.68;
+	col += dusk_col * dusk_az * dusk_band * 0.36;
 
-	// Horizon mist blend
-	vec3 hor_final = mix(u_horizon, mix(u_dusk_low, u_dusk_high, 0.45) * 0.88, dusk_az * 0.44);
-	col = mix(col, hor_final, exp(-abs(h) * 9.5) * 0.54);
+	// Horizon mist blend. u_horizon stays under the snow without dropping into a void.
+	vec3 hor_final = mix(u_horizon, mix(u_dusk_low, u_dusk_high, 0.45) * 0.62, dusk_az * 0.30);
+	col = mix(col, hor_final, exp(-abs(h) * 9.0) * 0.48);
 
 	// Real CC0 Poly Haven overcast snow HDRI panorama for natural sky & IBL reflections
 	if (u_has_pano > 0.5) {
 		vec2 pano_uv = vec2(atan(dir.z, dir.x) * 0.15915494 + 0.5, acos(clamp(dir.y, -1.0, 1.0)) * 0.31830988);
 		vec3 pano_col = texture(u_sky_pano, pano_uv).rgb;
 		vec3 pano_tinted = mix(pano_col, mix(u_horizon, u_mid, clamp(hc * 1.4, 0.0, 1.0)), 0.24);
+		float pano_hor = exp(-max(h, 0.0) * 7.5);
+		pano_tinted = mix(pano_tinted, pano_tinted * vec3(0.62, 0.70, 0.78), pano_hor * 0.38);
 		col = mix(col, pano_tinted, 0.68);
 	}
 
@@ -426,6 +429,22 @@ func _build_blizzard() -> void:
 		_prow_seeds.append(Vector3(rng.randf(), rng.randf(), rng.randf()))
 
 
+# Low side sun over the chase camera's shoulder: 16 degrees up, behind the train (-X)
+# and to the right (+Z), so the faces aimed at the camera are lit and the far side is in shade.
+# world_generator reads Sun.basis.z, which points back along the ray.
+func _side_sun_to() -> Vector3:
+	var elev := deg_to_rad(16.0)
+	var horiz := Vector2(-0.75, 0.50).normalized()
+	return Vector3(horiz.x * cos(elev), sin(elev), horiz.y * cos(elev))
+
+
+func _aim_side_sun() -> void:
+	if _sun == null:
+		return
+	var to_sun := _side_sun_to()
+	_sun.look_at(_sun.global_position - to_sun, Vector3.UP)
+
+
 func get_fog_color() -> Color:
 	return _current_fog_color
 
@@ -457,9 +476,9 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 			mid_c = mid_c.lerp(Color8(26, 86, 98), 0.46)
 			hor_c = hor_c.lerp(Color8(84, 164, 162), 0.34)
 		_:
-			# Bright overcast polar sky-blue atmospheric haze (#b9ccde)
-			haze_c = haze_c.lerp(Color8(185, 204, 222), 0.68)
-			hor_c = hor_c.lerp(Color8(194, 210, 226), 0.58)
+			# Cold haze. The horizon is steel, darker than the snow, and still a sky rather than a void.
+			haze_c = haze_c.lerp(Color8(176, 194, 210), 0.58)
+			hor_c = hor_c.lerp(Color8(118, 140, 160), 0.48)
 
 	var sample_u: float = gs.player_x if gs.started else GameData.TRAIN_TOTAL_LEN * 0.5
 	track.eval_frame(clampf(sample_u, 0.0, GameData.TRAIN_TOTAL_LEN))
@@ -504,8 +523,9 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		_env.fog_density += (target_dens - _env.fog_density) * minf(1.0, dt * 2.2)
 		_env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if ib > 0.65 else Environment.REFLECTION_SOURCE_SKY
 		_env.ambient_light_color = haze_c.lightened(0.05).lerp(Color(0.50, 0.49, 0.48), ib * 0.96)
-		_env.ambient_light_energy = lerpf(0.42, 0.50, ib) * amb_scale
-		_env.tonemap_exposure = lerpf(0.88, 0.90, ib)
+		# Exterior only is darker, so the snow keeps grey detail. The carriage interior stays at the old exposure.
+		_env.ambient_light_energy = lerpf(0.38, 0.50, ib) * amb_scale
+		_env.tonemap_exposure = lerpf(0.80, 0.90, ib)
 		_env.glow_intensity = lerpf(0.36, 0.24, ib)
 		_env.glow_hdr_threshold = lerpf(1.06, 1.12, ib)
 
@@ -527,7 +547,7 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		var moon_rot := Basis(Vector3.UP, -track.world_heading_rad) * _moon_base_dir
 		_sky_shader_mat.set_shader_parameter("u_top", top_c.lerp(Color(0.09, 0.16, 0.25), 0.32))
 		_sky_shader_mat.set_shader_parameter("u_mid", mid_c.lerp(Color(0.22, 0.32, 0.42), 0.32))
-		_sky_shader_mat.set_shader_parameter("u_horizon", hor_c.lerp(Color(0.56, 0.60, 0.64), 0.32))
+		_sky_shader_mat.set_shader_parameter("u_horizon", hor_c.lerp(Color(0.42, 0.50, 0.58), 0.22))
 		_sky_shader_mat.set_shader_parameter("u_dusk_low", dl)
 		_sky_shader_mat.set_shader_parameter("u_dusk_high", dh)
 		_sky_shader_mat.set_shader_parameter("u_aur_sky", al * 0.82)
@@ -567,14 +587,14 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	}
 	if _sun != null:
 		var sun_tint: Color = (sun_map.get(c_from, Color(0.949, 0.969, 1.0)) as Color).lerp(sun_map.get(c_to, Color(0.949, 0.969, 1.0)) as Color, c_k)
-		var sun_energy: float = 1.16 if gs.weather_id == "clear" else (0.86 if gs.weather_id == "whiteout" else 1.04)
+		var sun_energy: float = 1.32 if gs.weather_id == "clear" else (0.96 if gs.weather_id == "whiteout" else 1.22)
 		_sun.light_cull_mask = ext_mask
 		_sun.light_color = sun_tint
 		_sun.light_energy = sun_energy * light_scale * cut_dim
 		_sun.shadow_opacity = lerpf(0.65, 0.82, 0.5 if cam_mode == "cutaway" else 0.0)
 	if _sky_fill != null:
 		var fill_tint: Color = (fill_map.get(c_from, Color(0.60, 0.75, 0.90)) as Color).lerp(fill_map.get(c_to, Color(0.60, 0.75, 0.90)) as Color, c_k)
-		var base_fill: float = 0.46 if gs.weather_id == "whiteout" else 0.38
+		var base_fill: float = 0.40 if gs.weather_id == "whiteout" else 0.28
 		_sky_fill.light_cull_mask = ext_mask
 		_sky_fill.light_color = fill_tint
 		_sky_fill.light_energy = base_fill * light_scale * cut_dim
@@ -582,7 +602,7 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		var rim_tint: Color = (rim_map.get(c_from, Color(0.72, 0.86, 0.98)) as Color).lerp(rim_map.get(c_to, Color(0.72, 0.86, 0.98)) as Color, c_k)
 		if gs.weather_id == "aurora_storm":
 			rim_tint = rim_tint.lerp(Color(0.36, 0.92, 0.74), 0.55)
-		var base_rim: float = 0.60 if gs.weather_id == "aurora_storm" else 0.46
+		var base_rim: float = 0.52 if gs.weather_id == "aurora_storm" else 0.24
 		_rim_light.light_cull_mask = ext_mask
 		_rim_light.light_color = rim_tint
 		_rim_light.light_energy = base_rim * light_scale * cut_dim
