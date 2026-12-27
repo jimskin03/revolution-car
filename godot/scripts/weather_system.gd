@@ -5,8 +5,8 @@ extends Node3D
 # flowing emerald-cyan-violet aurora curtains, biome-reactive tri-point lighting with soft shadows,
 # exponential depth fog, tunnel darkness plunge, and soft crystalline snowflake blizzard.
 
-const FAR_SNOW_COUNT: int = 520
-const STREAK_COUNT: int = 420
+const FAR_SNOW_COUNT: int = 180
+const STREAK_COUNT: int = 100
 const BOGIE_SNOW_COUNT: int = 260
 
 const DUSK_LOW_MAP: Dictionary = {
@@ -332,7 +332,7 @@ func _build_blizzard() -> void:
 	fm.transform_format = MultiMesh.TRANSFORM_3D
 	fm.instance_count = FAR_SNOW_COUNT
 	var f_quad := QuadMesh.new()
-	f_quad.size = Vector2(0.42, 0.42)
+	f_quad.size = Vector2(0.24, 0.24)
 	fm.mesh = f_quad
 	_far_snow_mat = StandardMaterial3D.new()
 	_far_snow_mat.albedo_texture = flake_tex
@@ -355,7 +355,7 @@ func _build_blizzard() -> void:
 	sm.transform_format = MultiMesh.TRANSFORM_3D
 	sm.instance_count = STREAK_COUNT
 	var s_box := BoxMesh.new()
-	s_box.size = Vector3(2.8, 0.055, 0.055)
+	s_box.size = Vector3(1.15, 0.03, 0.03)
 	sm.mesh = s_box
 	_streak_mat = StandardMaterial3D.new()
 	_streak_mat.albedo_color = Color(0.90, 0.95, 0.99, 0.45)
@@ -368,7 +368,10 @@ func _build_blizzard() -> void:
 	_streak_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_streak_mm)
 	for _i in range(STREAK_COUNT):
-		_streak_pos.append(Vector3(rng.randf_range(-10.0, 195.0), rng.randf_range(-1.0, 24.0), rng.randf_range(-44.0, 44.0)))
+		var sz: float = rng.randf_range(16.0, 46.0)
+		if rng.randf() < 0.5:
+			sz = -sz
+		_streak_pos.append(Vector3(rng.randf_range(-10.0, 195.0), rng.randf_range(-1.0, 24.0), sz))
 		_streak_spd.append(rng.randf_range(0.75, 1.35))
 
 	# Layer 3: Soft billowing undercarriage & bogie snowflake spray
@@ -594,7 +597,7 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	var avoid_z_pad: float = GameData.CAR_HALF_W + 2.6
 	var far_mm: MultiMesh = _far_snow_mm.multimesh
 
-	_far_snow_mat.albedo_color.a = clampf(0.36 + intensity * 0.36, 0.24, 0.88)
+	_far_snow_mat.albedo_color.a = clampf(0.22 + intensity * 0.24, 0.14, 0.50)
 	for i in range(FAR_SNOW_COUNT):
 		var p: Vector3 = _far_snow_pos[i]
 		p.x -= wind_speed * 0.45 * dt
@@ -617,8 +620,8 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 					out_p += ac_r * ((1.0 if lz >= 0.0 else -1.0) * (GameData.CAR_HALF_W + 3.2 - absf(lz)))
 		far_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, out_p))
 
-	_streak_mat.albedo_color.a = clampf(0.18 + intensity * 0.38, 0.12, 0.72)
-	var s_len_scale: float = clampf(0.75 + intensity * 0.85, 0.6, 2.2)
+	_streak_mat.albedo_color.a = clampf(0.08 + intensity * 0.16, 0.05, 0.28)
+	var s_len_scale: float = clampf(0.45 + intensity * 0.35, 0.35, 0.90)
 	var streak_basis: Basis = ac_basis.scaled(Vector3(s_len_scale, 1.0, 1.0))
 	var streak_mm: MultiMesh = _streak_mm.multimesh
 	for i in range(STREAK_COUNT):
@@ -631,6 +634,8 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		elif p.y - cy > max_y: p.y -= max_y + 14.0
 		if p.z - cz < -hz: p.z += hz * 2.0
 		elif p.z - cz > hz: p.z -= hz * 2.0
+		if absf(p.z - cz) < 14.0:
+			p.z = cz + (14.0 if p.z >= cz else -14.0)
 		_streak_pos[i] = p
 		var out_p: Vector3 = p
 		var d: Vector3 = p - ac_pos

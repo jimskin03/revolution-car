@@ -21,7 +21,10 @@ const PYLON_COUNT: int = 16
 const TUNNEL_ARCH_COUNT: int = 34
 const GANTRY_COUNT: int = 18
 const PROP_SPAN_X: float = 2300.0
-const PROPS_PER_CONTINENT: int = 300
+# Six ruin groups along the span (~383 m apart), alternating sides, so one
+# forward view holds one cluster and the snow between them stays empty.
+const CLUSTER_COUNT: int = 6
+const CLUSTER_DEBRIS: int = 10
 const VALLEY_MIST_COUNT: int = 36
 const MAX_RUBBLE_PER_CONTINENT: int = 96
 
@@ -337,6 +340,73 @@ func _prop_category(prop_id: String) -> String:
 	if prop_id in INFRA_PROPS:
 		return "infra"
 	return "nature"
+
+
+# bury fraction of the leaned height, and the maximum slope tilt in radians.
+func _prop_seat(prop_id: String, cat: String, collapse_state: int) -> Vector2:
+	if prop_id == "pine_cluster" or prop_id.begins_with("cc0_snow_pine") or prop_id in ["cc0_pine_tall", "cc0_acacia_dead", "cc0_palm_tall", "cc0_tree_skeleton"]:
+		return Vector2(0.12, 0.18)
+	if prop_id in ["alpine_peak", "apoc_volcanic_crag", "cc0_mesa_tall", "cc0_cliff_large", "cc0_red_rock", "ice_spire", "cc0_ice_crystal", "cc0_snow_pile"]:
+		return Vector2(0.38, 0.60)
+	if collapse_state >= 1:
+		return Vector2(0.50, 1.10)
+	if cat == "infra":
+		return Vector2(0.42, 0.70)
+	if cat == "building":
+		return Vector2(0.16, 0.22)
+	return Vector2(0.22, 0.35)
+
+
+func _limit_up(n: Vector3, max_tilt_rad: float) -> Vector3:
+	if n.length_squared() < 1e-8:
+		return Vector3.UP
+	var up: Vector3 = n.normalized()
+	if up.y < 0.0:
+		up = -up
+	var max_cos: float = cos(max_tilt_rad)
+	if up.y >= max_cos:
+		return up
+	var horiz := Vector3(up.x, 0.0, up.z)
+	var hlen: float = horiz.length()
+	if hlen < 1e-6:
+		return Vector3.UP
+	var s: float = sin(max_tilt_rad) / hlen
+	return Vector3(horiz.x * s, max_cos, horiz.z * s)
+
+
+# Tilt a posed basis by the rotation that takes world up onto the slope.
+# On flat ground this is the identity, so the built-in lean is unchanged.
+func _reup(basis: Basis, new_up: Vector3) -> Basis:
+	if new_up.length_squared() < 1e-8:
+		return basis
+	var target: Vector3 = new_up.normalized()
+	var c: float = clampf(Vector3.UP.dot(target), -1.0, 1.0)
+	if c > 0.9999:
+		return basis
+	var axis: Vector3
+	var ang: float
+	if c < -0.9999:
+		axis = Vector3.RIGHT
+		ang = PI
+	else:
+		axis = Vector3.UP.cross(target).normalized()
+		ang = acos(c)
+	return Basis(axis, ang) * basis
+
+
+func _ground_normal(side: float, rx: float, rz: float, h_in: float, h_out: float, probe: float) -> Vector3:
+	var dh: float = (h_out - h_in) / maxf(probe * 2.0, 0.001)
+	return Vector3(-rx * side * dh, 1.0, -rz * side * dh).normalized()
+
+
+func _slope_frame(track: TrackSpline, side: float, rx: float, rz: float, dz: float, wr: float, max_tilt: float) -> Dictionary:
+	var probe: float = clampf(wr, 12.0, 26.0)
+	var h_c: float = _terrain_height_ev(track, side, dz)
+	var h_in: float = _terrain_height_ev(track, side, maxf(8.0, dz - probe))
+	var h_out: float = _terrain_height_ev(track, side, dz + probe)
+	var up: Vector3 = _limit_up(_ground_normal(side, rx, rz, h_in, h_out, probe), max_tilt)
+	var surf := Vector3(track.ev_pos.x + rx * side * dz, track.ev_pos.y + h_c, track.ev_pos.z + rz * side * dz)
+	return {"up": up, "surf": surf}
 
 
 func _ready() -> void:
@@ -1659,24 +1729,11 @@ func _build_portals_and_gantries() -> void:
 						if pmat is StandardMaterial3D:
 							var pd := (pmat as StandardMaterial3D).duplicate() as StandardMaterial3D
 							pd.albedo_color = pd.albedo_color * Color(0.46, 0.50, 0.56)
-							if ResourceLoader.exists("res://textures/pbr/rust_rough.jpg"):
-								pd.roughness_texture = load("res://textures/pbr/rust_rough.jpg")
-								pd.uv1_triplanar = true
-								pd.uv1_scale = Vector3(0.16, 0.16, 0.16)
 							pd.roughness = 0.70
 							pd.metallic = 0.56
 							pmi.set_surface_override_material(si, pd)
 			for pch in pn.get_children():
 				p_stack.append(pch)
-		var foot := MeshInstance3D.new()
-		var fb := BoxMesh.new()
-		fb.size = Vector3(5.8, 66.0, 18.0)
-		var fm := StandardMaterial3D.new()
-		fm.albedo_color = Color8(36, 44, 54)
-		foot.mesh = fb
-		foot.material_override = fm
-		foot.position.y = -34.2
-		pylon.add_child(foot)
 		# Twin glowing aviation warning beacons locked directly onto apoc_bridge_pylon spire peaks
 		for sz_b in [-7.50, 7.50]:
 			var bcn := MeshInstance3D.new()
@@ -1979,35 +2036,45 @@ func _build_mid_ruins() -> void:
 		var b_counter: int = 0
 		var c_mats: Array[ShaderMaterial] = []
 
-		for i in range(PROPS_PER_CONTINENT):
-			var seed_base: float = float(c_idx) * 211.0 + float(i) * 31.7
-			var pid: String = String(pool[i % pool.size()])
-			var cat: String = _prop_category(pid)
+		# Clusters of 3–7 full props plus small debris, centers ~383 m apart.
+		# Even clusters sit on the left, past the landmark; odd clusters on the right.
+		var placements: Array[Dictionary] = []
+		var cluster_step: float = PROP_SPAN_X / float(CLUSTER_COUNT)
+		for ci in range(CLUSTER_COUNT):
+			var seed_c: float = float(c_idx) * 211.0 + float(ci) * 97.3
+			var cside: float = -1.0 if (ci % 2 == 0) else 1.0
+			var center_z: float = (340.0 + _seeded(seed_c + 3.0) * 120.0) if cside < 0.0 else (168.0 + _seeded(seed_c + 3.0) * 150.0)
+			var center_x: float = -820.0 + (float(ci) + 0.5) * cluster_step + (_seeded(seed_c) - 0.5) * 36.0
+			var n_core: int = 3 + int(_seeded(seed_c + 2.0) * 5.0)
+			for j in range(n_core + CLUSTER_DEBRIS):
+				var is_debris: bool = j >= n_core
+				var seed_base: float = seed_c + 40.0 + float(j) * 31.7
+				var span_x: float = 58.0 if not is_debris else 40.0
+				var span_z: float = 36.0 if not is_debris else 28.0
+				placements.append({
+					"seed_base": seed_base,
+					"side": cside,
+					"base_x": center_x + (_seeded(seed_base + 4.0) - 0.5) * span_x,
+					"dist_z": center_z + (_seeded(seed_base + 13.0) - 0.5) * span_z,
+					"is_debris": is_debris,
+					"pool_i": placements.size(),
+				})
 
-			var band_roll: float = _seeded(seed_base + 1.0)
-			var dist_z: float
-			var band_scale: float = 1.0
-			var is_near_mid: bool = false
-			if band_roll < 0.25:
-				dist_z = 52.0 + _seeded(seed_base + 2.0) * 90.0
-				band_scale = 0.88
-				is_near_mid = true
-			elif band_roll < 0.55:
-				dist_z = 120.0 + _seeded(seed_base + 2.0) * 210.0
-				band_scale = 1.22
-				is_near_mid = true
-			elif band_roll < 0.80:
-				dist_z = 330.0 + _seeded(seed_base + 2.0) * 390.0
-				band_scale = 1.75
-			else:
-				dist_z = 720.0 + _seeded(seed_base + 2.0) * 630.0
-				band_scale = 2.40
+		for pl in placements:
+			var seed_base: float = float(pl["seed_base"])
+			var pid: String = String(pool[int(pl["pool_i"]) % pool.size()])
+			var cat: String = _prop_category(pid)
+			var is_debris: bool = bool(pl["is_debris"])
+			var dist_z: float = float(pl["dist_z"])
+			var band_scale: float = (0.45 + _seeded(seed_base + 1.0) * 0.17) if is_debris else (1.12 if dist_z < 260.0 else 1.38)
 
 			var hr: Array = PROP_HEIGHT_RANGE.get(pid, [14.0, 26.0])
 			# Keep pine cones reasonably proportioned instead of oversized smooth pyramids
 			if pid == "pine_cluster" or pid.begins_with("cc0_snow_pine"):
 				band_scale = minf(band_scale, 1.15)
 			var target_h: float = lerpf(float(hr[0]), float(hr[1]), _seeded(seed_base + 3.0)) * band_scale
+			if is_debris:
+				target_h = clampf(target_h, 3.4, 8.0)
 			var meta: Dictionary = mesh_cache[pid]
 			var norm_s: float = target_h / float(meta["height"])
 
@@ -2074,26 +2141,18 @@ func _build_mid_ruins() -> void:
 				pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.10
 				roll = (_seeded(seed_base + 7.0) - 0.5) * 0.10
 
-			var rot_scaled_basis: Basis = Basis(Vector3.UP, yaw) * Basis.from_euler(Vector3(pitch, 0.0, roll)) * Basis.from_scale(Vector3.ONE * norm_s)
-			var bstats: Dictionary = _compute_rotated_aabb_stats(meta["centered_aabb"], rot_scaled_basis)
+			var lean_basis: Basis = Basis.from_euler(Vector3(pitch, 0.0, roll)) * Basis.from_scale(Vector3.ONE * norm_s)
+			var bstats: Dictionary = _compute_rotated_aabb_stats(meta["centered_aabb"], lean_basis)
 			var world_r: float = float(bstats["world_r"])
-			var rot_min_y: float = float(bstats["rot_min_y"])
-			var rot_h: float = float(bstats["rot_h"])
+			var bottom: float = -float(bstats["rot_min_y"])
+			var vert_h: float = float(bstats["rot_h"])
+			var seat: Vector2 = _prop_seat(pid, cat, collapse_state)
 
 			var min_safe_z: float = 28.0 + world_r * 1.24
 			dist_z = maxf(dist_z, min_safe_z)
 
-			var sink_m: float = 4.6
-			if cat == "building":
-				if collapse_state == 2:
-					sink_m = 4.4 + rot_h * 0.24
-				elif collapse_state == 1:
-					sink_m = 4.2 + rot_h * 0.18
-			elif cat == "infra":
-				sink_m = 4.8
-
-			var base_x: float = (float(i) / float(PROPS_PER_CONTINENT)) * PROP_SPAN_X - 820.0 + (_seeded(seed_base + 4.0) - 0.5) * 32.0
-			var side: float = -1.0 if (i % 2 == 0) else 1.0
+			var base_x: float = float(pl["base_x"])
+			var side: float = float(pl["side"])
 			var slot := {
 				"prop_id": pid,
 				"category": cat,
@@ -2107,8 +2166,11 @@ func _build_mid_ruins() -> void:
 				"min_safe_z": min_safe_z,
 				"world_r": world_r,
 				"scale": norm_s,
-				"rot_scaled_basis": rot_scaled_basis,
-				"min_y_off": -rot_min_y - sink_m,
+				"lean_basis": lean_basis,
+				"bottom": bottom,
+				"vert_h": vert_h,
+				"bury_k": seat.x,
+				"tilt_k": seat.y,
 				"custom": Color(grime_amt, frost_amt, noise_seed, float(collapse_state) * 0.5),
 				"fade_seed": _seeded(seed_base + 14.0),
 				"hidden": false,
@@ -2121,7 +2183,7 @@ func _build_mid_ruins() -> void:
 			(buckets[pid] as Array).append(slot)
 
 			# Anchor rubble debris cluster around near/mid fallen & collapsing buildings
-			if is_near_mid and (cat == "building" or cat == "infra") and collapse_state >= 1 and rubble_slots.size() < MAX_RUBBLE_PER_CONTINENT:
+			if not is_debris and (cat == "building" or cat == "infra") and collapse_state >= 1 and rubble_slots.size() < MAX_RUBBLE_PER_CONTINENT:
 				var r_off_x: float = (_seeded(seed_base + 16.0) - 0.5) * minf(world_r * 0.9, 18.0)
 				var r_dist: float = maxf(28.0, dist_z + (_seeded(seed_base + 17.0) - 0.45) * minf(world_r * 0.7, 14.0))
 				var r_scale: float = clampf(world_r * 0.14, 1.35, 3.8)
@@ -2536,6 +2598,17 @@ func _opening_viaduct_w(ws: float) -> float:
 		return 0.0
 	return 1.0 - smoothstep(640.0, 880.0, d)
 
+
+func _on_real_viaduct(bridge_w: float, trestle_w: float, opening_w: float, tunnel_w: float) -> bool:
+	return (bridge_w > 0.22 or trestle_w > 0.22 or opening_w > 0.45) and tunnel_w < 0.25
+
+
+# Hide the wires that cross the chase lens. They return ahead of the locomotive and behind the rear.
+func _chase_cable_fade(u: float) -> float:
+	var ahead: float = smoothstep(168.0, 248.0, u)
+	var behind: float = 1.0 - smoothstep(-70.0, -8.0, u)
+	return clampf(ahead + behind, 0.0, 1.0)
+
 func _terrain_height_ev(track: TrackSpline, side: float, abs_z: float) -> float:
 	return _terrain_height_params(
 		maxf(maxf(track.ev_bridge_w, track.ev_trestle_w), _opening_viaduct_w(track.ev_world_s)),
@@ -2593,14 +2666,18 @@ func _rebuild_all_ribbons(track: TrackSpline) -> void:
 		var ci1: int = cab_stride + ci0
 		var ci2: int = cab_stride * 2 + ci0
 		var ci3: int = cab_stride * 3 + ci0
-		_cab_verts[ci0] = p + r * -0.036 + up * c0y
-		_cab_verts[ci0 + 1] = p + r * 0.036 + up * c0y
-		_cab_verts[ci1] = p + r * -0.042 + up * c1y
-		_cab_verts[ci1 + 1] = p + r * 0.042 + up * c1y
-		_cab_verts[ci2] = p + r * -4.298 + up * c2y
-		_cab_verts[ci2 + 1] = p + r * -4.202 + up * c2y
-		_cab_verts[ci3] = p + r * 4.202 + up * c2y
-		_cab_verts[ci3 + 1] = p + r * 4.298 + up * c2y
+		var cable_fade: float = _chase_cable_fade(u)
+		var hw0: float = 0.036 * cable_fade
+		var hw1: float = 0.042 * cable_fade
+		var hw2: float = 0.048 * cable_fade
+		_cab_verts[ci0] = p + r * -hw0 + up * c0y
+		_cab_verts[ci0 + 1] = p + r * hw0 + up * c0y
+		_cab_verts[ci1] = p + r * -hw1 + up * c1y
+		_cab_verts[ci1 + 1] = p + r * hw1 + up * c1y
+		_cab_verts[ci2] = p + r * (-4.25 - hw2) + up * c2y
+		_cab_verts[ci2 + 1] = p + r * (-4.25 + hw2) + up * c2y
+		_cab_verts[ci3] = p + r * (4.25 - hw2) + up * c2y
+		_cab_verts[ci3 + 1] = p + r * (4.25 + hw2) + up * c2y
 		_cab_norms[ci0] = up; _cab_norms[ci0 + 1] = up
 		_cab_norms[ci1] = up; _cab_norms[ci1 + 1] = up
 		_cab_norms[ci2] = up; _cab_norms[ci2 + 1] = up
@@ -2611,11 +2688,11 @@ func _rebuild_all_ribbons(track: TrackSpline) -> void:
 		_cab_uvs[ci3] = Vector2(uv_c, 0.0); _cab_uvs[ci3 + 1] = Vector2(uv_c, 1.0)
 
 		# Swooping twin parabolic suspension cables synced to pylon_step = 128.0 m
-		var on_susp: bool = track.ev_bridge_w > 0.22 or _opening_viaduct_w(ws) > 0.35 or (absf(track.ev_cliff_side) > 0.45 and track.ev_tunnel_w < 0.2)
+		var on_susp: bool = _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(ws), track.ev_tunnel_w)
 		var ph_s: float = fposmod(ws - 76.0, 128.0) / 128.0
 		var arch_t: float = absf(ph_s * 2.0 - 1.0)
 		var sy: float = 4.2 + 34.0 * arch_t * arch_t
-		var shw: float = 0.16 if on_susp else 0.0
+		var shw: float = (0.16 if on_susp else 0.0) * cable_fade
 		var si0: int = i * 2
 		var si1: int = cab_stride + si0
 		_susp_verts[si0] = p + r * (-7.45 - shw) + up * sy
@@ -2813,21 +2890,10 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 			var c_k: float = maxf(0.0, track.ev_curv * side)
 			if c_k > 0.0004:
 				dz = maxf(min_z, minf(dz, 0.68 / c_k))
-			var gy_mid: float = _terrain_height_ev(track, side, dz)
-			var gy_local: float = gy_mid
-			var slope_sink: float = 2.6
-			if dz < 280.0:
-				var probe: float = minf(wr * 0.7, 22.0)
-				var gy_in: float = _terrain_height_ev(track, side, maxf(18.0, dz - probe))
-				var gy_out: float = _terrain_height_ev(track, side, dz + probe)
-				gy_local = minf(gy_mid, minf(gy_in, gy_out))
-				slope_sink += maxf(0.0, maxf(gy_in, gy_out) - gy_local) * 0.35
-			else:
-				var gy_in_f: float = _terrain_height_ev(track, side, maxf(18.0, dz - 18.0))
-				gy_local = minf(gy_mid, gy_in_f)
-				slope_sink += maxf(0.0, maxf(gy_mid, gy_in_f) - gy_local) * 0.30
-			var gy: float = track.ev_pos.y + gy_local - slope_sink
-			var base_basis: Basis = sl["rot_scaled_basis"] as Basis
+			var seat: Dictionary = _slope_frame(track, side, rx, rz, dz, wr, float(sl["tilt_k"]))
+			var ground_up: Vector3 = seat["up"]
+			var surf: Vector3 = seat["surf"]
+			var flat_basis: Basis = Basis(Vector3.UP, float(sl["yaw"])) * (sl["lean_basis"] as Basis)
 			var extra_sink: float = 0.0
 			var tremor_x: float = 0.0
 			var tremor_z: float = 0.0
@@ -2851,15 +2917,17 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 					var fall_dir: float = float(sl["collapse_dir"])
 					var topple_ang: float = ease_p * 1.18 * side # outward away from rails
 					var twist_ang: float = ease_p * 0.28 * fall_dir
-					base_basis = Basis.from_euler(Vector3(twist_ang, 0.0, topple_ang)) * base_basis
+					flat_basis = Basis.from_euler(Vector3(twist_ang, 0.0, topple_ang)) * flat_basis
 					extra_sink = ease_p * (4.2 + minf(wr * 0.16, 6.5))
 					if cp < 0.88:
 						var shake: float = (1.0 - cp) * 0.55
 						tremor_x = sin(_active_cat_time * 38.0 + float(sl["fade_seed"]) * 25.0) * shake
 						tremor_z = cos(_active_cat_time * 31.0 + float(sl["fade_seed"]) * 19.0) * shake
 
-			var pos := Vector3(track.ev_pos.x + rx * side * dz + tremor_x, gy + float(sl["min_y_off"]) - extra_sink, track.ev_pos.z + rz * side * dz + tremor_z)
-			var parent_xf := Transform3D(base_basis, pos)
+			var posed: Basis = _reup(flat_basis, ground_up)
+			var bury: float = float(sl["bury_k"]) * float(sl["vert_h"])
+			var pos := surf + ground_up * (float(sl["bottom"]) - bury - extra_sink) + Vector3(tremor_x, 0.0, tremor_z)
+			var parent_xf := Transform3D(posed, pos)
 			for part in parts:
 				(part["mm"] as MultiMesh).set_instance_transform(si, parent_xf * (part["local_xf"] as Transform3D))
 
@@ -2899,9 +2967,11 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 			var rck: float = maxf(0.0, track.ev_curv * rside)
 			if rck > 0.0004:
 				rdz = maxf(rmin_z, minf(rdz, 0.68 / rck))
-			var rgy: float = track.ev_pos.y + _terrain_height_ev(track, rside, rdz)
-			var rpos := Vector3(track.ev_pos.x + rrx * rside * rdz, rgy - 0.85, track.ev_pos.z + rrz * rside * rdz)
-			r_mm.set_instance_transform(ri, Transform3D(rsl["basis"] as Basis, rpos))
+			var rseat: Dictionary = _slope_frame(track, rside, rrx, rrz, rdz, 14.0, 0.85)
+			var rup: Vector3 = rseat["up"]
+			var rsurf: Vector3 = rseat["surf"]
+			var rpos: Vector3 = rsurf + rup * -1.85
+			r_mm.set_instance_transform(ri, Transform3D(_reup(rsl["basis"] as Basis, rup), rpos))
 
 
 func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String, fog_color: Color, fog_density: float = 0.0020) -> void:
@@ -3039,15 +3109,15 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var w_basis: Basis = Basis(Vector3.UP, -track.ev_yaw) * Basis.from_euler(Vector3(0.0, 0.0, _retaining_seeds[i]))
 			ret_mm.set_instance_transform(i, Transform3D(w_basis, pos))
 
-	# Suspension bridge pylons (Colab-baked GLB) across bridges, viaducts, and high ledges
+	# Suspension bridge pylons only on real viaduct spans, so open plains stay open.
 	var pylon_step: float = 128.0
 	var pylon_off: float = fposmod(track.scroll_s, pylon_step)
 	for i in range(_bridge_pylons.size()):
 		var slot: Node3D = _bridge_pylons[i]
 		var u: float = -820.0 + float(i) * pylon_step - pylon_off
 		track.eval_frame(u)
-		var is_ledge_or_brg: bool = track.ev_bridge_w > 0.22 or _opening_viaduct_w(track.ev_world_s) > 0.35 or (absf(track.ev_cliff_side) > 0.45 and track.ev_tunnel_w < 0.2)
-		if is_ledge_or_brg and u > -855.0 and u < 1530.0:
+		var is_viaduct: bool = _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(track.ev_world_s), track.ev_tunnel_w)
+		if is_viaduct and u > -855.0 and u < 1530.0:
 			slot.visible = true
 			var p: Vector3 = track.ev_pos
 			slot.position = Vector3(p.x, p.y - 1.0, p.z)
@@ -3106,7 +3176,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 					var fl: float = 1.0 if fl_sig >= 0.32 else 0.15
 					(linfo["mat"] as StandardMaterial3D).albedo_color = (linfo["base_col"] as Color) * fl
 
-	# Smooth cross-continent blending for 300 post-apocalyptic props + rubble fields
+	# Smooth cross-continent blending for clustered ruins + rubble fields
 	_cat_dt = clampf(t - _last_prop_t, 0.0, 0.05) if _last_prop_t >= 0.0 else 0.016
 	_last_prop_t = t
 	_active_cat_time = t

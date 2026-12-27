@@ -170,10 +170,7 @@ static func get_snowflake_texture() -> ImageTexture:
 			if dist >= 1.0:
 				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
 				continue
-			var ang: float = atan2(dy, dx)
-			var spoke: float = pow(absf(cos(ang * 3.0)), 6.0) * smoothstep(0.05, 0.72, 1.0 - dist) * 0.45
-			var core: float = pow(clampf(1.0 - dist, 0.0, 1.0), 1.8)
-			var alpha: float = clampf(core * 0.88 + spoke, 0.0, 1.0)
+			var alpha: float = pow(clampf(1.0 - dist, 0.0, 1.0), 2.15)
 			img.set_pixel(x, y, Color(0.92, 0.97, 1.0, alpha))
 	var tex := ImageTexture.create_from_image(img)
 	_cache["snowflake"] = tex
