@@ -207,6 +207,20 @@ var _avalanche_far_tex: Texture2D = null
 var _avalanche_backdrop_on: bool = false
 var _avalanche_applied_far: String = ""
 
+# Spiral Descent (route sector "spiral_descent") alpine massif + stone-arched viaduct
+const SPIRAL_PIER_STEP: float = 19.0
+const SPIRAL_PIER_START_S: float = 3520.0
+const SPIRAL_PIER_END_S: float = 4560.0
+const SPIRAL_PORTAL_MIN_S: float = 3630.0
+const SPIRAL_PORTAL_MAX_S: float = 3740.0
+const SPIRAL_PIER_MAX: int = 64
+const SPIRAL_PORTAL_MAX: int = 12
+var _spiral_massif_root: Node3D = null
+var _spiral_piers_mm: MultiMeshInstance3D = null
+var _spiral_portals_mm: MultiMeshInstance3D = null
+var _spiral_active_piers: int = 0
+var _spiral_active_portals: int = 0
+
 var _terrain_left_mi: MeshInstance3D
 var _terrain_right_mi: MeshInstance3D
 var _terrain_left_mesh: ArrayMesh
@@ -425,6 +439,7 @@ func _ready() -> void:
 	_build_landmarks()
 	_build_turbulence_vfx()
 	_build_avalanche_mountains()
+	_build_spiral_descent()
 
 
 func make_soft_disc_tex() -> ImageTexture:
@@ -1284,10 +1299,10 @@ func _build_sky_cylinders() -> void:
 # 4560..5340, smooth fade to 0 at 4380 / 5520. Sub-Glacial Bore (9900..10800) stays untouched.
 func _avalanche_w(ws: float) -> float:
 	var s: float = fposmod(ws, TrackSpline.TRACK_CYCLE_LEN)
-	if s >= 4560.0 and s <= 5340.0:
+	if s >= 4620.0 and s <= 5340.0:
 		return 1.0
-	if s > 4380.0 and s < 4560.0:
-		return smoothstep(4380.0, 4560.0, s)
+	if s > 4480.0 and s < 4620.0:
+		return smoothstep(4480.0, 4620.0, s)
 	if s > 5340.0 and s < 5520.0:
 		return 1.0 - smoothstep(5340.0, 5520.0, s)
 	return 0.0
@@ -1385,6 +1400,185 @@ func _update_avalanche_backdrop(track: TrackSpline, bid: String) -> void:
 			_far_mat.set_shader_parameter("u_map", _far_tex_cache[restore])
 			_far_mat.set_shader_parameter("u_has_map", 1.0)
 		_avalanche_applied_far = restore
+
+
+
+
+func _spiral_terrain_suppress_w(ws: float) -> float:
+	var s: float = fposmod(ws, TrackSpline.TRACK_CYCLE_LEN)
+	if s >= 3520.0 and s <= 4580.0:
+		return 1.0
+	if s > 3400.0 and s < 3520.0:
+		return smoothstep(3400.0, 3520.0, s)
+	if s > 4580.0 and s < 4700.0:
+		return 1.0 - smoothstep(4580.0, 4700.0, s)
+	return 0.0
+
+
+func _spiral_massif_material() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://assets/biomes/avalanche_mountain.gdshader") as Shader
+	m.set_shader_parameter("u_use_ao", 0.0)
+	m.set_shader_parameter("u_flip_normals", 0.0)
+	m.set_shader_parameter("u_rock_dark", Vector3(0.18, 0.21, 0.26))
+	m.set_shader_parameter("u_rock_light", Vector3(0.38, 0.43, 0.50))
+	m.set_shader_parameter("u_snow", Vector3(0.93, 0.96, 0.99))
+	m.set_shader_parameter("u_snow_shade", Vector3(0.76, 0.84, 0.92))
+	return m
+
+
+func _apply_spiral_cull_margin(n: Node, margin: float) -> void:
+	if n is MeshInstance3D:
+		(n as MeshInstance3D).extra_cull_margin = margin
+	for ch in n.get_children():
+		_apply_spiral_cull_margin(ch, margin)
+
+
+func _build_spiral_arch_pier_mesh() -> ArrayMesh:
+	var st := _make_st()
+	# Grounded tapered stone pier column extending deep into rock/chasm (y = -182..-2)
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -92.0, 0.0)), Vector3(3.1, 180.0, 9.2))
+	# Stepped lower batter plinth
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -122.0, 0.0)), Vector3(4.4, 120.0, 11.4))
+	# Upper pier capital corbel supporting the deck
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -2.4, 0.0)), Vector3(4.2, 2.0, 10.2))
+	# Curved stone arch ring spanning 19.0 m forward to the next pier
+	var span: float = SPIRAL_PIER_STEP
+	var half_span: float = span * 0.5
+	var arch_r: float = half_span - 1.2
+	var segs: int = 8
+	for k in range(segs):
+		var a0: float = PI * float(k) / float(segs)
+		var a1: float = PI * float(k + 1) / float(segs)
+		var am: float = 0.5 * (a0 + a1)
+		var x0: float = half_span - cos(a0) * arch_r
+		var y0: float = -1.6 - arch_r * (1.0 - sin(a0))
+		var x1: float = half_span - cos(a1) * arch_r
+		var y1: float = -1.6 - arch_r * (1.0 - sin(a1))
+		var xm: float = 0.5 * (x0 + x1)
+		var ym: float = 0.5 * (y0 + y1)
+		var dx: float = x1 - x0
+		var dy: float = y1 - y0
+		var seg_len: float = maxf(0.5, sqrt(dx * dx + dy * dy)) + 0.35
+		var ang: float = atan2(dy, dx)
+		_st_add_box(st, Transform3D(Basis(Vector3.BACK, ang), Vector3(xm, ym - 0.55, 0.0)), Vector3(seg_len, 1.35, 8.8))
+		# Spandrel infill between arch ring and deck underside
+		var sp_top: float = -1.4
+		var sp_bot: float = ym
+		var sp_h: float = sp_top - sp_bot
+		if sp_h > 0.35:
+			_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(xm, 0.5 * (sp_top + sp_bot), 0.0)), Vector3(absf(dx) + 0.25, sp_h, 8.4))
+	# Stone parapet guardrails along both sides of the bay
+	for side in [-1.0, 1.0]:
+		var zs: float = float(side)
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(half_span, 0.15, zs * 4.65)), Vector3(span + 0.3, 1.1, 0.62))
+	return st.commit()
+
+
+func _build_spiral_portal_pier_mesh() -> ArrayMesh:
+	var st := _make_st()
+	# Two massive flanking stone columns straddling the lower exit track (inner clear width ~13.8 m)
+	for side in [-1.0, 1.0]:
+		var zs: float = float(side)
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -92.0, zs * 8.8)), Vector3(3.4, 180.0, 3.8))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -122.0, zs * 9.4)), Vector3(4.6, 120.0, 5.2))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -3.2, zs * 8.4)), Vector3(4.4, 3.2, 4.6))
+	# Heavy arched stone portal lintel directly under the upper deck (~52 m clearance above lower train roof)
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -2.6, 0.0)), Vector3(3.6, 2.4, 21.8))
+	return st.commit()
+
+
+func _build_spiral_descent() -> void:
+	_spiral_massif_root = Node3D.new()
+	_spiral_massif_root.name = "SpiralDescentMassif"
+	_spiral_massif_root.visible = false
+	add_child(_spiral_massif_root)
+
+	var glb_path: String = "res://models/biomes/spiral_descent_massif.glb"
+	if ResourceLoader.exists(glb_path):
+		var inst := _load_glb(glb_path)
+		inst.name = "MassifMesh"
+		var mat := _spiral_massif_material()
+		_apply_avalanche_material(inst, mat)
+		_apply_spiral_cull_margin(inst, 512.0)
+		_spiral_massif_root.add_child(inst)
+	else:
+		push_warning("Spiral Descent massif missing: " + glb_path)
+
+	var stone_mat := StandardMaterial3D.new()
+	stone_mat.albedo_color = Color8(148, 154, 162)
+	stone_mat.roughness = 0.86
+	if ResourceLoader.exists("res://textures/pbr/concrete_albedo.jpg"):
+		stone_mat.albedo_texture = load("res://textures/pbr/concrete_albedo.jpg")
+		stone_mat.roughness_texture = load("res://textures/pbr/concrete_rough.jpg")
+		stone_mat.uv1_triplanar = true
+		stone_mat.uv1_scale = Vector3(0.10, 0.10, 0.10)
+
+	_spiral_piers_mm = _make_mm(_build_spiral_arch_pier_mesh(), SPIRAL_PIER_MAX, stone_mat, "SpiralArchPiers")
+	_spiral_piers_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_spiral_piers_mm.extra_cull_margin = 128.0
+
+	_spiral_portals_mm = _make_mm(_build_spiral_portal_pier_mesh(), SPIRAL_PORTAL_MAX, stone_mat, "SpiralPortalPiers")
+	_spiral_portals_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_spiral_portals_mm.extra_cull_margin = 128.0
+
+
+func _update_spiral_descent(track: TrackSpline) -> void:
+	if _spiral_massif_root == null or _spiral_piers_mm == null or _spiral_portals_mm == null:
+		return
+	var zero_xf := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, -300.0, 0.0))
+	var cycle: float = TrackSpline.TRACK_CYCLE_LEN
+	var s_mod: float = fposmod(track.scroll_s, cycle)
+	var u_mid: float = TrackSpline.SPIRAL_CENTER_S - s_mod
+	if u_mid > cycle * 0.5:
+		u_mid -= cycle
+	elif u_mid < -cycle * 0.5:
+		u_mid += cycle
+
+	var pier_mm: MultiMesh = _spiral_piers_mm.multimesh
+	var portal_mm: MultiMesh = _spiral_portals_mm.multimesh
+
+	if u_mid < TrackSpline.U_MIN + 16.0 or u_mid > TrackSpline.U_MAX - 16.0:
+		_spiral_massif_root.visible = false
+		_spiral_active_piers = 0
+		_spiral_active_portals = 0
+		for i in range(SPIRAL_PIER_MAX):
+			pier_mm.set_instance_transform(i, zero_xf)
+		for i in range(SPIRAL_PORTAL_MAX):
+			portal_mm.set_instance_transform(i, zero_xf)
+		return
+
+	track.eval_frame(u_mid)
+	var yaw0: float = track.ev_yaw + PI
+	var b0 := Basis(Vector3.UP, -yaw0)
+	var origin: Vector3 = track.ev_pos - b0 * Vector3(0.0, TrackSpline.SPIRAL_DROP_M * 0.5, -TrackSpline.SPIRAL_RADIUS_M)
+	_spiral_massif_root.visible = true
+	_spiral_massif_root.transform = Transform3D(b0, origin)
+
+	var p_idx: int = 0
+	var pt_idx: int = 0
+	var ws: float = SPIRAL_PIER_START_S
+	while ws <= SPIRAL_PIER_END_S + 0.01:
+		var u: float = u_mid + (ws - TrackSpline.SPIRAL_CENTER_S)
+		if u >= -860.0 and u <= 1530.0:
+			track.eval_frame(u)
+			var xf := Transform3D(Basis(Vector3.UP, -track.ev_yaw), track.ev_pos - Vector3(0.0, 0.8, 0.0))
+			if ws >= SPIRAL_PORTAL_MIN_S and ws <= SPIRAL_PORTAL_MAX_S:
+				if pt_idx < SPIRAL_PORTAL_MAX:
+					portal_mm.set_instance_transform(pt_idx, xf)
+					pt_idx += 1
+			else:
+				if p_idx < SPIRAL_PIER_MAX:
+					pier_mm.set_instance_transform(p_idx, xf)
+					p_idx += 1
+		ws += SPIRAL_PIER_STEP
+
+	_spiral_active_piers = p_idx
+	_spiral_active_portals = pt_idx
+	for i in range(p_idx, SPIRAL_PIER_MAX):
+		pier_mm.set_instance_transform(i, zero_xf)
+	for i in range(pt_idx, SPIRAL_PORTAL_MAX):
+		portal_mm.set_instance_transform(i, zero_xf)
 
 
 func _build_abyss_floor() -> void:
@@ -2688,7 +2882,7 @@ func _rebuild_all_ribbons(track: TrackSpline) -> void:
 		_cab_uvs[ci3] = Vector2(uv_c, 0.0); _cab_uvs[ci3 + 1] = Vector2(uv_c, 1.0)
 
 		# Swooping twin parabolic suspension cables synced to pylon_step = 128.0 m
-		var on_susp: bool = _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(ws), track.ev_tunnel_w)
+		var on_susp: bool = track.ev_spiral_w < 0.05 and _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(ws), track.ev_tunnel_w)
 		var ph_s: float = fposmod(ws - 76.0, 128.0) / 128.0
 		var arch_t: float = absf(ph_s * 2.0 - 1.0)
 		var sy: float = 4.2 + 34.0 * arch_t * arch_t
@@ -2804,11 +2998,14 @@ func _rebuild_terrain_side(mesh: ArrayMesh, verts: PackedVector3Array, norms: Pa
 		if concave_k > 0.0004:
 			max_z = clampf(0.72 / concave_k, 58.0, TERRAIN_HALF_W)
 		_terr_max_z[i] = max_z
+		var w_sp_terr: float = _spiral_terrain_suppress_w(ws)
 		var z_span: float = max_z - 5.2
 		var row_off: int = i * TERRAIN_SEGS_Z
 		for j in range(TERRAIN_SEGS_Z):
 			var abs_z: float = 5.2 + _terr_tz_pow[j] * z_span
 			var h: float = _terrain_height_params(w_brg, cyn_w, ws, cs, ch, vd, side, abs_z)
+			if w_sp_terr > 0.001:
+				h = lerpf(h, -285.0, w_sp_terr)
 			_terr_h_grid[row_off + j] = h
 			verts[row_off + j] = Vector3(p.x + rx * side * abs_z, p.y + h, p.z + rz * side * abs_z)
 			uvs[row_off + j] = Vector2(ws * 0.032, side * abs_z * 0.032)
@@ -2867,7 +3064,7 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 				if av_dz >= 27.0 and av_dz <= 520.0:
 					var av_wx: float = fposmod(float(sl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
 					track.eval_frame(clampf(av_wx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0))
-					if _avalanche_w(track.ev_world_s) > 0.05:
+					if _avalanche_w(track.ev_world_s) > 0.05 or _spiral_terrain_suppress_w(track.ev_world_s) > 0.05:
 						hide_slot = true
 			if hide_slot:
 				if not bool(sl["hidden"]):
@@ -2995,7 +3192,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		_last_far_biome = bid
 		_avalanche_applied_far = bid
 	_update_avalanche_backdrop(track, bid)
-	var scroll_m: float = gs.distance * 48.0 + (0.0 if gs.started else t * 4.2)
+	var scroll_m: float = gs.visual_scroll_m + (0.0 if gs.started else t * 4.2)
 	_far_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.00045, 1.0))
 	_far_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
 	_mid_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.0010, 1.0))
@@ -3048,7 +3245,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			pi_mm.set_instance_transform(i, zero_xf)
 			continue
 		track.eval_frame(u)
-		if track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or _opening_viaduct_w(track.ev_world_s) > 0.35 or absf(track.ev_cliff_side) > 0.45:
+		if track.ev_spiral_w < 0.05 and (track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or _opening_viaduct_w(track.ev_world_s) > 0.35 or absf(track.ev_cliff_side) > 0.45):
 			var p: Vector3 = track.ev_pos
 			pi_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -track.ev_yaw), Vector3(p.x, p.y - 0.8, p.z)))
 		else:
@@ -3064,7 +3261,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			ic_mm.set_instance_transform(i, zero_xf)
 			continue
 		track.eval_frame(u)
-		if track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or _opening_viaduct_w(track.ev_world_s) > 0.35 or absf(track.ev_cliff_side) > 0.45:
+		if track.ev_spiral_w < 0.05 and (track.ev_bridge_w > 0.18 or track.ev_trestle_w > 0.18 or _opening_viaduct_w(track.ev_world_s) > 0.35 or absf(track.ev_cliff_side) > 0.45):
 			var side_ic: float = 1.0 if (i & 1) == 0 else -1.0
 			var pos_ic: Vector3 = track.ev_pos + track.ev_right * (side_ic * 4.55) - track.ev_up * 1.4
 			ic_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -track.ev_yaw), pos_ic))
@@ -3101,7 +3298,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	for i in range(RETAINING_COUNT):
 		var u: float = -850.0 + float(i) * w_step - w_off
 		track.eval_frame(u)
-		if maxf(maxf(track.ev_bridge_w, track.ev_trestle_w), _opening_viaduct_w(track.ev_world_s)) > 0.32 or u > 1530.0:
+		if track.ev_spiral_w > 0.05 or maxf(maxf(track.ev_bridge_w, track.ev_trestle_w), _opening_viaduct_w(track.ev_world_s)) > 0.32 or u > 1530.0:
 			ret_mm.set_instance_transform(i, zero_xf)
 		else:
 			var side: float = -1.0 if (track.ev_cliff_side < -0.15 or (i & 1) == 0) else 1.0
@@ -3116,7 +3313,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		var slot: Node3D = _bridge_pylons[i]
 		var u: float = -820.0 + float(i) * pylon_step - pylon_off
 		track.eval_frame(u)
-		var is_viaduct: bool = _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(track.ev_world_s), track.ev_tunnel_w)
+		var is_viaduct: bool = track.ev_spiral_w < 0.05 and _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(track.ev_world_s), track.ev_tunnel_w)
 		if is_viaduct and u > -855.0 and u < 1530.0:
 			slot.visible = true
 			var p: Vector3 = track.ev_pos
@@ -3133,7 +3330,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var sp: Node3D = _truss_spans[ti]
 			var u: float = 40.0 + float(ti) * truss_step - truss_off
 			track.eval_frame(u)
-			if track.ev_bridge_w > 0.25 and track.ev_tunnel_w < 0.2 and u > -220.0 and u < 1100.0:
+			if track.ev_spiral_w < 0.05 and track.ev_bridge_w > 0.25 and track.ev_tunnel_w < 0.2 and u > -220.0 and u < 1100.0:
 				sp.visible = true
 				sp.transform = Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), track.ev_pos - track.ev_up * 0.2)
 			else:
@@ -3155,6 +3352,9 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	# Avalanche Tunnel twin flanking mountain walls (rise/sink at the sector ends)
 	_update_avalanche_mountains(track)
 
+	# Spiral Descent alpine massif + stone-arched viaduct & portal piers
+	_update_spiral_descent(track)
+
 	# Aged & storm-tilted overhead signal gantries with dead / flickering lamps
 	var gan_step: float = 125.0
 	var gan_off: float = fposmod(track.scroll_s, gan_step)
@@ -3162,7 +3362,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		var g: Node3D = _gantries[i]
 		var u: float = -810.0 + float(i) * gan_step - gan_off
 		track.eval_frame(u)
-		if track.ev_tunnel_w > 0.25 or track.ev_bridge_w > 0.40 or u > 1520.0:
+		if track.ev_spiral_w > 0.05 or track.ev_tunnel_w > 0.25 or track.ev_bridge_w > 0.40 or u > 1520.0:
 			g.visible = false
 		else:
 			g.visible = true

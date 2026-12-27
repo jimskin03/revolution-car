@@ -27,6 +27,10 @@ var pop: float = 8000.0
 var health: float = 100.0
 var speed_boost: float = 0.0
 var pace: float = 0.0
+# Visual world-scroll (metres) — decoupled from simulation distance (km) so the
+# scenery can whip past at FAST without changing continent / km / revolution pacing.
+var visual_scroll_m: float = 0.0
+var visual_speed_mps: float = 0.0
 var time_elapsed: float = 0.0
 
 var throttle: float = 1.0
@@ -176,6 +180,8 @@ func reset_state(start_immediately: bool) -> void:
 	over_reason = ""
 	ending_title = ""
 	distance = 0.0
+	visual_scroll_m = 0.0
+	visual_speed_mps = 0.0
 	day = 1
 	pop = 8000.0
 	health = 100.0
@@ -1356,6 +1362,8 @@ func tick(dt: float) -> void:
 	var mild_drag: float = (1.0 - 0.14 * turb_intensity) if turb_severity == "mild" else 1.0
 	pace = (0.075 + 0.115 * loco_eff) * (1.7 if speed_boost > 0.0 else 1.0) * float(weather_state.get("speed_mult", 1.0)) * (1.0 + 0.12 * up.call("loco", 1)) * throttle_cur * mild_drag
 	distance += pace * dt
+	visual_speed_mps = visual_speed_for(throttle_cur, pace)
+	visual_scroll_m += visual_speed_mps * dt
 	day = 1 + int(floor(distance / 88.0))
 	if speed_boost > 0.0:
 		speed_boost = maxf(0.0, speed_boost - dt)
@@ -1616,6 +1624,37 @@ func get_log_live_telemetry(log_id: String) -> String:
 				bh["label"], current_sector_label, int(weather_state.get("wind_kmh", 40)), distance
 			]
 	return ""
+
+
+const VISUAL_SPEED_SLOW: float = 10.0
+const VISUAL_SPEED_NORMAL: float = 22.8
+const VISUAL_SPEED_FAST: float = 68.1
+
+
+static func visual_speed_for(thr: float, pace_kms: float) -> float:
+	# Exact visual scroll speeds (m/s): STOP 0 · SLOW 10.0 · 1x 22.8 · FAST 68.1.
+	# Intermediate throttle values interpolate smoothly while accelerating or braking.
+	var tc: float = clampf(thr, 0.0, 1.65)
+	if tc <= 0.001 or pace_kms <= 0.0005:
+		return 0.0
+	if tc <= 0.45:
+		return lerpf(0.0, VISUAL_SPEED_SLOW, tc / 0.45)
+	elif tc <= 1.0:
+		return lerpf(VISUAL_SPEED_SLOW, VISUAL_SPEED_NORMAL, (tc - 0.45) / 0.55)
+	return lerpf(VISUAL_SPEED_NORMAL, VISUAL_SPEED_FAST, (tc - 1.0) / 0.65)
+
+
+static func speed_feel(gs_visual_mps: float) -> float:
+	# Preserve each throttle mode's previous effect intensity on the new speed scale:
+	# 0 at STOP, ~0.077 at SLOW, ~0.253 at 1x, 1.0 at FAST.
+	var v: float = maxf(gs_visual_mps, 0.0)
+	var slow_feel: float = 22.0 / 285.0
+	var normal_feel: float = 72.0 / 285.0
+	if v <= VISUAL_SPEED_SLOW:
+		return lerpf(0.0, slow_feel, v / VISUAL_SPEED_SLOW)
+	elif v <= VISUAL_SPEED_NORMAL:
+		return lerpf(slow_feel, normal_feel, (v - VISUAL_SPEED_SLOW) / (VISUAL_SPEED_NORMAL - VISUAL_SPEED_SLOW))
+	return lerpf(normal_feel, 1.0, clampf((v - VISUAL_SPEED_NORMAL) / (VISUAL_SPEED_FAST - VISUAL_SPEED_NORMAL), 0.0, 1.0))
 
 
 func get_revolution() -> int:
