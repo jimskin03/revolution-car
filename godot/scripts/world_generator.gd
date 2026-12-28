@@ -37,6 +37,7 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 		"cc0_snow_bunker", "cc0_abandoned_carriage", "alpine_peak",
 		"pine_cluster", "cc0_snow_pine_a", "cc0_snow_pine_b", "cc0_pylon_light",
 		"hq_power_tower",
+		"llscenes_frozen_pipe_gantry", "llscenes_frozen_containers",
 	],
 	"asia": [
 		"apoc_ruined_skyscraper", "proc_fallen_skyscraper", "proc_collapsed_tower",
@@ -45,6 +46,8 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 		"cc0_container_a", "cc0_container_b", "cc0_gothic_tower", "apoc_volcanic_crag",
 		"alpine_peak", "pine_cluster", "cc0_snow_pine_a", "cc0_pylon_light",
 		"hq_power_tower",
+		"llscenes_frozen_containers", "llscenes_frozen_storage_tanks",
+		"llscenes_frozen_pipe_gantry",
 	],
 	"africa": [
 		"proc_ruined_temple_terrace", "cc0_obelisk", "cc0_ruin_column_tall",
@@ -52,6 +55,7 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 		"cc0_factory_a", "cc0_silo_large", "cc0_silo_small", "cc0_water_tower",
 		"cc0_crane", "apoc_broken_overpass", "cc0_mesa_tall", "cc0_red_rock",
 		"cc0_cliff_large", "cc0_acacia_dead", "cc0_tree_skeleton",
+		"llscenes_frozen_silo_conveyor", "llscenes_frozen_storage_tanks",
 	],
 	"north_america": [
 		"apoc_ruined_skyscraper", "proc_fallen_skyscraper", "proc_collapsed_tower",
@@ -61,6 +65,8 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 		"cc0_factory_a", "cc0_silo_large", "cc0_water_tower", "cc0_abandoned_carriage",
 		"pine_cluster", "cc0_snow_pine_b", "cc0_pylon_light",
 		"hq_power_tower",
+		"llscenes_frozen_containers", "llscenes_frozen_silo_conveyor",
+		"llscenes_frozen_storage_tanks", "llscenes_frozen_pipe_gantry",
 	],
 	"south_america": [
 		"proc_ruined_temple_terrace", "proc_collapsed_tower", "proc_gutted_shell",
@@ -69,6 +75,7 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 		"apoc_broken_overpass", "alpine_peak", "apoc_volcanic_crag", "cc0_mesa_tall",
 		"cc0_cliff_large", "cc0_tree_skeleton", "pine_cluster", "cc0_palm_tall",
 		"hq_power_tower",
+		"llscenes_frozen_silo_conveyor", "llscenes_frozen_pipe_gantry",
 	],
 	"oceania": [
 		"apoc_wrecked_ship", "cc0_shipwreck", "cc0_cargo_ship_a", "cc0_cargo_ship_b",
@@ -78,6 +85,7 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 		"apoc_broken_overpass", "cc0_water_tower", "cc0_silo_small",
 		"cc0_red_rock", "cc0_mesa_tall", "cc0_cliff_large", "ice_spire",
 		"hq_power_tower",
+		"llscenes_frozen_containers", "llscenes_frozen_storage_tanks",
 	],
 	"antarctica": [
 		"proc_collapsed_dome_hab", "cc0_research_dome", "cc0_satellite_dish",
@@ -85,10 +93,17 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 		"cc0_shipwreck", "cc0_crane", "cc0_container_a", "ice_spire",
 		"cc0_ice_crystal", "apoc_volcanic_crag", "alpine_peak",
 		"cc0_cliff_large", "cc0_snow_pile",
+		"llscenes_frozen_containers", "llscenes_frozen_silo_conveyor",
 	],
 }
 
 const PROP_HEIGHT_RANGE: Dictionary = {
+	# LLScenes (LLLab) industrial props, extracted from DL3DV scenes and snow-weathered.
+	# Heights are kept near native scale so the wide footprints (10-27 m) stay modest.
+	"llscenes_frozen_containers": [4.0, 5.6],
+	"llscenes_frozen_silo_conveyor": [15.0, 19.0],
+	"llscenes_frozen_storage_tanks": [8.5, 11.0],
+	"llscenes_frozen_pipe_gantry": [8.0, 10.5],
 	# Google Colab HQ assets
 	"hq_power_tower": [34.0, 56.0],
 	# Google Colab-generated Malaysian post-apocalyptic landmarks (Asia only)
@@ -133,6 +148,12 @@ const PROP_HEIGHT_RANGE: Dictionary = {
 	"cc0_ice_crystal": [16.0, 34.0], "cc0_research_dome": [16.0, 24.0], "cc0_satellite_dish": [14.0, 22.0],
 }
 
+# LLScenes industrial props: kept upright and seated with only a shallow sink.
+const LLSCENES_INDUSTRIAL_PROPS: Array[String] = [
+	"llscenes_frozen_containers", "llscenes_frozen_silo_conveyor",
+	"llscenes_frozen_storage_tanks", "llscenes_frozen_pipe_gantry",
+]
+
 const BUILDING_PROPS: Array[String] = [
 	"my_petronas_twins", "my_kl_tower", "my_merdeka_118", "my_menara_warisan",
 	"proc_collapsed_tower", "proc_fallen_skyscraper", "proc_gutted_shell",
@@ -158,6 +179,8 @@ const CC0_DECAY_BUILDINGS: Array[String] = [
 
 const INFRA_PROPS: Array[String] = [
 	"hq_power_tower",
+	"llscenes_frozen_containers", "llscenes_frozen_silo_conveyor",
+	"llscenes_frozen_storage_tanks", "llscenes_frozen_pipe_gantry",
 	"apoc_broken_overpass", "apoc_wrecked_ship",
 	"cc0_water_tower", "cc0_crane", "cc0_pylon_light",
 	"cc0_highway_sign", "cc0_road_bridge", "cc0_bridge_pillar",
@@ -358,6 +381,8 @@ func _prop_category(prop_id: String) -> String:
 
 # bury fraction of the leaned height, and the maximum slope tilt in radians.
 func _prop_seat(prop_id: String, cat: String, collapse_state: int) -> Vector2:
+	if prop_id in LLSCENES_INDUSTRIAL_PROPS:
+		return Vector2(0.06, 0.10)
 	if prop_id == "pine_cluster" or prop_id.begins_with("cc0_snow_pine") or prop_id in ["cc0_pine_tall", "cc0_acacia_dead", "cc0_palm_tall", "cc0_tree_skeleton"]:
 		return Vector2(0.12, 0.18)
 	if prop_id in ["alpine_peak", "apoc_volcanic_crag", "cc0_mesa_tall", "cc0_cliff_large", "cc0_red_rock", "ice_spire", "cc0_ice_crystal", "cc0_snow_pile"]:
@@ -2347,6 +2372,9 @@ func _build_mid_ruins() -> void:
 			# Keep pine cones reasonably proportioned instead of oversized smooth pyramids
 			if pid == "pine_cluster" or pid.begins_with("cc0_snow_pine"):
 				band_scale = minf(band_scale, 1.15)
+			# LLScenes industrial clusters are already wide; don't inflate them further.
+			if pid in LLSCENES_INDUSTRIAL_PROPS:
+				band_scale = minf(band_scale, 1.0)
 			var target_h: float = lerpf(float(hr[0]), float(hr[1]), _seeded(seed_base + 3.0)) * band_scale
 			if is_debris:
 				target_h = clampf(target_h, 3.4, 8.0)
@@ -2392,7 +2420,7 @@ func _build_mid_ruins() -> void:
 						pitch = sgn2 * (0.045 + _seeded(seed_base + 6.0) * 0.045)
 						roll = (_seeded(seed_base + 7.0) - 0.5) * 0.14
 			elif cat == "infra":
-				if pid == "hq_power_tower":
+				if pid == "hq_power_tower" or pid in LLSCENES_INDUSTRIAL_PROPS:
 					# Keep high-voltage lattice towers mostly upright (subtle weathering tilt only)
 					collapse_state = 0
 					pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.08
@@ -3182,7 +3210,7 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 			var tremor_z: float = 0.0
 
 			# Dynamic catastrophe-triggered collapse for standing/leaning buildings & infrastructure near the event
-			var can_collapse: bool = (int(sl["collapse_state"]) < 2) and (String(sl["category"]) == "building" or String(sl["category"]) == "infra")
+			var can_collapse: bool = (int(sl["collapse_state"]) < 2) and (String(sl["category"]) == "building" or String(sl["category"]) == "infra") and not (String(sl["prop_id"]) in LLSCENES_INDUSTRIAL_PROPS)
 			if can_collapse:
 				var cp: float = float(sl["collapse_p"])
 				var is_col: bool = bool(sl["collapsing"])
