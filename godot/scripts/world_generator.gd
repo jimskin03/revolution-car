@@ -193,8 +193,8 @@ const TURB_PLUME_COUNT: int = 16
 var _sky_pivot: Node3D
 var _far_cyl: MeshInstance3D
 var _far_mat: ShaderMaterial
-var _mid_cyl: MeshInstance3D
-var _mid_mat: ShaderMaterial
+var _ridge_spins: Array[Node3D] = []
+var _ridge_rates: Array[float] = []
 var _far_tex_cache: Dictionary = {}
 var _last_far_biome: String = ""
 
@@ -1217,7 +1217,7 @@ void fragment() {
 	}
 	vec2 suv = vec2(fract(UV.x * u_repeat_x + u_offset_x), UV.y);
 	vec4 tex = texture(u_map, suv);
-	float bottom_fade = smoothstep(0.0, 0.22, UV.y);
+	float bottom_fade = smoothstep(0.0, 0.30, UV.y);
 	float top_fade = 1.0 - smoothstep(0.72, 1.0, UV.y);
 	float mask = u_is_mid > 0.5 ? tex.a : 1.0;
 	float alpha = mask * bottom_fade * top_fade * u_opacity;
@@ -1240,43 +1240,128 @@ void fragment() {
 	return mat
 
 
+func _ridge_noise(ang: float, salt: float) -> float:
+	var n: float = sin(ang * 3.0 + salt) * 0.46
+	n += sin(ang * 7.0 + salt * 1.7) * 0.27
+	n += sin(ang * 14.0 - salt * 0.8) * 0.16
+	n += sin(ang * 27.0 + salt * 2.4) * 0.08
+	return clampf(n * 0.52 + 0.5, 0.0, 1.0)
+
+
+func _add_facing_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color, toward: Vector3) -> void:
+	var nrm: Vector3 = (b - a).cross(c - a)
+	if nrm.length_squared() < 1e-6:
+		return
+	if nrm.dot(toward) < 0.0:
+		var swap_v: Vector3 = b
+		b = c
+		c = swap_v
+		var swap_c: Color = cb
+		cb = cc
+		cc = swap_c
+		nrm = -nrm
+	nrm = nrm.normalized()
+	st.set_normal(nrm)
+	st.set_color(ca)
+	st.add_vertex(a)
+	st.set_normal(nrm)
+	st.set_color(cb)
+	st.add_vertex(b)
+	st.set_normal(nrm)
+	st.set_color(cc)
+	st.add_vertex(c)
+
+
+# A low-poly ring of ridges. The inner face is rock where it is steep and snow on the crest.
+func _build_ridge_ring(radius: float, foot_in: float, back_out: float, h_lo: float, h_hi: float, haze: float, segs: int, salt: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var fog := Color(0.78, 0.83, 0.88)
+	var snow := Color(0.88, 0.92, 0.96).lerp(fog, haze)
+	var rock := Color(0.42, 0.48, 0.56).lerp(fog, haze * 0.85)
+	for i in range(segs):
+		var a0: float = TAU * float(i) / float(segs)
+		var a1: float = TAU * float(i + 1) / float(segs)
+		var k0: float = _ridge_noise(a0, salt)
+		var k1: float = _ridge_noise(a1, salt)
+		var h0: float = lerpf(h_lo, h_hi, k0)
+		var h1: float = lerpf(h_lo, h_hi, k1)
+		var foot0: float = -28.0 + _ridge_noise(a0, salt + 9.0) * 16.0
+		var foot1: float = -28.0 + _ridge_noise(a1, salt + 9.0) * 16.0
+		var c0: float = cos(a0)
+		var s0: float = sin(a0)
+		var c1: float = cos(a1)
+		var s1: float = sin(a1)
+		var r_foot: float = radius - foot_in
+		var r_back: float = radius + back_out
+		var p0f := Vector3(c0 * r_foot, foot0, s0 * r_foot)
+		var p1f := Vector3(c1 * r_foot, foot1, s1 * r_foot)
+		var p0c := Vector3(c0 * radius, h0, s0 * radius)
+		var p1c := Vector3(c1 * radius, h1, s1 * radius)
+		var p0b := Vector3(c0 * r_back, h0 * 0.42 - 10.0, s0 * r_back)
+		var p1b := Vector3(c1 * r_back, h1 * 0.42 - 10.0, s1 * r_back)
+		var run: float = maxf(foot_in, 1.0)
+		var steep0: float = clampf((h0 - foot0) / run / 2.4, 0.0, 1.0)
+		var steep1: float = clampf((h1 - foot1) / run / 2.4, 0.0, 1.0)
+		var f0: Color = snow.lerp(rock, steep0 * 0.72)
+		var f1: Color = snow.lerp(rock, steep1 * 0.72)
+		var mid0 := Vector3(c0, 0.0, s0)
+		var inward0: Vector3 = -mid0
+		_add_facing_tri(st, p0f, p1f, p1c, f0, f1, snow, inward0)
+		_add_facing_tri(st, p0f, p1c, p0c, f0, snow, snow, inward0)
+		var cap_toward := Vector3.UP * 1.6 + inward0 * 0.35
+		_add_facing_tri(st, p0c, p1c, p1b, snow, snow, snow.lerp(rock, 0.18), cap_toward)
+		_add_facing_tri(st, p0c, p1b, p0b, snow, snow.lerp(rock, 0.18), snow.lerp(rock, 0.22), cap_toward)
+	return st.commit()
+
+
 func _build_sky_cylinders() -> void:
 	_sky_pivot = Node3D.new()
 	_sky_pivot.name = "HorizonCylinders"
 	_sky_pivot.position = Vector3(GameData.TRAIN_TOTAL_LEN * 0.5, 0.0, 0.0)
 	add_child(_sky_pivot)
 
+	# Painted biome art stays on the far cylinder only, behind the solid ridges, as sky and haze.
 	var far_mesh := CylinderMesh.new()
-	far_mesh.top_radius = 2600.0
-	far_mesh.bottom_radius = 2600.0
-	far_mesh.height = 960.0
+	far_mesh.top_radius = 3600.0
+	far_mesh.bottom_radius = 3600.0
+	far_mesh.height = 1330.0
 	far_mesh.radial_segments = 42
 	far_mesh.cap_top = false
 	far_mesh.cap_bottom = false
-	_far_mat = _make_fog_cyl_shader(0.90, 3.0, false)
+	_far_mat = _make_fog_cyl_shader(0.84, 3.0, false)
+	_far_mat.set_shader_parameter("u_fog_mix", 0.58)
 	_far_cyl = MeshInstance3D.new()
 	_far_cyl.mesh = far_mesh
 	_far_cyl.material_override = _far_mat
-	_far_cyl.position.y = 210.0
-	_far_cyl.extra_cull_margin = 4000.0
+	_far_cyl.position.y = 290.0
+	_far_cyl.extra_cull_margin = 5000.0
 	_far_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sky_pivot.add_child(_far_cyl)
 
-	var mid_mesh := CylinderMesh.new()
-	mid_mesh.top_radius = 1550.0
-	mid_mesh.bottom_radius = 1550.0
-	mid_mesh.height = 540.0
-	mid_mesh.radial_segments = 42
-	mid_mesh.cap_top = false
-	mid_mesh.cap_bottom = false
-	_mid_mat = _make_fog_cyl_shader(0.80, 4.0, true)
-	_mid_cyl = MeshInstance3D.new()
-	_mid_cyl.mesh = mid_mesh
-	_mid_cyl.material_override = _mid_mat
-	_mid_cyl.position.y = 95.0
-	_mid_cyl.extra_cull_margin = 4000.0
-	_mid_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_sky_pivot.add_child(_mid_cyl)
+	var ridge_shader := Shader.new()
+	ridge_shader.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled, fog_disabled;\nvoid fragment() {\n\tALBEDO = COLOR.rgb;\n}\n"
+	var ridge_mat := ShaderMaterial.new()
+	ridge_mat.shader = ridge_shader
+	# radius, foot run, back run, crest low, crest high, haze, segments, salt, parallax
+	# Close enough that the crests rise over the snow. Engine fog is off; distance is carried by the haze tint.
+	var layers: Array = [
+		[780.0, 120.0, 200.0, 96.0, 360.0, 0.02, 72, 1.3, 0.00030],
+		[1240.0, 150.0, 240.0, 72.0, 270.0, 0.32, 60, 4.1, 0.00016],
+		[1720.0, 170.0, 280.0, 48.0, 190.0, 0.58, 48, 8.7, 0.00008],
+	]
+	for layer in layers:
+		var spin := Node3D.new()
+		spin.name = "RidgeSpin"
+		_sky_pivot.add_child(spin)
+		var mi := MeshInstance3D.new()
+		mi.mesh = _build_ridge_ring(layer[0], layer[1], layer[2], layer[3], layer[4], layer[5], int(layer[6]), layer[7])
+		mi.material_override = ridge_mat
+		mi.extra_cull_margin = 5000.0
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spin.add_child(mi)
+		_ridge_spins.append(spin)
+		_ridge_rates.append(float(layer[8]))
 
 	for cid in GameData.CONTINENT_ORDER:
 		var path: String = "res://assets/biomes/%s-far.png" % cid
@@ -1286,10 +1371,6 @@ func _build_sky_cylinders() -> void:
 		_far_mat.set_shader_parameter("u_map", _far_tex_cache["europe"])
 		_far_mat.set_shader_parameter("u_has_map", 1.0)
 		_last_far_biome = "europe"
-	var mid_path: String = "res://assets/biomes/apoc-midlayer.png"
-	if ResourceLoader.exists(mid_path):
-		_mid_mat.set_shader_parameter("u_map", load(mid_path))
-		_mid_mat.set_shader_parameter("u_has_map", 1.0)
 	var av_far_path: String = "res://assets/biomes/avalanche-tunnel-far.png"
 	if ResourceLoader.exists(av_far_path):
 		_avalanche_far_tex = load(av_far_path) as Texture2D
@@ -2776,6 +2857,11 @@ func _terrain_height_params(w_bridge: float, canyon_w: float, ws: float, cliff_s
 	var val_h: float = -pow(tz, 0.65) * valley_depth
 	var canyon_wall: float = canyon_w * pow(clampf((abs_z - 12.0) / 140.0, 0.0, 1.0), 0.58) * (78.0 + absf(ridge) * 1.2)
 	var normal_h: float = -1.05 + cliff_f * cliff_h + val_f * val_h + canyon_wall + pow(tz, 0.85) * ridge * 1.4 + dist_mtn + macro + (pow(tz, 1.25) * 16.0 if absf(sm) < 0.2 else 0.0)
+	var skyline: float = smoothstep(10.0, 42.0, normal_h) * smoothstep(0.12, 0.55, tz)
+	var jag: float = sin(ws * 0.11 + side * 3.4) * 16.0 \
+		+ sin(ws * 0.19 + abs_z * 0.012) * 9.0 \
+		+ sin(ws * 0.41 + side * 1.6) * 4.5
+	normal_h += jag * skyline
 	var edge_drop: float = clampf((abs_z - 4.8) / 18.0, 0.0, 1.0)
 	return lerpf(normal_h, chasm_h, w_bridge * pow(edge_drop, 0.55))
 
@@ -3195,8 +3281,8 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	var scroll_m: float = gs.visual_scroll_m + (0.0 if gs.started else t * 4.2)
 	_far_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.00045, 1.0))
 	_far_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
-	_mid_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.0010, 1.0))
-	_mid_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
+	for ri in range(_ridge_spins.size()):
+		_ridge_spins[ri].rotation.y = scroll_m * _ridge_rates[ri]
 
 	if absf(track.scroll_s - _last_mesh_scroll_s) > 0.005 or from_id != _last_mesh_from or to_id != _last_mesh_to or absf(b_k - _last_mesh_k) > 0.005:
 		_last_mesh_scroll_s = track.scroll_s
