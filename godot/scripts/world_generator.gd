@@ -195,6 +195,7 @@ var _far_cyl: MeshInstance3D
 var _far_mat: ShaderMaterial
 var _ridge_spins: Array[Node3D] = []
 var _ridge_rates: Array[float] = []
+var _ridge_mat: ShaderMaterial
 var _far_tex_cache: Dictionary = {}
 var _last_far_biome: String = ""
 
@@ -1226,7 +1227,11 @@ void fragment() {
 	}
 	float lum = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
 	vec3 cold = mix(tex.rgb, vec3(lum) * vec3(0.84, 0.94, 1.05), 0.36);
-	vec3 col = mix(cold, u_fog_color, clamp(u_fog_mix + (1.0 - UV.y) * 0.24, 0.0, 0.94));
+	vec3 col = mix(cold, u_fog_color, clamp(u_fog_mix + (1.0 - UV.y) * 0.16, 0.0, 0.86));
+	// A light steel band so the horizon sits under the snow. The painted sky above it stays.
+	vec3 hor_steel = vec3(0.40, 0.48, 0.56);
+	float hor_band = smoothstep(0.14, 0.38, UV.y) * (1.0 - smoothstep(0.38, 0.70, UV.y));
+	col = mix(col, hor_steel, hor_band * 0.28);
 	ALBEDO = col;
 	ALPHA = alpha;
 }
@@ -1276,9 +1281,10 @@ func _add_facing_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Co
 func _build_ridge_ring(radius: float, foot_in: float, back_out: float, h_lo: float, h_hi: float, haze: float, segs: int, salt: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var fog := Color(0.78, 0.83, 0.88)
-	var snow := Color(0.88, 0.92, 0.96).lerp(fog, haze)
-	var rock := Color(0.42, 0.48, 0.56).lerp(fog, haze * 0.85)
+	# Alpha carries the layer haze so farther rings lose light contrast as well as colour.
+	var fog := Color(0.78, 0.83, 0.88, haze)
+	var snow := Color(0.90, 0.93, 0.97, haze).lerp(fog, haze)
+	var rock := Color(0.46, 0.52, 0.60, haze).lerp(fog, haze * 0.85)
 	for i in range(segs):
 		var a0: float = TAU * float(i) / float(segs)
 		var a1: float = TAU * float(i + 1) / float(segs)
@@ -1339,16 +1345,39 @@ func _build_sky_cylinders() -> void:
 	_far_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sky_pivot.add_child(_far_cyl)
 
+	# Unshaded on purpose: engine fog hides shaded meshes past ~800 m, and a shadow map on a
+	# kilometre ring would miss the frame budget. The low side sun is applied here as a
+	# lit face and a shadow face. u_to_sun is overwritten from the Sun node each frame.
 	var ridge_shader := Shader.new()
-	ridge_shader.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled, fog_disabled;\nvoid fragment() {\n\tALBEDO = COLOR.rgb;\n}\n"
-	var ridge_mat := ShaderMaterial.new()
-	ridge_mat.shader = ridge_shader
+	ridge_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, fog_disabled;
+
+uniform vec3 u_to_sun = vec3(-0.80, 0.28, 0.53);
+
+varying float v_ndot;
+
+void vertex() {
+	vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	v_ndot = dot(wn, normalize(u_to_sun));
+}
+
+void fragment() {
+	float haze = clamp(COLOR.a, 0.0, 1.0);
+	float face = smoothstep(-0.35, 0.55, v_ndot);
+	float shade = mix(0.58, 1.08, face);
+	shade = mix(shade, 0.94, haze * 0.45);
+	ALBEDO = COLOR.rgb * shade;
+}
+"""
+	_ridge_mat = ShaderMaterial.new()
+	_ridge_mat.shader = ridge_shader
 	# radius, foot run, back run, crest low, crest high, haze, segments, salt, parallax
 	# Close enough that the crests rise over the snow. Engine fog is off; distance is carried by the haze tint.
 	var layers: Array = [
 		[780.0, 120.0, 200.0, 96.0, 360.0, 0.02, 72, 1.3, 0.00030],
-		[1240.0, 150.0, 240.0, 72.0, 270.0, 0.32, 60, 4.1, 0.00016],
-		[1720.0, 170.0, 280.0, 48.0, 190.0, 0.58, 48, 8.7, 0.00008],
+		[1240.0, 150.0, 240.0, 72.0, 270.0, 0.30, 60, 4.1, 0.00016],
+		[1720.0, 170.0, 280.0, 48.0, 190.0, 0.52, 48, 8.7, 0.00008],
 	]
 	for layer in layers:
 		var spin := Node3D.new()
@@ -1356,7 +1385,7 @@ func _build_sky_cylinders() -> void:
 		_sky_pivot.add_child(spin)
 		var mi := MeshInstance3D.new()
 		mi.mesh = _build_ridge_ring(layer[0], layer[1], layer[2], layer[3], layer[4], layer[5], int(layer[6]), layer[7])
-		mi.material_override = ridge_mat
+		mi.material_override = _ridge_mat
 		mi.extra_cull_margin = 5000.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spin.add_child(mi)
@@ -1749,12 +1778,13 @@ func _build_ribbons_and_terrain() -> void:
 	_terrain_left_mi.mesh = _terrain_left_mesh
 	_terrain_left_mi.material_override = _terrain_mat
 	_terrain_left_mi.extra_cull_margin = 4000.0
-	_terrain_left_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Near slopes only: the sun's shadow distance is 160 m. The ribbon itself is a few thousand triangles.
+	_terrain_left_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_terrain_right_mi = MeshInstance3D.new()
 	_terrain_right_mi.mesh = _terrain_right_mesh
 	_terrain_right_mi.material_override = _terrain_mat
 	_terrain_right_mi.extra_cull_margin = 4000.0
-	_terrain_right_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_terrain_right_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(_terrain_left_mi)
 	add_child(_terrain_right_mi)
 
@@ -2498,7 +2528,9 @@ func _build_mid_ruins() -> void:
 				var mmi := MultiMeshInstance3D.new()
 				mmi.multimesh = mm
 				mmi.extra_cull_margin = 4000.0
-				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				var height_range: Array = PROP_HEIGHT_RANGE.get(pid, [0.0, 0.0])
+				var casts_shadow: bool = height_range.size() >= 1 and float(height_range[0]) >= 18.0
+				mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				grp.add_child(mmi)
 				mm_parts.append({"mm": mm, "local_xf": part["local_xf"]})
 			entries.append({"parts": mm_parts, "slots": slots})
@@ -2609,6 +2641,13 @@ func _build_sculpted_promontory() -> Node3D:
 	return prom
 
 
+func _enable_shadow_casters(n: Node) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for ch in n.get_children():
+		_enable_shadow_casters(ch)
+
+
 func _build_landmarks() -> void:
 	for cid in GameData.CONTINENT_ORDER:
 		var cfg: Dictionary = GameData.CONTINENTS[cid]
@@ -2622,6 +2661,7 @@ func _build_landmarks() -> void:
 		var plinth: Node3D = _build_sculpted_promontory()
 		wrapper.add_child(plinth)
 		wrapper.add_child(mesh)
+		_enable_shadow_casters(wrapper)
 		wrapper.visible = false
 		add_child(wrapper)
 		_landmarks[cid] = wrapper
@@ -2645,6 +2685,7 @@ func _build_landmarks() -> void:
 		m_node.position = (mc[1] as Vector3) + Vector3(0.0, -m_box.position.y * m_norm - 3.5, 0.0)
 		m_node.rotation.y = float(mc[3])
 		_asia_malaysia_landmark.add_child(m_node)
+	_enable_shadow_casters(_asia_malaysia_landmark)
 	_asia_malaysia_landmark.visible = false
 	add_child(_asia_malaysia_landmark)
 
@@ -3281,6 +3322,11 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 	var scroll_m: float = gs.visual_scroll_m + (0.0 if gs.started else t * 4.2)
 	_far_mat.set_shader_parameter("u_offset_x", fmod(scroll_m * 0.00045, 1.0))
 	_far_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
+	if _ridge_mat != null:
+		var sun := get_node_or_null("../Sun") as DirectionalLight3D
+		if sun != null:
+			# DirectionalLight3D shines along -Z, so +Z points back at the sun.
+			_ridge_mat.set_shader_parameter("u_to_sun", sun.global_transform.basis.z)
 	for ri in range(_ridge_spins.size()):
 		_ridge_spins[ri].rotation.y = scroll_m * _ridge_rates[ri]
 
