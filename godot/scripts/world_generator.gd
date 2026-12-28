@@ -363,6 +363,11 @@ var _rubble_cluster_mesh: ArrayMesh
 var _last_prop_biome: String = ""
 var _landmarks: Dictionary = {}
 var _asia_malaysia_landmark: Node3D
+# Wide sparsely scattered far-horizon continent cities (~1.1-1.2 km wide, opposite monuments on +Z)
+const WIDE_CITY_DIST_Z: float = 420.0
+const WIDE_CITY_MIN_CLEARANCE: float = 90.0
+var _wide_cities: Dictionary = {} # continent_id -> Node3D
+var _wide_city_meta: Dictionary = {} # continent_id -> {half_x, half_z, height}
 
 var _ground_base_color: Color = Color8(136, 156, 176)
 var _ground_mid_color: Color = Color8(88, 108, 128)
@@ -547,6 +552,7 @@ func _ready() -> void:
 	_build_mid_ruins()
 	_build_valley_mist()
 	_build_landmarks()
+	_build_wide_cities()
 	_build_turbulence_vfx()
 	_build_avalanche_mountains()
 	_build_spiral_descent()
@@ -1506,9 +1512,9 @@ void fragment() {
 	# radius, foot run, back run, crest low, crest high, haze, segments, salt, parallax
 	# Close enough that the crests rise over the snow. Engine fog is off; distance is carried by the haze tint.
 	var layers: Array = [
-		[780.0, 120.0, 200.0, 96.0, 360.0, 0.02, 72, 1.3, 0.00030],
-		[1240.0, 150.0, 240.0, 72.0, 270.0, 0.32, 60, 4.1, 0.00016],
-		[1720.0, 170.0, 280.0, 48.0, 190.0, 0.58, 48, 8.7, 0.00008],
+		[1140.0, 140.0, 220.0, 125.0, 410.0, 0.04, 72, 1.3, 0.00026],
+		[1580.0, 160.0, 260.0, 92.0, 310.0, 0.34, 60, 4.1, 0.00014],
+		[2080.0, 180.0, 300.0, 62.0, 220.0, 0.58, 48, 8.7, 0.00007],
 	]
 	for layer in layers:
 		var spin := Node3D.new()
@@ -2924,6 +2930,101 @@ func _build_landmarks() -> void:
 	add_child(_asia_malaysia_landmark)
 
 
+func _build_wide_cities() -> void:
+	for cid in GameData.CONTINENT_ORDER:
+		var path: String = "res://models/biomes/apoc_wide_city_%s.glb" % cid
+		var wrapper := Node3D.new()
+		wrapper.name = "WideCity_%s" % cid
+		var mesh := _load_glb(path)
+		var box: AABB = _compute_local_aabb(mesh)
+		var ctr: Vector3 = box.get_center()
+		# Center horizontally and ground cleanly at y = 0; preserve native Cycles AO PBR materials
+		mesh.position = Vector3(-ctr.x, -box.position.y, -ctr.z)
+		var stack: Array = [mesh]
+		while not stack.is_empty():
+			var n: Node = stack.pop_back()
+			if n is MeshInstance3D:
+				var mi := n as MeshInstance3D
+				mi.extra_cull_margin = 1600.0
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for ch in n.get_children():
+				stack.append(ch)
+		wrapper.add_child(mesh)
+		wrapper.visible = false
+		add_child(wrapper)
+		_wide_cities[cid] = wrapper
+		_wide_city_meta[cid] = {
+			"half_x": box.size.x * 0.5,
+			"half_z": box.size.z * 0.5,
+			"height": box.size.y,
+		}
+
+
+func _update_wide_cities(track: TrackSpline, bid: String, lp: float) -> void:
+	# Hide far-horizon cities inside enclosed tunnels, Avalanche Tunnel, or Spiral Descent helix
+	track.eval_frame(90.0)
+	var train_enclosed: bool = (
+		_avalanche_w(track.ev_world_s) > 0.05
+		or _spiral_terrain_suppress_w(track.ev_world_s) > 0.05
+		or track.ev_spiral_w > 0.05
+		or track.ev_tunnel_w > 0.35
+	)
+	var city_u: float = clampf(lerpf(460.0, -140.0, lp), -220.0, 560.0)
+	for cid in GameData.CONTINENT_ORDER:
+		var wc: Node3D = _wide_cities.get(cid, null)
+		if wc == null:
+			continue
+		var show_city: bool = (cid == bid) and (not train_enclosed)
+		if not show_city:
+			wc.visible = false
+			continue
+		track.eval_frame(city_u)
+		if _avalanche_w(track.ev_world_s) > 0.05 or _spiral_terrain_suppress_w(track.ev_world_s) > 0.05 or track.ev_spiral_w > 0.05 or track.ev_tunnel_w > 0.35:
+			wc.visible = false
+			continue
+		var tang: Vector3 = track.ev_tan
+		var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
+		var rx: float = -tang.z / hlen
+		var rz: float = tang.x / hlen
+		var tx: float = tang.x / hlen
+		var tz: float = tang.z / hlen
+		var base_pos: Vector3 = track.ev_pos
+		var base_yaw: float = track.ev_yaw
+
+		var meta: Dictionary = _wide_city_meta.get(cid, {"half_x": 580.0, "half_z": 180.0, "height": 130.0})
+		var half_x: float = float(meta["half_x"])
+		var half_z: float = float(meta["half_z"])
+		var dist_z: float = WIDE_CITY_DIST_Z
+
+		# Curvature safety check: push city further out along +right if track curves toward +Z
+		var max_push: float = 0.0
+		var u_scan: float = -720.0
+		while u_scan <= 1380.0:
+			track.eval_pose(u_scan)
+			var rel: Vector3 = track.ev_pos - base_pos
+			var along: float = rel.x * tx + rel.z * tz
+			if absf(along) <= half_x + 110.0:
+				var lat: float = rel.x * rx + rel.z * rz
+				var clearance: float = (dist_z - half_z) - lat
+				if clearance < WIDE_CITY_MIN_CLEARANCE:
+					max_push = maxf(max_push, WIDE_CITY_MIN_CLEARANCE - clearance)
+			u_scan += 45.0
+		dist_z += minf(max_push, 640.0)
+
+		# Ground against 3 terrain samples along the city span so foundations sit embedded cleanly
+		var gy: float = 1e9
+		for du in [-360.0, 0.0, 360.0]:
+			var su: float = clampf(city_u + du, RIBBON_U_MIN + 30.0, RIBBON_U_MAX - 30.0)
+			track.eval_frame(su)
+			var sy: float = track.ev_pos.y + _terrain_height_ev(track, 1.0, dist_z)
+			gy = minf(gy, sy)
+		gy = maxf(-106.0, gy - 6.0)
+
+		wc.position = Vector3(base_pos.x + rx * dist_z, gy, base_pos.z + rz * dist_z)
+		wc.rotation = Vector3(0.0, -base_yaw + PI, 0.0)
+		wc.visible = true
+
+
 func _build_turbulence_vfx() -> void:
 	_turb_group = Node3D.new()
 	_turb_group.name = "TurbulenceVFX"
@@ -3887,6 +3988,8 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var mgy: float = maxf(-28.0, track.ev_pos.y + _terrain_height_ev(track, -1.0, mdist))
 			_asia_malaysia_landmark.position = Vector3(track.ev_pos.x - mrx * mdist, mgy - 3.0, track.ev_pos.z - mrz * mdist)
 			_asia_malaysia_landmark.rotation = Vector3(0.0, -track.ev_yaw, 0.0)
+
+	_update_wide_cities(track, bid, lp)
 
 	# Window-visible exterior turbulence VFX (strictly outside CAR_HALF_W + 0.95)
 	var turb: float = gs.turb_intensity if gs.started else 0.0
