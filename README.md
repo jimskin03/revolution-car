@@ -84,3 +84,7 @@ To rebuild the web export, open the `godot/` project in Godot 4.8 and export it 
 - **Blender 4.3** (Cycles) GPU pipeline on Google Colab for the carriage, character and scenery models (`blender/` and `colab/`)
 - glTF (`.glb`) models with PBR materials and baked ambient occlusion
 - Hosted on GitHub Pages
+
+## Credits
+
+- **Asimov-1** robot model (Security role) by Asimov Inc. / Menlo, from [`Menlo/asimov-1-simready-usd`](https://huggingface.co/datasets/Menlo/asimov-1-simready-usd) (commit `091c4726c8b8bf8899683e31cc241c296754aa26`), licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Modified: converted from USD to glTF, decimated, and scaled to human height.

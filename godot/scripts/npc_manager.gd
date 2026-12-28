@@ -29,6 +29,18 @@ func _set_mesh_layers(root: Node, mask: int) -> void:
 		_set_mesh_layers(ch, mask)
 
 
+# Security role uses the Asimov-1 robot model (scaled to human height, facing +X like the cast).
+# guard_1 / guard_2 are the Security carriage patrols; "dara" is Dara Okonkwo, Captain of Security.
+const ASIMOV_SECURITY_MODEL: String = "res://models/characters/asimov_1_security.glb"
+const SECURITY_ROLE_IDS: Array[String] = ["guard_1", "guard_2", "dara"]
+
+
+func character_model_path(id: String) -> String:
+	if id in SECURITY_ROLE_IDS and ResourceLoader.exists(ASIMOV_SECURITY_MODEL):
+		return ASIMOV_SECURITY_MODEL
+	return "res://models/characters/%s.glb" % id
+
+
 func _load_glb(path: String) -> Node3D:
 	if not ResourceLoader.exists(path):
 		return Node3D.new()
@@ -260,7 +272,7 @@ func _build_named_npcs() -> void:
 		var nid: String = String(d["id"])
 		var root := Node3D.new()
 		root.name = "NPC_%s" % nid
-		var model := _load_glb("res://models/characters/%s.glb" % nid)
+		var model := _load_glb(character_model_path(nid))
 		_tint_character(model, String(d["coat"]), ni)
 		root.add_child(model)
 		var limbs: Dictionary = {}
@@ -294,7 +306,7 @@ func _build_crowd() -> void:
 			# Load this crowd member's own bespoke GLB by sprite id (guard_1, child_1, ...);
 			# fall back to the tinted sef.glb only if that GLB has not been baked yet.
 			var sprite_id: String = String(sp.get("sprite", "sef"))
-			var sprite_path: String = "res://models/characters/%s.glb" % sprite_id
+			var sprite_path: String = character_model_path(sprite_id)
 			var bespoke: bool = sprite_id != "" and ResourceLoader.exists(sprite_path)
 			var model := _load_glb(sprite_path if bespoke else "res://models/characters/sef.glb")
 			var crowd_scale: float = float(sp["scale"])
