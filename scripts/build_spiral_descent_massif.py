@@ -25,13 +25,13 @@ Z_TOP = 60.0
 Z_BOT = 0.0
 C_LEN = 2.0 * math.pi * R
 DROP = Z_TOP - Z_BOT
-APPROACH_LEN = 260.0
+APPROACH_LEN = 560.0
 EXIT_LEN = 560.0
 S_ENTRY = APPROACH_LEN
 S_EXIT = APPROACH_LEN + C_LEN
 S_END = S_EXIT + EXIT_LEN
 SKIRT_Y = -260.0
-CORR = 6.8
+CORR = 10.5
 
 
 def smoothstep(a: float, b: float, x: np.ndarray) -> np.ndarray:
@@ -112,27 +112,62 @@ _SS = np.arange(0.0, S_END + 0.01, 2.0)
 
 
 def _route_np(s: np.ndarray):
+    """Exact centerline matching TrackSpline across Eastbound Sweep approach -> 360 helix -> Avalanche exit.
+
+    Blender coords: x = Godot +Z (lateral), y = Godot +X (forward), z = Godot +Y (elevation).
+    Spiral helix starts at s = S_ENTRY (world_s ~ 3671.5) at (R, 0, Z_TOP) heading +Y.
+    Going backward (s < S_ENTRY), Eastbound Sweep curves left (curv = -0.0013) with grade -0.035,
+    so moving backward bends toward -X (Godot -Z) and rises gently above Z_TOP.
+    Going forward past S_EXIT (world_s ~ 4428.5), Avalanche Tunnel continues straight (+Y) at -0.025 grade.
+    """
     s = np.asarray(s, float)
     x = np.empty_like(s)
     y = np.empty_like(s)
     z = np.empty_like(s)
     pc = np.empty_like(s)
+
     a = s <= S_ENTRY
-    x[a] = R
-    y[a] = -(S_ENTRY - s[a])
-    z[a] = Z_TOP
-    pc[a] = 0
+    if np.any(a):
+        # Integrate backward from (R, 0, Z_TOP) matching TrackSpline Eastbound Sweep blend
+        # Straight entry ~70 m before helix, then curv = -0.0013 (yaw_back = +0.0013 * d_curv)
+        ds = S_ENTRY - s[a]  # distance backward from helix entry (>= 0)
+        # Integrate in small steps via dense lookup table for exact curve matching
+        ds_grid = np.linspace(0.0, max(APPROACH_LEN + 20.0, float(ds.max()) + 1.0), 1200)
+        step = ds_grid[1] - ds_grid[0]
+        # TrackSpline blends w_swp off over world_s 3550..3655 -> ds 16..121
+        w_curv = smoothstep(16.0, 121.0, ds_grid)
+        kappa = 0.0013 * w_curv  # bending toward -X when going backward (-Y)
+        grade_back = 0.035 * w_curv
+        ang = np.cumsum(kappa) * step
+        ang = np.concatenate(([0.0], ang[:-1]))
+        gx_arr = R - np.cumsum(np.sin(ang)) * step
+        gy_arr = -np.cumsum(np.cos(ang)) * step
+        gz_arr = Z_TOP + np.cumsum(grade_back) * step
+        gx_arr = np.concatenate(([R], gx_arr[:-1]))
+        gy_arr = np.concatenate(([0.0], gy_arr[:-1]))
+        gz_arr = np.concatenate(([Z_TOP], gz_arr[:-1]))
+        x[a] = np.interp(ds, ds_grid, gx_arr)
+        y[a] = np.interp(ds, ds_grid, gy_arr)
+        z[a] = np.interp(ds, ds_grid, gz_arr)
+        pc[a] = 0
+
     b = (s > S_ENTRY) & (s <= S_EXIT)
-    th = (s[b] - S_ENTRY) / R
-    x[b] = R * np.cos(th)
-    y[b] = R * np.sin(th)
-    z[b] = Z_TOP - DROP * th / (2.0 * math.pi)
-    pc[b] = 1
+    if np.any(b):
+        th = (s[b] - S_ENTRY) / R
+        x[b] = R * np.cos(th)
+        y[b] = R * np.sin(th)
+        z[b] = Z_TOP - DROP * th / (2.0 * math.pi)
+        pc[b] = 1
+
     c = s > S_EXIT
-    x[c] = R
-    y[c] = s[c] - S_EXIT
-    z[c] = Z_BOT
-    pc[c] = 2
+    if np.any(c):
+        d_out = s[c] - S_EXIT
+        w_out = smoothstep(40.0, 140.0, d_out)
+        x[c] = R
+        y[c] = d_out
+        z[c] = Z_BOT - 0.025 * np.maximum(0.0, d_out - 60.0) * w_out
+        pc[c] = 2
+
     return x, y, z, pc
 
 
@@ -244,10 +279,27 @@ def terrain_height(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     face_noise = ridged_mf(x, y, 111, octaves=4, freq=0.02, sharp=1.2)
     res = res + face * 10.0 * (face_noise - 0.5) * (res > bed_v + 5.0)
 
-    corr = 1.0 - smoothstep(CORR, CORR + 1.8, d)
-    res_corr = np.minimum(res, bed_v - 0.3)
-    res_corr = np.where((shelf > 0.5) & (G < bed), bed - 0.2, res_corr)
+    corr = 1.0 - smoothstep(CORR, CORR + 3.5, d)
+    res_corr = np.minimum(res, bed_v - 1.2)
+    res_corr = np.where((shelf > 0.5) & (G < bed), bed - 0.4, res_corr)
     res = res * (1.0 - corr) + res_corr * corr
+
+    # Smooth longitudinal envelope along y (Godot +X) so the Spiral Descent massif rises cleanly
+    # for the spiral basin (y in [-160, +240]) and sinks below PolarAbyss / regular terrain
+    # behind Eastbound Sweep (y < -280) and past the Avalanche Tunnel portal (y > +400).
+    # Keep western peaks slightly narrower longitudinally so they never overhang Eastbound Sweep.
+    y_back_start = -270.0 + 45.0 * smoothstep(50.0, -350.0, x)
+    y_back_end = -135.0
+    env_back = smoothstep(y_back_start, y_back_end, y)
+    env_fwd = 1.0 - smoothstep(230.0, 410.0, y)
+    long_env = env_back * env_fwd
+    sink_floor = -215.0
+    res = sink_floor + (res - sink_floor) * long_env
+
+    # Extra safety guard: never allow any vertex near the curved approach/exit corridor
+    # to rise above bed_v - 1.5 m even during longitudinal fade.
+    guard = 1.0 - smoothstep(CORR + 2.0, CORR + 12.0, d)
+    res = np.minimum(res, bed_v - 1.5) * guard + res * (1.0 - guard)
     return res
 
 

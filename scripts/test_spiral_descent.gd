@@ -136,6 +136,52 @@ func _run_all() -> void:
 	_check(wg._spiral_active_piers >= 35, "Stone-arched viaduct piers active (%d)" % wg._spiral_active_piers)
 	_check(wg._spiral_active_portals >= 4, "Tall portal piers active at underpass (%d)" % wg._spiral_active_portals)
 
+	# Verify EVERY SpiralArchPier and SpiralPortalPier clears the train envelope (|lat|<=4.8m, y=1..9m)
+	# across the entire spiral crossing using exact TrackSpline transforms (Dummy headless renderer
+	# does not read back GPU MultiMesh instance transforms).
+	var min_pier_clear: float = 1e9
+	var worst_pier_info: String = ""
+	var u_mid_sp: float = TrackSpline.SPIRAL_CENTER_S - fposmod(track.scroll_s, TrackSpline.TRACK_CYCLE_LEN)
+	var sp_path: Array = []
+	var sc_p: float = 3500.0
+	while sc_p <= 4650.0:
+		track.eval_frame(u_mid_sp + (sc_p - TrackSpline.SPIRAL_CENTER_S))
+		sp_path.append({"s": sc_p, "pos": track.ev_pos, "right": track.ev_right, "up": track.ev_up})
+		sc_p += 3.0
+	var p_verts: PackedVector3Array = wg._spiral_piers_mm.multimesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var pt_verts: PackedVector3Array = wg._spiral_portals_mm.multimesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var ws_p: float = MeridianWorldGenerator.SPIRAL_PIER_START_S
+	while ws_p <= MeridianWorldGenerator.SPIRAL_PIER_END_S + 0.01:
+		track.eval_frame(u_mid_sp + (ws_p - TrackSpline.SPIRAL_CENTER_S))
+		var p_xf := Transform3D(Basis(Vector3.UP, -track.ev_yaw), track.ev_pos - Vector3(0.0, 0.8, 0.0))
+		var inv_xf: Transform3D = p_xf.affine_inverse()
+		var is_pt: bool = (ws_p >= MeridianWorldGenerator.SPIRAL_PORTAL_MIN_S and ws_p <= MeridianWorldGenerator.SPIRAL_PORTAL_MAX_S)
+		var v_arr: PackedVector3Array = pt_verts if is_pt else p_verts
+		var n_tris: int = v_arr.size() / 3
+		for pt in sp_path:
+			if absf(float(pt["s"]) - ws_p) < 200.0:
+				continue
+			var p_pos: Vector3 = pt["pos"]
+			for lat in [-4.8, 0.0, 4.8]:
+				for hy in [1.0, 5.0, 9.0]:
+					var lp: Vector3 = inv_xf * (p_pos + (pt["right"] as Vector3) * lat + (pt["up"] as Vector3) * hy)
+					if absf(lp.x) > 35.0 or absf(lp.z) > 45.0:
+						continue
+					for k in range(n_tris):
+						var a: Vector3 = v_arr[k * 3]
+						var b: Vector3 = v_arr[k * 3 + 1]
+						var c: Vector3 = v_arr[k * 3 + 2]
+						var dx: float = maxf(0.0, maxf(minf(a.x, minf(b.x, c.x)) - lp.x, lp.x - maxf(a.x, maxf(b.x, c.x))))
+						var dy: float = maxf(0.0, maxf(minf(a.y, minf(b.y, c.y)) - lp.y, lp.y - maxf(a.y, maxf(b.y, c.y))))
+						var dz: float = maxf(0.0, maxf(minf(a.z, minf(b.z, c.z)) - lp.z, lp.z - maxf(a.z, maxf(b.z, c.z))))
+						var d3: float = sqrt(dx * dx + dy * dy + dz * dz)
+						if d3 < min_pier_clear:
+							min_pier_clear = d3
+							worst_pier_info = "%s@%.0f vs s=%.0f lat=%.1f hy=%.1f lp=(%.1f,%.1f,%.1f)" % ["portal" if is_pt else "pier", ws_p, float(pt["s"]), lat, hy, lp.x, lp.y, lp.z]
+		ws_p += MeridianWorldGenerator.SPIRAL_PIER_STEP
+	print("  [INFO] min spiral pier/portal clearance from crossing train = %.2f m (%s)" % [min_pier_clear, worst_pier_info])
+	_check(min_pier_clear >= 5.0 and min_pier_clear < 100.0, "All spiral piers & portal columns clear crossing train by >= 5.0 m (got %.2f m)" % min_pier_clear)
+
 	# Check terrain strip suppression inside the spiral loop
 	var max_terr_y_in_loop: float = -1e9
 	var checked_loop_verts: int = 0

@@ -21,16 +21,20 @@ const PYLON_COUNT: int = 16
 const TUNNEL_ARCH_COUNT: int = 34
 const GANTRY_COUNT: int = 18
 const PROP_SPAN_X: float = 2300.0
-# Six ruin groups along the span (~383 m apart), alternating sides, so one
-# forward view holds one cluster and the snow between them stays empty.
-const CLUSTER_COUNT: int = 6
-const CLUSTER_DEBRIS: int = 10
+# Eight ruin groups along the span (~288 m apart), alternating sides, plus near-track roadside wrecks.
+const CLUSTER_COUNT: int = 8
+const CLUSTER_DEBRIS: int = 11
+const ROADSIDE_CLUSTER_COUNT: int = 10
+const MILEPOST_COUNT: int = 24
+const GROUND_DRIFT_COUNT: int = 44
 const VALLEY_MIST_COUNT: int = 36
-const MAX_RUBBLE_PER_CONTINENT: int = 96
+const MAX_RUBBLE_PER_CONTINENT: int = 120
 
 const CONTINENT_PROP_POOLS: Dictionary = {
 	"europe": [
 		"proc_collapsed_tower", "proc_gutted_shell", "ruined_tower",
+		"apoc_ruined_apartment", "apoc_ruined_factory", "apoc_highway_pileup",
+		"apoc_frozen_billboard", "apoc_derailed_tanker",
 		"cc0_building_a", "cc0_building_b", "cc0_building_c",
 		"cc0_gothic_tower", "cc0_castle_base", "apoc_broken_overpass",
 		"cc0_stone_arch_bridge", "cc0_bridge_stone", "cc0_ruined_column",
@@ -41,6 +45,8 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 	],
 	"asia": [
 		"apoc_ruined_skyscraper", "proc_fallen_skyscraper", "proc_collapsed_tower",
+		"apoc_ruined_apartment", "apoc_ruined_factory", "apoc_highway_pileup",
+		"apoc_frozen_billboard",
 		"proc_gutted_shell", "cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_skyscraper_c",
 		"apoc_broken_overpass", "cc0_crane", "apoc_wrecked_ship", "cc0_cargo_ship_a",
 		"cc0_container_a", "cc0_container_b", "cc0_gothic_tower", "apoc_volcanic_crag",
@@ -51,6 +57,7 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 	],
 	"africa": [
 		"proc_ruined_temple_terrace", "cc0_obelisk", "cc0_ruin_column_tall",
+		"apoc_ruined_factory", "apoc_highway_pileup",
 		"cc0_ruined_column", "proc_collapsed_tower", "proc_gutted_shell",
 		"cc0_factory_a", "cc0_silo_large", "cc0_silo_small", "cc0_water_tower",
 		"cc0_crane", "apoc_broken_overpass", "cc0_mesa_tall", "cc0_red_rock",
@@ -59,6 +66,8 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 	],
 	"north_america": [
 		"apoc_ruined_skyscraper", "proc_fallen_skyscraper", "proc_collapsed_tower",
+		"apoc_ruined_apartment", "apoc_ruined_factory", "apoc_highway_pileup",
+		"apoc_frozen_billboard", "apoc_derailed_tanker",
 		"proc_gutted_shell", "cc0_skyscraper_a", "cc0_skyscraper_b",
 		"apoc_broken_overpass", "cc0_road_bridge", "cc0_bridge_pillar",
 		"cc0_highway_sign", "cc0_house_a", "cc0_house_b", "cc0_house_c",
@@ -70,6 +79,7 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 	],
 	"south_america": [
 		"proc_ruined_temple_terrace", "proc_collapsed_tower", "proc_gutted_shell",
+		"apoc_ruined_apartment", "apoc_highway_pileup",
 		"ruined_tower", "cc0_building_c", "cc0_house_b", "cc0_terrace_steps",
 		"cc0_ruined_column", "cc0_stone_arch_bridge", "cc0_bridge_stone",
 		"apoc_broken_overpass", "alpine_peak", "apoc_volcanic_crag", "cc0_mesa_tall",
@@ -79,6 +89,7 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 	],
 	"oceania": [
 		"apoc_wrecked_ship", "cc0_shipwreck", "cc0_cargo_ship_a", "cc0_cargo_ship_b",
+		"apoc_ruined_apartment", "apoc_ruined_factory", "apoc_highway_pileup",
 		"cc0_harbour_dock", "apoc_ruined_skyscraper", "proc_fallen_skyscraper",
 		"proc_collapsed_tower", "proc_collapsed_dome_hab", "cc0_skyscraper_c",
 		"cc0_building_b", "cc0_crane", "cc0_container_a", "cc0_container_b",
@@ -89,11 +100,45 @@ const CONTINENT_PROP_POOLS: Dictionary = {
 	],
 	"antarctica": [
 		"proc_collapsed_dome_hab", "cc0_research_dome", "cc0_satellite_dish",
+		"apoc_ruined_factory", "apoc_derailed_tanker",
 		"cc0_snow_bunker", "ruined_tower", "proc_gutted_shell", "apoc_wrecked_ship",
 		"cc0_shipwreck", "cc0_crane", "cc0_container_a", "ice_spire",
 		"cc0_ice_crystal", "apoc_volcanic_crag", "alpine_peak",
 		"cc0_cliff_large", "cc0_snow_pile",
 		"llscenes_frozen_containers", "llscenes_frozen_silo_conveyor",
+	],
+}
+
+# Near-track roadside convoy & evacuation wreck pools (30-88 m from rails)
+const CONTINENT_ROADSIDE_POOLS: Dictionary = {
+	"europe": [
+		"apoc_abandoned_car", "apoc_abandoned_suv", "apoc_abandoned_bus",
+		"apoc_abandoned_truck", "apoc_evac_checkpoint", "apoc_frozen_billboard",
+	],
+	"asia": [
+		"apoc_abandoned_car", "apoc_abandoned_bus", "apoc_abandoned_truck",
+		"apoc_abandoned_suv", "apoc_frozen_billboard", "apoc_derailed_tanker",
+	],
+	"africa": [
+		"apoc_abandoned_suv", "apoc_abandoned_truck", "apoc_abandoned_car",
+		"apoc_evac_checkpoint",
+	],
+	"north_america": [
+		"apoc_abandoned_car", "apoc_abandoned_suv", "apoc_abandoned_truck",
+		"apoc_abandoned_bus", "apoc_frozen_billboard", "apoc_evac_checkpoint",
+		"apoc_derailed_tanker",
+	],
+	"south_america": [
+		"apoc_abandoned_suv", "apoc_abandoned_bus", "apoc_abandoned_car",
+		"apoc_abandoned_truck", "apoc_evac_checkpoint",
+	],
+	"oceania": [
+		"apoc_abandoned_suv", "apoc_abandoned_car", "apoc_abandoned_truck",
+		"apoc_frozen_billboard",
+	],
+	"antarctica": [
+		"apoc_abandoned_suv", "apoc_abandoned_truck", "apoc_derailed_tanker",
+		"apoc_evac_checkpoint",
 	],
 }
 
@@ -117,7 +162,17 @@ const PROP_HEIGHT_RANGE: Dictionary = {
 	"proc_gutted_shell": [20.0, 36.0],
 	"proc_collapsed_dome_hab": [14.0, 24.0],
 	"proc_ruined_temple_terrace": [16.0, 28.0],
-	# Cycles-AO-baked biome & apocalypse GLBs
+	# Cycles-AO-baked & Blender 5.3.1 apocalypse GLBs
+	"apoc_abandoned_car": [1.55, 1.85],
+	"apoc_abandoned_suv": [2.25, 2.65],
+	"apoc_abandoned_truck": [3.85, 4.45],
+	"apoc_abandoned_bus": [3.15, 3.65],
+	"apoc_ruined_apartment": [24.0, 34.0],
+	"apoc_ruined_factory": [15.5, 21.5],
+	"apoc_highway_pileup": [12.5, 17.5],
+	"apoc_derailed_tanker": [3.75, 4.35],
+	"apoc_evac_checkpoint": [4.2, 5.2],
+	"apoc_frozen_billboard": [10.5, 13.5],
 	"apoc_ruined_skyscraper": [42.0, 74.0],
 	"apoc_broken_overpass": [12.0, 20.0],
 	"apoc_wrecked_ship": [14.0, 24.0],
@@ -154,11 +209,26 @@ const LLSCENES_INDUSTRIAL_PROPS: Array[String] = [
 	"llscenes_frozen_storage_tanks", "llscenes_frozen_pipe_gantry",
 ]
 
+# Abandoned vehicles & rail wrecks seated to conform to snowbanks
+const VEHICLE_PROPS: Array[String] = [
+	"apoc_abandoned_car", "apoc_abandoned_suv",
+	"apoc_abandoned_truck", "apoc_abandoned_bus",
+	"apoc_derailed_tanker",
+]
+
+# Props excluded from procedural building window grid cutouts
+const NO_PROC_WINDOW_PROPS: Array[String] = [
+	"apoc_highway_pileup", "apoc_abandoned_car", "apoc_abandoned_suv",
+	"apoc_abandoned_truck", "apoc_abandoned_bus", "apoc_derailed_tanker",
+	"apoc_evac_checkpoint", "apoc_frozen_billboard",
+]
+
 const BUILDING_PROPS: Array[String] = [
 	"my_petronas_twins", "my_kl_tower", "my_merdeka_118", "my_menara_warisan",
 	"proc_collapsed_tower", "proc_fallen_skyscraper", "proc_gutted_shell",
 	"proc_collapsed_dome_hab", "proc_ruined_temple_terrace",
-	"apoc_ruined_skyscraper", "ruined_tower",
+	"apoc_ruined_skyscraper", "apoc_ruined_apartment", "apoc_ruined_factory",
+	"ruined_tower",
 	"cc0_building_a", "cc0_building_b", "cc0_building_c",
 	"cc0_skyscraper_a", "cc0_skyscraper_b", "cc0_skyscraper_c",
 	"cc0_house_a", "cc0_house_b", "cc0_house_c",
@@ -181,7 +251,8 @@ const INFRA_PROPS: Array[String] = [
 	"hq_power_tower",
 	"llscenes_frozen_containers", "llscenes_frozen_silo_conveyor",
 	"llscenes_frozen_storage_tanks", "llscenes_frozen_pipe_gantry",
-	"apoc_broken_overpass", "apoc_wrecked_ship",
+	"apoc_broken_overpass", "apoc_highway_pileup", "apoc_wrecked_ship",
+	"apoc_evac_checkpoint", "apoc_frozen_billboard",
 	"cc0_water_tower", "cc0_crane", "cc0_pylon_light",
 	"cc0_highway_sign", "cc0_road_bridge", "cc0_bridge_pillar",
 	"cc0_stone_arch_bridge", "cc0_bridge_stone", "cc0_abandoned_carriage",
@@ -216,6 +287,7 @@ const TURB_PLUME_COUNT: int = 16
 var _sky_pivot: Node3D
 var _far_cyl: MeshInstance3D
 var _far_mat: ShaderMaterial
+var _ridge_mat: ShaderMaterial
 var _ridge_spins: Array[Node3D] = []
 var _ridge_rates: Array[float] = []
 var _far_tex_cache: Dictionary = {}
@@ -268,6 +340,11 @@ var _catenary_mm: MultiMeshInstance3D
 var _catenary_seeds: Array[Dictionary] = []
 var _retaining_mm: MultiMeshInstance3D
 var _retaining_seeds: Array[float] = []
+var _mileposts_mm: MultiMeshInstance3D
+var _milepost_seeds: Array[float] = []
+var _ground_drift_mm: MultiMeshInstance3D
+var _ground_drift_mat: StandardMaterial3D
+var _ground_drift_slots: Array[Dictionary] = []
 
 var _bridge_pylons: Array[Node3D] = []
 var _truss_spans: Array[Node3D] = []
@@ -372,6 +449,8 @@ func _seeded(n: float) -> float:
 
 
 func _prop_category(prop_id: String) -> String:
+	if prop_id in VEHICLE_PROPS:
+		return "vehicle"
 	if prop_id in BUILDING_PROPS:
 		return "building"
 	if prop_id in INFRA_PROPS:
@@ -381,8 +460,14 @@ func _prop_category(prop_id: String) -> String:
 
 # bury fraction of the leaned height, and the maximum slope tilt in radians.
 func _prop_seat(prop_id: String, cat: String, collapse_state: int) -> Vector2:
+	if cat == "vehicle":
+		return Vector2(0.18, 0.78)
 	if prop_id in LLSCENES_INDUSTRIAL_PROPS:
 		return Vector2(0.06, 0.10)
+	if prop_id in ["apoc_highway_pileup", "apoc_evac_checkpoint", "apoc_frozen_billboard"]:
+		return Vector2(0.14, 0.36)
+	if prop_id in ["apoc_ruined_apartment", "apoc_ruined_factory"]:
+		return Vector2(0.12, 0.18)
 	if prop_id == "pine_cluster" or prop_id.begins_with("cc0_snow_pine") or prop_id in ["cc0_pine_tall", "cc0_acacia_dead", "cc0_palm_tall", "cc0_tree_skeleton"]:
 		return Vector2(0.12, 0.18)
 	if prop_id in ["alpine_peak", "apoc_volcanic_crag", "cc0_mesa_tall", "cc0_cliff_large", "cc0_red_rock", "ice_spire", "cc0_ice_crystal", "cc0_snow_pile"]:
@@ -509,7 +594,8 @@ uniform sampler2D u_albedo_tex : source_color, filter_linear_mipmap;
 uniform float u_has_tex = 0.0;
 uniform vec4 u_base_col : source_color = vec4(0.45, 0.50, 0.56, 1.0);
 uniform float u_is_building = 1.0;
-uniform float u_mat_kind = 0.0; // 0=normal, 1=snow, 2=ice, 3=dark_void, 4=rusted_steel
+uniform float u_allow_proc_win = 1.0;
+uniform float u_mat_kind = 0.0; // 0=normal, 1=snow, 2=ice, 3=dark_void, 4=rusted_steel, 5=vehicle_paint, 6=rubber_asphalt
 uniform vec3 u_snow_col : source_color = vec3(0.76, 0.83, 0.90);
 uniform vec3 u_continent_tint : source_color = vec3(0.50, 0.56, 0.64);
 uniform float u_base_rough = 0.82;
@@ -584,12 +670,40 @@ void fragment() {
 		if (ember_cell > 0.992 && v_world_nrm.y < 0.35) {
 			emit_col = vec3(0.85, 0.48, 0.16) * 0.55;
 		}
-	} else if (u_mat_kind > 3.5) {
+	} else if (u_mat_kind > 3.5 && u_mat_kind < 4.5) {
 		// Oxidized rusted steel rebar & girders
 		vec3 rust = mix(vec3(0.22, 0.14, 0.11), vec3(0.14, 0.16, 0.18), streak);
 		albedo = mix(rust, u_snow_col, clamp(top_snow * 0.65 + rime * 0.42, 0.0, 0.82));
 		rough = mix(0.62, 0.90, top_snow);
 		metal = mix(0.60, 0.08, top_snow);
+	} else if (u_mat_kind > 4.5 && u_mat_kind < 5.5) {
+		// Faded 5-color vehicle paint palette driven per instance with rust patches, metallic sheen, and windward snow
+		float pal_idx = floor(fract(v_custom.b * 5.0) * 5.0);
+		vec3 paint_col = vec3(0.42, 0.17, 0.15); // 0: faded oxidized crimson
+		if (pal_idx > 0.5 && pal_idx < 1.5) {
+			paint_col = vec3(0.50, 0.40, 0.22); // 1: weathered evacuation ochre/amber
+		} else if (pal_idx > 1.5 && pal_idx < 2.5) {
+			paint_col = vec3(0.20, 0.31, 0.38); // 2: sun-bleached slate-blue
+		} else if (pal_idx > 2.5 && pal_idx < 3.5) {
+			paint_col = vec3(0.27, 0.34, 0.26); // 3: cold olive-drab utility
+		} else if (pal_idx >= 3.5) {
+			paint_col = vec3(0.46, 0.50, 0.54); // 4: frosted commuter silver-grey
+		}
+		paint_col = mix(paint_col, u_continent_tint * 0.72, 0.22);
+		float rust_mask = smoothstep(0.46, 0.82, patch_n * 0.65 + streak * 0.45) * grime;
+		vec3 rust_col = vec3(0.25, 0.14, 0.10);
+		vec3 body = mix(paint_col, rust_col, rust_mask * 0.78);
+		float snow_cov = clamp(top_snow * (0.62 + 0.30 * patch_n) + rime * (0.50 + 0.40 * patch_n), 0.0, 0.86);
+		albedo = mix(body, u_snow_col * 0.92, snow_cov);
+		rough = mix(mix(0.44, 0.82, rust_mask), 0.90, snow_cov);
+		metal = mix(mix(0.46, 0.18, rust_mask), 0.04, snow_cov);
+	} else if (u_mat_kind > 5.5) {
+		// Weathered rubber tires & cracked road asphalt with top snow dusting
+		vec3 dark_mat = mix(vec3(0.075, 0.082, 0.092), vec3(0.14, 0.15, 0.17), patch_n * 0.7 + streak * 0.3);
+		float snow_dust = clamp(top_snow * (0.58 + 0.32 * patch_n) + rime * 0.32, 0.0, 0.82);
+		albedo = mix(dark_mat, u_snow_col * 0.88, snow_dust);
+		rough = mix(0.92, 0.90, snow_dust);
+		metal = 0.03;
 	} else if (u_is_building > 0.5) {
 		// Aged, abandoned post-apocalyptic concrete / masonry / skyscraper facade
 		float lum = dot(src, vec3(0.299, 0.587, 0.114));
@@ -624,7 +738,7 @@ void fragment() {
 		vec2 w_cell = fract(w_uv * vec2(0.42, 0.34));
 		float win_box = step(0.20, w_cell.x) * step(w_cell.x, 0.80) * step(0.22, w_cell.y) * step(w_cell.y, 0.78);
 		float is_wall = 1.0 - step(0.55, abs(v_world_nrm.y));
-		float win_mask = is_win_tex ? 1.0 : ((u_has_tex < 0.5) ? win_box * is_wall * step(0.36, h21(floor(w_uv * vec2(0.42, 0.34)))) : 0.0);
+		float win_mask = is_win_tex ? 1.0 : ((u_has_tex < 0.5 && u_allow_proc_win > 0.5) ? win_box * is_wall * step(0.36, h21(floor(w_uv * vec2(0.42, 0.34)))) : 0.0);
 
 		if (win_mask > 0.5) {
 			vec3 hollow_dark = vec3(0.032, 0.042, 0.056);
@@ -778,8 +892,17 @@ void fragment() {
 	col = mix(col, col * vec3(0.56, 0.62, 0.70), smoothstep(0.32, 0.64, slope) * smoothstep(0.42, 0.82, v_streak) * 0.40);
 	col = mix(col, mix(u_pool_dark, vec3(0.18, 0.38, 0.56), 0.55), deep_mask * crevasse * 0.58);
 
+	// Subtle sub-zero wind-packed frost rim & crystalline snow micro-glint (WebGL 2 safe)
+	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	float ndv = clamp(dot(normalize(v_world_nrm), view_dir), 0.0, 1.0);
+	float snow_flat = (1.0 - cliff_w) * (1.0 - ice_pool * 0.6);
+	float frost_rim = pow(1.0 - ndv, 3.0) * snow_flat * 0.11;
+	float sparkle_cell = h21(floor(v_world_pos.xz * 1.45) + floor(view_dir.xz * 7.0));
+	float sparkle = smoothstep(0.986, 0.998, sparkle_cell) * snow_flat * 0.22;
+	col += u_snow_lit * (frost_rim + sparkle);
+
 	ALBEDO = clamp(col, 0.0, 1.0);
-	ROUGHNESS = clamp(mix(rough, 0.34, deep_mask * crevasse * 0.75), 0.14, 0.96);
+	ROUGHNESS = clamp(mix(rough, 0.34, deep_mask * crevasse * 0.75) - sparkle * 0.35, 0.14, 0.96);
 	METALLIC = mix(mix(0.04, 0.18, ice_pool * 0.75), 0.18, deep_mask * crevasse * 0.6);
 	if (u_has_pbr > 0.5) {
 		NORMAL_MAP = nrm_map;
@@ -1365,9 +1488,21 @@ func _build_sky_cylinders() -> void:
 	_sky_pivot.add_child(_far_cyl)
 
 	var ridge_shader := Shader.new()
-	ridge_shader.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled, fog_disabled;\nvoid fragment() {\n\tALBEDO = COLOR.rgb;\n}\n"
-	var ridge_mat := ShaderMaterial.new()
-	ridge_mat.shader = ridge_shader
+	ridge_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, fog_disabled;
+uniform vec3 u_ridge_snow : source_color = vec3(0.84, 0.89, 0.95);
+uniform vec3 u_ridge_rock : source_color = vec3(0.38, 0.44, 0.52);
+uniform vec3 u_fog_color : source_color = vec3(0.42, 0.50, 0.58);
+void fragment() {
+	float lum = clamp(dot(COLOR.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+	vec3 biome_col = mix(u_ridge_rock, u_ridge_snow, smoothstep(0.42, 0.88, lum));
+	vec3 tinted = mix(COLOR.rgb, biome_col, 0.52);
+	ALBEDO = mix(tinted, u_fog_color, 0.14);
+}
+"""
+	_ridge_mat = ShaderMaterial.new()
+	_ridge_mat.shader = ridge_shader
 	# radius, foot run, back run, crest low, crest high, haze, segments, salt, parallax
 	# Close enough that the crests rise over the snow. Engine fog is off; distance is carried by the haze tint.
 	var layers: Array = [
@@ -1381,7 +1516,7 @@ func _build_sky_cylinders() -> void:
 		_sky_pivot.add_child(spin)
 		var mi := MeshInstance3D.new()
 		mi.mesh = _build_ridge_ring(layer[0], layer[1], layer[2], layer[3], layer[4], layer[5], int(layer[6]), layer[7])
-		mi.material_override = ridge_mat
+		mi.material_override = _ridge_mat
 		mi.extra_cull_margin = 5000.0
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spin.add_child(mi)
@@ -1583,14 +1718,25 @@ func _build_spiral_arch_pier_mesh() -> ArrayMesh:
 
 func _build_spiral_portal_pier_mesh() -> ArrayMesh:
 	var st := _make_st()
-	# Two massive flanking stone columns straddling the lower exit track (inner clear width ~13.8 m)
+	# Extra-wide twin flanking stone portal columns (z = +/-30.0 m, inner clear span ~55 m) so the
+	# curving lower exit track passes cleanly beneath the upper deck with >= 6 m lateral clearance
+	# from every column across the entire tangential crossing (s = 3630..3740).
 	for side in [-1.0, 1.0]:
 		var zs: float = float(side)
-		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -92.0, zs * 8.8)), Vector3(3.4, 180.0, 3.8))
-		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -122.0, zs * 9.4)), Vector3(4.6, 120.0, 5.2))
-		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -3.2, zs * 8.4)), Vector3(4.4, 3.2, 4.6))
-	# Heavy arched stone portal lintel directly under the upper deck (~52 m clearance above lower train roof)
-	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -2.6, 0.0)), Vector3(3.6, 2.4, 21.8))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -92.0, zs * 30.0)), Vector3(3.6, 180.0, 4.0))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -122.0, zs * 30.6)), Vector3(4.8, 120.0, 5.2))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -4.6, zs * 28.6)), Vector3(4.4, 6.0, 5.4))
+		# Diagonal haunch struts bracing the overhead portal girder onto the flanking towers
+		_st_add_beam(st, Vector3(0.0, -16.0, zs * 28.0), Vector3(0.0, -3.2, zs * 14.5), 2.4)
+	# Heavy overhead stone portal beam & parapet deck directly under the upper rails (~48+ m above lower train)
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -2.6, 0.0)), Vector3(3.8, 2.8, 63.6))
+	# Longitudinal deck spandrel & parapets bridging the 19 m portal bay continuously with adjacent arches
+	var span: float = SPIRAL_PIER_STEP
+	var half_span: float = span * 0.5
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(half_span, -2.0, 0.0)), Vector3(span + 0.4, 1.8, 9.2))
+	for side in [-1.0, 1.0]:
+		var zs: float = float(side)
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(half_span, 0.15, zs * 4.65)), Vector3(span + 0.3, 1.1, 0.62))
 	return st.commit()
 
 
@@ -1658,8 +1804,13 @@ func _update_spiral_descent(track: TrackSpline) -> void:
 	var yaw0: float = track.ev_yaw + PI
 	var b0 := Basis(Vector3.UP, -yaw0)
 	var origin: Vector3 = track.ev_pos - b0 * Vector3(0.0, TrackSpline.SPIRAL_DROP_M * 0.5, -TrackSpline.SPIRAL_RADIUS_M)
-	_spiral_massif_root.visible = true
-	_spiral_massif_root.transform = Transform3D(b0, origin)
+	# Smooth horizon rise/sink at the far spline edges so the distant massif never pops in abruptly.
+	var fade_in: float = 1.0 - smoothstep(1340.0, TrackSpline.U_MAX - 24.0, u_mid)
+	var fade_out: float = smoothstep(TrackSpline.U_MIN + 24.0, -720.0, u_mid)
+	var massif_w: float = clampf(minf(fade_in, fade_out), 0.0, 1.0)
+	var massif_sink: float = (1.0 - massif_w) * 320.0
+	_spiral_massif_root.visible = massif_w > 0.002
+	_spiral_massif_root.transform = Transform3D(b0, origin - Vector3(0.0, massif_sink, 0.0))
 
 	var p_idx: int = 0
 	var pt_idx: int = 0
@@ -1700,6 +1851,7 @@ render_mode unshaded, cull_disabled;
 uniform float u_scroll_s = 0.0;
 uniform float u_time = 0.0;
 uniform vec3 u_fog_color : source_color = vec3(0.28, 0.36, 0.44);
+uniform vec3 u_pool_tint : source_color = vec3(0.36, 0.50, 0.62);
 uniform float u_fog_density = 0.0020;
 
 varying vec3 v_world_pos;
@@ -1745,7 +1897,7 @@ void fragment() {
 	float fissure2 = 1.0 - smoothstep(0.02, 0.11, v2.x);
 	float fissure = clamp(fissure1 * 0.95 + fissure2 * 0.55, 0.0, 1.0);
 
-	vec3 floe_col = mix(vec3(0.40, 0.56, 0.70), vec3(0.72, 0.84, 0.94), v1.y * 0.7 + 0.15);
+	vec3 floe_col = mix(mix(vec3(0.40, 0.56, 0.70), u_pool_tint, 0.35), vec3(0.72, 0.84, 0.94), v1.y * 0.7 + 0.15);
 	vec3 abyss_col = mix(vec3(0.024, 0.078, 0.133), vec3(0.094, 0.314, 0.447), 0.5 + 0.5 * sin(u_time * 0.4 + v1.y * 10.0));
 	float ridge_glint = smoothstep(0.14, 0.24, v1.x) * (1.0 - smoothstep(0.24, 0.38, v1.x));
 	vec3 col = mix(floe_col, abyss_col, fissure) + vec3(0.32, 0.48, 0.62) * ridge_glint * 0.38;
@@ -1921,6 +2073,16 @@ func _build_icicle_cluster_mesh() -> ArrayMesh:
 	return st.commit()
 
 
+func _build_milepost_mesh() -> ArrayMesh:
+	var st := _make_st()
+	# Frosted concrete/steel trackside kilometer marker post + angled signplate + snow cap
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.35, 0.0)), Vector3(0.22, 2.70, 0.22))
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.16, 0.0)), Vector3(0.56, 0.32, 0.56))
+	_st_add_box(st, Transform3D(Basis.from_euler(Vector3(0.0, 0.24, 0.0)), Vector3(0.0, 2.28, -0.14)), Vector3(0.86, 0.64, 0.10))
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.72, -0.08)), Vector3(0.92, 0.14, 0.34))
+	return st.commit()
+
+
 func _build_multimesh_props() -> void:
 	var sl_box := BoxMesh.new()
 	sl_box.size = Vector3(0.36, 0.14, 4.4)
@@ -1987,6 +2149,16 @@ func _build_multimesh_props() -> void:
 	_retaining_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for i in range(RETAINING_COUNT):
 		_retaining_seeds.append((_seeded(float(i) * 29.7 + 4.1) - 0.5) * 0.16)
+
+	var mp_mesh: ArrayMesh = _build_milepost_mesh()
+	var mp_mat := StandardMaterial3D.new()
+	mp_mat.albedo_color = Color(0.66, 0.72, 0.78)
+	mp_mat.roughness = 0.76
+	mp_mat.metallic = 0.28
+	_mileposts_mm = _make_mm(mp_mesh, MILEPOST_COUNT, mp_mat, "TrackMileposts")
+	_mileposts_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for i in range(MILEPOST_COUNT):
+		_milepost_seeds.append((_seeded(float(i) * 37.3 + 2.7) - 0.5) * 0.18)
 
 
 func _load_glb(path: String) -> Node3D:
@@ -2195,6 +2367,10 @@ func _resolve_mat_kind(orig_mat: Material, prop_id: String) -> float:
 		return 2.0
 	if mname.contains("dark") and (prop_id.begins_with("proc_") or mname.contains("void")):
 		return 3.0
+	if mname.contains("paint") or mname.contains("vehicle"):
+		return 5.0
+	if mname.contains("rubber") or mname.contains("tire") or mname.contains("asphalt") or mname.contains("tarmac"):
+		return 6.0
 	if mname.contains("steel") or mname.contains("iron") or mname.contains("rebar") or mname.contains("rust"):
 		return 4.0
 	return 0.0
@@ -2225,6 +2401,7 @@ func _extract_frosted_mesh_parts(prop_id: String) -> Dictionary:
 	var centered_aabb := AABB(Vector3(-aabb.size.x * 0.5, aabb.position.y, -aabb.size.z * 0.5), aabb.size)
 	var center_xf := Transform3D(Basis.IDENTITY, Vector3(-ctr.x, 0.0, -ctr.z))
 	var is_building: bool = (prop_id in BUILDING_PROPS) or (prop_id in INFRA_PROPS)
+	var allow_proc_win: bool = not (prop_id in NO_PROC_WINDOW_PROPS)
 	var do_cc0_decay: bool = is_cc0 and (prop_id in CC0_DECAY_BUILDINGS)
 	var prop_seed: float = float(prop_id.hash() & 0xffff)
 
@@ -2260,6 +2437,7 @@ func _extract_frosted_mesh_parts(prop_id: String) -> Dictionary:
 					mat.set_shader_parameter("u_has_tex", 1.0 if has_tex else 0.0)
 					mat.set_shader_parameter("u_base_col", base_col)
 					mat.set_shader_parameter("u_is_building", 1.0 if is_building else 0.0)
+					mat.set_shader_parameter("u_allow_proc_win", 1.0 if allow_proc_win else 0.0)
 					mat.set_shader_parameter("u_mat_kind", _resolve_mat_kind(orig_mat, prop_id))
 					mat.set_shader_parameter("u_base_rough", rough)
 					mat.set_shader_parameter("u_base_metal", metal)
@@ -2313,11 +2491,11 @@ func _build_mid_ruins() -> void:
 	# Cache extracted & weathered mesh parts per prop ID across all 7 continents
 	var mesh_cache: Dictionary = {}
 	for cid in GameData.CONTINENT_ORDER:
-		var pool: Array = CONTINENT_PROP_POOLS.get(cid, [])
-		for pid_v in pool:
-			var pid: String = String(pid_v)
-			if not mesh_cache.has(pid):
-				mesh_cache[pid] = _extract_frosted_mesh_parts(pid)
+		for src_pool in [CONTINENT_PROP_POOLS.get(cid, []), CONTINENT_ROADSIDE_POOLS.get(cid, [])]:
+			for pid_v in src_pool:
+				var pid: String = String(pid_v)
+				if not mesh_cache.has(pid):
+					mesh_cache[pid] = _extract_frosted_mesh_parts(pid)
 
 	for c_idx in range(GameData.CONTINENT_ORDER.size()):
 		var cid: String = GameData.CONTINENT_ORDER[c_idx]
@@ -2336,14 +2514,14 @@ func _build_mid_ruins() -> void:
 		var b_counter: int = 0
 		var c_mats: Array[ShaderMaterial] = []
 
-		# Clusters of 3–7 full props plus small debris, centers ~383 m apart.
-		# Even clusters sit on the left, past the landmark; odd clusters on the right.
+		# Eight ruin clusters along the span (~288 m apart), alternating sides.
+		# Tightened mid-ground offsets: 265..390 left, 136..276 right.
 		var placements: Array[Dictionary] = []
 		var cluster_step: float = PROP_SPAN_X / float(CLUSTER_COUNT)
 		for ci in range(CLUSTER_COUNT):
 			var seed_c: float = float(c_idx) * 211.0 + float(ci) * 97.3
 			var cside: float = -1.0 if (ci % 2 == 0) else 1.0
-			var center_z: float = (340.0 + _seeded(seed_c + 3.0) * 120.0) if cside < 0.0 else (168.0 + _seeded(seed_c + 3.0) * 150.0)
+			var center_z: float = (265.0 + _seeded(seed_c + 3.0) * 125.0) if cside < 0.0 else (136.0 + _seeded(seed_c + 3.0) * 140.0)
 			var center_x: float = -820.0 + (float(ci) + 0.5) * cluster_step + (_seeded(seed_c) - 0.5) * 36.0
 			var n_core: int = 3 + int(_seeded(seed_c + 2.0) * 5.0)
 			for j in range(n_core + CLUSTER_DEBRIS):
@@ -2357,24 +2535,62 @@ func _build_mid_ruins() -> void:
 					"base_x": center_x + (_seeded(seed_base + 4.0) - 0.5) * span_x,
 					"dist_z": center_z + (_seeded(seed_base + 13.0) - 0.5) * span_z,
 					"is_debris": is_debris,
+					"is_roadside": false,
 					"pool_i": placements.size(),
+					"prop_id_override": "",
+					"road_yaw": 0.0,
 				})
+
+		# Near-track roadside convoys: 10 pockets of 2-4 abandoned vehicles / evacuation props
+		# sitting 30-88 m from the rails along frozen road angles with skid jitter and snowbank tilt.
+		var road_pool: Array = CONTINENT_ROADSIDE_POOLS.get(cid, [])
+		if not road_pool.is_empty():
+			var road_step: float = PROP_SPAN_X / float(ROADSIDE_CLUSTER_COUNT)
+			var road_pick_idx: int = 0
+			for rci in range(ROADSIDE_CLUSTER_COUNT):
+				var rseed: float = float(c_idx) * 317.0 + float(rci) * 61.7 + 19.3
+				var rside: float = 1.0 if (rci % 2 == 0) else -1.0
+				var rcenter_x: float = -820.0 + (float(rci) + 0.35 + _seeded(rseed + 1.0) * 0.30) * road_step
+				var rcenter_z: float = 36.0 + _seeded(rseed + 2.0) * 44.0 # 36..80 m pocket center
+				var road_angle: float = (_seeded(rseed + 3.0) - 0.5) * 0.72 # frozen road shoulder heading
+				var n_veh: int = 2 + int(_seeded(rseed + 4.0) * 3.0) # 2..4 vehicles per pocket
+				for vj in range(n_veh):
+					var vseed: float = rseed + 100.0 + float(vj) * 23.9
+					var v_along: float = (float(vj) - 0.5 * float(n_veh - 1)) * (11.5 + _seeded(vseed + 1.0) * 6.5)
+					var v_lat: float = (_seeded(vseed + 2.0) - 0.5) * 14.0
+					var v_bx: float = rcenter_x + cos(road_angle) * v_along - sin(road_angle) * v_lat
+					var v_dz: float = clampf(rcenter_z + sin(road_angle) * v_along + cos(road_angle) * v_lat, 30.0, 88.0)
+					var v_pid: String = String(road_pool[road_pick_idx % road_pool.size()])
+					road_pick_idx += 1
+					placements.append({
+						"seed_base": vseed,
+						"side": rside,
+						"base_x": v_bx,
+						"dist_z": v_dz,
+						"is_debris": false,
+						"is_roadside": true,
+						"pool_i": road_pick_idx,
+						"prop_id_override": v_pid,
+						"road_yaw": road_angle + (_seeded(vseed + 5.0) - 0.5) * 0.84, # skid jitter
+					})
 
 		for pl in placements:
 			var seed_base: float = float(pl["seed_base"])
-			var pid: String = String(pool[int(pl["pool_i"]) % pool.size()])
+			var is_roadside: bool = bool(pl.get("is_roadside", false))
+			var pid_ov: String = String(pl.get("prop_id_override", ""))
+			var pid: String = pid_ov if pid_ov != "" else String(pool[int(pl["pool_i"]) % pool.size()])
 			var cat: String = _prop_category(pid)
 			var is_debris: bool = bool(pl["is_debris"])
 			var dist_z: float = float(pl["dist_z"])
-			var band_scale: float = (0.45 + _seeded(seed_base + 1.0) * 0.17) if is_debris else (1.12 if dist_z < 260.0 else 1.38)
+			var band_scale: float = 1.0 if is_roadside else ((0.45 + _seeded(seed_base + 1.0) * 0.17) if is_debris else (1.12 if dist_z < 260.0 else 1.38))
 
 			var hr: Array = PROP_HEIGHT_RANGE.get(pid, [14.0, 26.0])
 			# Keep pine cones reasonably proportioned instead of oversized smooth pyramids
 			if pid == "pine_cluster" or pid.begins_with("cc0_snow_pine"):
 				band_scale = minf(band_scale, 1.15)
-			# LLScenes industrial clusters are already wide; don't inflate them further.
-			if pid in LLSCENES_INDUSTRIAL_PROPS:
-				band_scale = minf(band_scale, 1.0)
+			# LLScenes industrial clusters & vehicles stay near true real-world scale.
+			if pid in LLSCENES_INDUSTRIAL_PROPS or cat == "vehicle" or pid in ["apoc_evac_checkpoint", "apoc_frozen_billboard", "apoc_highway_pileup"]:
+				band_scale = minf(band_scale, 1.05)
 			var target_h: float = lerpf(float(hr[0]), float(hr[1]), _seeded(seed_base + 3.0)) * band_scale
 			if is_debris:
 				target_h = clampf(target_h, 3.4, 8.0)
@@ -2382,7 +2598,7 @@ func _build_mid_ruins() -> void:
 			var norm_s: float = target_h / float(meta["height"])
 
 			# Deterministic post-apocalyptic collapse / lean / aged-settled posture
-			var yaw: float = _seeded(seed_base + 5.0) * TAU
+			var yaw: float = float(pl["road_yaw"]) if is_roadside else (_seeded(seed_base + 5.0) * TAU)
 			var pitch: float = 0.0
 			var roll: float = 0.0
 			var collapse_state: int = 0
@@ -2390,8 +2606,14 @@ func _build_mid_ruins() -> void:
 			var frost_amt: float = 0.42 + _seeded(seed_base + 9.0) * 0.55
 			var noise_seed: float = _seeded(seed_base + 10.0)
 
-			if cat == "building":
-				if pid == "proc_fallen_skyscraper" or pid.begins_with("my_"):
+			if cat == "vehicle":
+				# Abandoned vehicles & derailed rail wrecks banked/canted into snowdrifts
+				collapse_state = 0
+				pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.22
+				roll = (_seeded(seed_base + 7.0) - 0.5) * 0.30
+				grime_amt = clampf(grime_amt + 0.14, 0.50, 1.0)
+			elif cat == "building":
+				if pid == "proc_fallen_skyscraper" or pid.begins_with("my_") or pid in ["apoc_ruined_apartment", "apoc_ruined_factory"]:
 					# Bespoke pre-damaged/toppled silhouette: keep upright orientation with subtle settling tilt
 					collapse_state = 2 if (pid == "proc_fallen_skyscraper" or pid == "my_menara_warisan") else 1
 					pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.12
@@ -2420,8 +2642,8 @@ func _build_mid_ruins() -> void:
 						pitch = sgn2 * (0.045 + _seeded(seed_base + 6.0) * 0.045)
 						roll = (_seeded(seed_base + 7.0) - 0.5) * 0.14
 			elif cat == "infra":
-				if pid == "hq_power_tower" or pid in LLSCENES_INDUSTRIAL_PROPS:
-					# Keep high-voltage lattice towers mostly upright (subtle weathering tilt only)
+				if pid == "hq_power_tower" or pid in LLSCENES_INDUSTRIAL_PROPS or pid in ["apoc_highway_pileup", "apoc_evac_checkpoint", "apoc_frozen_billboard"]:
+					# Keep bespoke towers, overpasses, and checkpoints upright (subtle weathering tilt only)
 					collapse_state = 0
 					pitch = (_seeded(seed_base + 6.0) - 0.5) * 0.08
 					roll = (_seeded(seed_base + 7.0) - 0.5) * 0.08
@@ -2451,7 +2673,7 @@ func _build_mid_ruins() -> void:
 			var vert_h: float = float(bstats["rot_h"])
 			var seat: Vector2 = _prop_seat(pid, cat, collapse_state)
 
-			var min_safe_z: float = 28.0 + world_r * 1.24
+			var min_safe_z: float = (22.0 + world_r * 1.18) if is_roadside else (28.0 + world_r * 1.24)
 			dist_z = maxf(dist_z, min_safe_z)
 
 			var base_x: float = float(pl["base_x"])
@@ -2459,6 +2681,7 @@ func _build_mid_ruins() -> void:
 			var slot := {
 				"prop_id": pid,
 				"category": cat,
+				"is_roadside": is_roadside,
 				"collapse_state": collapse_state,
 				"pitch": pitch,
 				"roll": roll,
@@ -2585,6 +2808,30 @@ func _build_valley_mist() -> void:
 			"y_off": 4.0 + _seeded(sd + 2.0) * 7.0,
 			"scale": 0.78 + _seeded(sd + 3.0) * 0.95,
 			"drift_spd": 4.0 + _seeded(sd + 4.0) * 6.0,
+		})
+
+	# Low-lying wind-driven snow spindrift streaks skimming trackside snowbanks
+	_ground_drift_mat = StandardMaterial3D.new()
+	_ground_drift_mat.albedo_texture = _spindrift_tex
+	_ground_drift_mat.albedo_color = Color(0.84, 0.90, 0.96, 0.24)
+	_ground_drift_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ground_drift_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ground_drift_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	_ground_drift_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_ground_drift_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var gqm := QuadMesh.new()
+	gqm.size = Vector2(24.0, 3.2)
+	_ground_drift_mm = _make_mm(gqm, GROUND_DRIFT_COUNT, _ground_drift_mat, "GroundSpindrift")
+	_ground_drift_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for i in range(GROUND_DRIFT_COUNT):
+		var gsd: float = float(i) * 53.7 + 9.1
+		_ground_drift_slots.append({
+			"base_x": (float(i) / float(GROUND_DRIFT_COUNT)) * 1260.0 - 420.0,
+			"side": -1.0 if i % 2 == 0 else 1.0,
+			"dist_z": 14.0 + _seeded(gsd + 1.0) * 38.0,
+			"y_off": 1.4 + _seeded(gsd + 2.0) * 2.2,
+			"scale": 0.65 + _seeded(gsd + 3.0) * 0.90,
+			"drift_spd": 12.0 + _seeded(gsd + 4.0) * 14.0,
 		})
 
 
@@ -3173,13 +3420,22 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 				hide_slot = true
 			elif hide_fn_mode == 2 and float(sl["fade_seed"]) >= blend_k:
 				hide_slot = true
+			var is_roadside: bool = bool(sl.get("is_roadside", false))
 			if not hide_slot:
 				var av_dz: float = float(sl["dist_z"])
-				if av_dz >= 27.0 and av_dz <= 520.0:
+				if is_roadside or (av_dz >= 27.0 and av_dz <= 520.0):
 					var av_wx: float = fposmod(float(sl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
 					track.eval_frame(clampf(av_wx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0))
 					if _avalanche_w(track.ev_world_s) > 0.05 or _spiral_terrain_suppress_w(track.ev_world_s) > 0.05:
 						hide_slot = true
+					elif is_roadside:
+						var on_viaduct: bool = _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(track.ev_world_s), track.ev_tunnel_w)
+						if on_viaduct or track.ev_bridge_w > 0.12 or track.ev_trestle_w > 0.12 or track.ev_tunnel_w > 0.18:
+							hide_slot = true
+						else:
+							var th_road: float = _terrain_height_ev(track, float(sl["side"]), av_dz)
+							if th_road < -12.0:
+								hide_slot = true
 			if hide_slot:
 				if not bool(sl["hidden"]):
 					sl["hidden"] = true
@@ -3210,7 +3466,7 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 			var tremor_z: float = 0.0
 
 			# Dynamic catastrophe-triggered collapse for standing/leaning buildings & infrastructure near the event
-			var can_collapse: bool = (int(sl["collapse_state"]) < 2) and (String(sl["category"]) == "building" or String(sl["category"]) == "infra") and not (String(sl["prop_id"]) in LLSCENES_INDUSTRIAL_PROPS)
+			var can_collapse: bool = (not is_roadside) and (int(sl["collapse_state"]) < 2) and (String(sl["category"]) == "building" or String(sl["category"]) == "infra") and not (String(sl["prop_id"]) in LLSCENES_INDUSTRIAL_PROPS) and not (String(sl["prop_id"]) in ["apoc_highway_pileup", "apoc_evac_checkpoint", "apoc_frozen_billboard"])
 			if can_collapse:
 				var cp: float = float(sl["collapse_p"])
 				var is_col: bool = bool(sl["collapsing"])
@@ -3257,7 +3513,7 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 				if av_rdz >= 27.0 and av_rdz <= 520.0:
 					var av_rwx: float = fposmod(float(rsl["base_x"]) - scroll_m + 820.0, PROP_SPAN_X) - 820.0
 					track.eval_frame(clampf(av_rwx, RIBBON_U_MIN + 15.0, RIBBON_U_MAX - 15.0))
-					if _avalanche_w(track.ev_world_s) > 0.05:
+					if _avalanche_w(track.ev_world_s) > 0.05 or _spiral_terrain_suppress_w(track.ev_world_s) > 0.05:
 						hide_r = true
 			if hide_r:
 				if not bool(rsl["hidden"]):
@@ -3327,15 +3583,24 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		_chasm_mat.set_shader_parameter("u_fog_density", fog_density)
 
 	# Cross-blended signature dusk terrain palettes for all 7 continents
+	var pa: Array = CONTINENT_TERRAIN_PALETTES.get(from_id, CONTINENT_TERRAIN_PALETTES["europe"])
+	var pb: Array = CONTINENT_TERRAIN_PALETTES.get(to_id, CONTINENT_TERRAIN_PALETTES["europe"])
+	var snow_lit_cur: Color = (pa[0] as Color).lerp(pb[0] as Color, b_k)
+	var cliff_light_cur: Color = (pa[3] as Color).lerp(pb[3] as Color, b_k)
+	var pool_light_cur: Color = (pa[5] as Color).lerp(pb[5] as Color, b_k)
 	if _terrain_mat != null:
-		var pa: Array = CONTINENT_TERRAIN_PALETTES.get(from_id, CONTINENT_TERRAIN_PALETTES["europe"])
-		var pb: Array = CONTINENT_TERRAIN_PALETTES.get(to_id, CONTINENT_TERRAIN_PALETTES["europe"])
-		_terrain_mat.set_shader_parameter("u_snow_lit", (pa[0] as Color).lerp(pb[0] as Color, b_k))
+		_terrain_mat.set_shader_parameter("u_snow_lit", snow_lit_cur)
 		_terrain_mat.set_shader_parameter("u_snow_shade", (pa[1] as Color).lerp(pb[1] as Color, b_k))
 		_terrain_mat.set_shader_parameter("u_cliff_dark", (pa[2] as Color).lerp(pb[2] as Color, b_k))
-		_terrain_mat.set_shader_parameter("u_cliff_light", (pa[3] as Color).lerp(pb[3] as Color, b_k))
+		_terrain_mat.set_shader_parameter("u_cliff_light", cliff_light_cur)
 		_terrain_mat.set_shader_parameter("u_pool_dark", (pa[4] as Color).lerp(pb[4] as Color, b_k))
-		_terrain_mat.set_shader_parameter("u_pool_light", (pa[5] as Color).lerp(pb[5] as Color, b_k))
+		_terrain_mat.set_shader_parameter("u_pool_light", pool_light_cur)
+	if _ridge_mat != null:
+		_ridge_mat.set_shader_parameter("u_ridge_snow", snow_lit_cur)
+		_ridge_mat.set_shader_parameter("u_ridge_rock", cliff_light_cur)
+		_ridge_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
+	if _chasm_mat != null:
+		_chasm_mat.set_shader_parameter("u_pool_tint", pool_light_cur)
 
 	# MultiMesh sleepers
 	var sl_step: float = 4.4
@@ -3419,6 +3684,24 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var pos: Vector3 = track.ev_pos + track.ev_right * (side * 6.0) + track.ev_up * 0.15
 			var w_basis: Basis = Basis(Vector3.UP, -track.ev_yaw) * Basis.from_euler(Vector3(0.0, 0.0, _retaining_seeds[i]))
 			ret_mm.set_instance_transform(i, Transform3D(w_basis, pos))
+
+	# Frosted trackside railway kilometer marker posts (rhythmic speed cue outside catenary masts)
+	if _mileposts_mm != null:
+		var mp_step: float = 96.0
+		var mp_off: float = fposmod(track.scroll_s, mp_step)
+		var mp_mm: MultiMesh = _mileposts_mm.multimesh
+		for i in range(MILEPOST_COUNT):
+			var u: float = -760.0 + float(i) * mp_step - mp_off
+			track.eval_frame(u)
+			var on_v: bool = _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(track.ev_world_s), track.ev_tunnel_w)
+			if track.ev_spiral_w > 0.05 or on_v or track.ev_tunnel_w > 0.22 or u > 1510.0:
+				mp_mm.set_instance_transform(i, zero_xf)
+			else:
+				var mside: float = 1.0 if (i & 1) == 0 else -1.0
+				var mpos: Vector3 = track.ev_pos + track.ev_right * (mside * 7.2) - track.ev_up * 0.92
+				var m_yaw: float = -track.ev_yaw + (PI if mside < 0.0 else 0.0)
+				var m_basis: Basis = Basis(Vector3.UP, m_yaw) * Basis.from_euler(Vector3(0.0, 0.0, _milepost_seeds[i]))
+				mp_mm.set_instance_transform(i, Transform3D(m_basis, mpos))
 
 	# Suspension bridge pylons only on real viaduct spans, so open plains stay open.
 	var pylon_step: float = 128.0
@@ -3539,6 +3822,35 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		var mgy: float = track.ev_pos.y + _terrain_height_ev(track, mside, mdz) + float(ms["y_off"])
 		var mpos := Vector3(track.ev_pos.x + mrx * mside * mdz, mgy, track.ev_pos.z + mrz * mside * mdz)
 		vm_mm.set_instance_transform(mi, Transform3D(Basis.from_scale(Vector3.ONE * float(ms["scale"])), mpos))
+
+	# Low-lying wind-driven snow spindrift streaks skimming trackside embankments
+	if _ground_drift_mm != null:
+		_ground_drift_mm.visible = _valley_mist_mm.visible
+		if _ground_drift_mat != null:
+			_ground_drift_mat.albedo_color = fog_color.lightened(0.42)
+			_ground_drift_mat.albedo_color.a = 0.22
+		var gd_mm: MultiMesh = _ground_drift_mm.multimesh
+		for gi in range(_ground_drift_slots.size()):
+			var gs_d: Dictionary = _ground_drift_slots[gi]
+			var gwx: float = fposmod(float(gs_d["base_x"]) - scroll_m - t * float(gs_d["drift_spd"]) + 420.0, 1260.0) - 420.0
+			var gu: float = clampf(gwx, RIBBON_U_MIN + 20.0, RIBBON_U_MAX - 20.0)
+			track.eval_frame(gu)
+			var g_on_v: bool = _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(track.ev_world_s), track.ev_tunnel_w)
+			if track.ev_spiral_w > 0.05 or g_on_v or track.ev_tunnel_w > 0.20:
+				gd_mm.set_instance_transform(gi, zero_xf)
+				continue
+			var gtang: Vector3 = track.ev_tan
+			var ghlen: float = maxf(0.001, Vector2(gtang.x, gtang.z).length())
+			var grx: float = -gtang.z / ghlen
+			var grz: float = gtang.x / ghlen
+			var gside: float = float(gs_d["side"])
+			var gdz: float = float(gs_d["dist_z"])
+			var gth: float = _terrain_height_ev(track, gside, gdz)
+			if gth < -12.0:
+				gd_mm.set_instance_transform(gi, zero_xf)
+				continue
+			var gpos := Vector3(track.ev_pos.x + grx * gside * gdz, track.ev_pos.y + gth + float(gs_d["y_off"]), track.ev_pos.z + grz * gside * gdz)
+			gd_mm.set_instance_transform(gi, Transform3D(Basis.from_scale(Vector3.ONE * float(gs_d["scale"])), gpos))
 
 	# Monumental frozen continent landmarks on sculpted promontories
 	# Asia splits Japan (Mount Fuji: 0.00..0.44) and Malaysia (Kuala Lumpur skyline: 0.56..1.00) with a buffer zone between them.
