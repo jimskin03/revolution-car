@@ -1,0 +1,38 @@
+LLLab Research License 1.0
+
+Copyright (c) 2026 LLLab and its contributors (https://lllab.org)
+
+LLLab and its contributors grant you a worldwide, royalty-free license to
+use, copy, modify, and distribute this project's code, model weights,
+datasets, documentation, demos, and other assets (the "Materials") for
+noncommercial research. You may pursue competing research and conduct
+internal corporate research, even if the findings inform future products.
+For these purposes, you may fine-tune or distill models, generate training
+data, and train other models. You may also offer free public services if
+you do not monetize them directly or indirectly.
+
+Any commercial use of the Materials, modified versions, or outputs
+requires prior written permission from LLLab (contact@lllab.org).
+This includes integration into commercial products, paid services,
+advertising, lead generation, and commercial data collection.
+
+When redistributing the Materials, including modified or fine-tuned
+versions, include all copyright notices and this license in full. Credit
+LLLab and link to the original project in the README or model card.
+You may license modifications under other terms only if they preserve
+all these conditions. We encourage you to publish your modifications
+but do not require it.
+
+Research publications using the Materials must cite the relevant project
+paper or, if none exists, the original repository. You may use the LLLab
+name and logo but must not falsely imply affiliation or endorsement.
+
+Respect additional use restrictions stated in the project release.
+Separately licensed components remain subject to their own terms.
+
+This license terminates if you fail to remedy a violation within 30 days
+after receiving notice of it.
+
+THE MATERIALS ARE PROVIDED "AS IS" WITHOUT WARRANTIES OF ANY KIND. TO THE
+FULLEST EXTENT PERMITTED BY LAW, LLLAB AND ITS CONTRIBUTORS DISCLAIM ALL
+LIABILITY FOR CLAIMS OR DAMAGES ARISING FROM USE OF THE MATERIALS.
