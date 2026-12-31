@@ -85,6 +85,14 @@ var event_left: float = 20.0
 var dialogue_npc_id: String = ""
 var active_log_id: String = ""
 var unlocked_logs: Dictionary = {}
+var prop_cooldowns: Dictionary = {}
+var inspected_props: Dictionary = {}
+var active_inspection: Dictionary = {}
+var carrying_label: String = ""
+var active_prop_world_pos: Vector3 = Vector3.ZERO
+var active_prop_has_target: bool = false
+var hold_prop_id: String = ""
+var hold_label: String = ""
 var rear_door_open: Array[bool] = [false, false]
 
 # Phase 1 survival: per-carriage thermal zones, sealable bulkheads, reactor overdrive
@@ -238,6 +246,8 @@ func reset_state(start_immediately: bool) -> void:
 	hold_kind = ""
 	hold_progress = 0.0
 	hold_target = -1
+	hold_prop_id = ""
+	hold_label = ""
 	camera_thud_t = 0.0
 	vent_burst_t = 0.0
 	radiator_boost = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -253,6 +263,7 @@ func reset_state(start_immediately: bool) -> void:
 	gravely_ill = 0
 	triage_policy = "treat_all"
 	carrying_crate = ""
+	carrying_label = ""
 	herb_crate_ready = true
 	herb_crate_cd = 0.0
 	med_ward_pulse_t = 0.0
@@ -273,6 +284,11 @@ func reset_state(start_immediately: bool) -> void:
 	dialogue_npc_id = ""
 	active_log_id = ""
 	unlocked_logs = {}
+	prop_cooldowns = {}
+	inspected_props = {}
+	active_inspection = {}
+	active_prop_world_pos = Vector3.ZERO
+	active_prop_has_target = false
 
 	headlight_mode = 0
 	loco_valve_spin_t = 0.0
@@ -498,6 +514,92 @@ func get_carriage_temp(idx: int) -> float:
 func format_temp(temp: float) -> String:
 	var tier: Dictionary = get_thermal_tier(temp)
 	return "%d°C · %s" % [int(round(temp)), tier["label"]]
+
+
+func boost_carriage_temp(car_idx: int, delta_c: float) -> void:
+	if car_idx < 0 or car_idx >= carriages.size():
+		return
+	var cur: float = float(carriages[car_idx].get("temp", 12.0))
+	carriages[car_idx]["temp"] = clampf(cur + delta_c, -45.0, 38.0)
+	if delta_c > 0.0 and car_idx < radiator_boost.size():
+		radiator_boost[car_idx] = maxf(radiator_boost[car_idx], minf(8.0, delta_c))
+	state_changed.emit()
+
+
+func get_prop_cooldown(prop_id: String) -> float:
+	if prop_id == "":
+		return 0.0
+	return maxf(0.0, float(prop_cooldowns.get(prop_id, 0.0)))
+
+
+func set_prop_cooldown(prop_id: String, sec: float) -> void:
+	if prop_id == "":
+		return
+	if sec <= 0.0:
+		prop_cooldowns.erase(prop_id)
+	else:
+		prop_cooldowns[prop_id] = sec
+
+
+func _tick_prop_cooldowns(dt: float) -> void:
+	if prop_cooldowns.is_empty():
+		return
+	var expired: Array[String] = []
+	for k in prop_cooldowns.keys():
+		var left: float = float(prop_cooldowns[k]) - dt
+		if left <= 0.0:
+			expired.append(String(k))
+		else:
+			prop_cooldowns[k] = left
+	for k in expired:
+		prop_cooldowns.erase(k)
+
+
+func get_carrying_display_label() -> String:
+	if carrying_crate == "":
+		return ""
+	if carrying_label != "":
+		return carrying_label
+	match carrying_crate:
+		"herb_crate": return "Herb Crate"
+		"hot_ration_kettle": return "Hot Ration Kettle"
+		"forged_parts_kit": return "Forged Parts Kit"
+		"archive_dossier": return "Archive Dossier"
+	return carrying_crate.replace("_", " ").capitalize()
+
+
+func drop_carried_item() -> bool:
+	if carrying_crate == "":
+		return false
+	var lbl: String = get_carrying_display_label()
+	carrying_crate = ""
+	carrying_label = ""
+	sfx_requested.emit("doorClose")
+	say("Set down %s." % lbl)
+	state_changed.emit()
+	return true
+
+
+func close_inspection() -> void:
+	if active_inspection.is_empty():
+		return
+	active_inspection = {}
+	state_changed.emit()
+
+
+func get_inspection_live_telemetry(car_id: String = "", fl: int = -1) -> String:
+	var ci: int = find_car_idx(car_id) if car_id != "" else get_player_car_idx()
+	var c: Dictionary = carriages[clampi(ci, 0, carriages.size() - 1)]
+	var deck_i: int = fl if fl >= 0 else floor_idx
+	var kmh: int = int(round(pace * 3600.0))
+	return "LIVE TELEMETRY · %s (%s DECK) · Cabin %s · Integrity %d%% · Power %d/3 · %d km/h" % [
+		String(c["short"]),
+		"UPPER" if deck_i == 1 else "LOWER",
+		format_temp(get_carriage_temp(ci)),
+		int(round(float(c["condition"]))),
+		int(c["power"]),
+		kmh,
+	]
 
 
 func grid_capacity() -> int:
@@ -977,6 +1079,7 @@ func interact_loco_object(obj_id: String) -> void:
 		"breaker_panel":
 			var tp: int = total_power()
 			var cap_b: int = grid_capacity()
+			flags["action_loco"] = true
 			if tp > cap_b and not sandbox:
 				var excess: int = tp - cap_b
 				for c in carriages:
@@ -989,9 +1092,10 @@ func interact_loco_object(obj_id: String) -> void:
 				say("Master Breakers tripped — shed excess load down to %d/%d." % [cap_b, cap_b])
 			else:
 				sfx_requested.emit("power")
-				say("Grid Master Breakers — load %d/16 nominal." % tp)
+				say("Grid Master Breakers — load %d/%d nominal." % [tp, cap_b])
 		"diagnostic_bench":
 			loco_scan_t = 3.2
+			flags["action_loco"] = true
 			sfx_requested.emit("confirm")
 			if float(loco["condition"]) < 95.0 and (float(res["parts"]) >= 4.0 or sandbox):
 				if not sandbox:
@@ -1000,13 +1104,14 @@ func interact_loco_object(obj_id: String) -> void:
 				flags["repair_loco"] = true
 				say("50 Hz Core tuned (+8%% integrity) — now %d%%." % int(round(loco["condition"])))
 			else:
-				say("Diagnostics: %s · Core %d%% · Load %d/16." % ["50.0 Hz NOMINAL" if float(loco["condition"]) >= 50.0 else "DRIFT", int(round(loco["condition"])), total_power()])
+				say("Diagnostics: %s · Core %d%% · Load %d/%d." % ["50.0 Hz NOMINAL" if float(loco["condition"]) >= 50.0 else "DRIFT", int(round(loco["condition"])), total_power(), grid_capacity()])
 		"work_bench":
 			var before: float = float(loco["condition"])
 			repair_carriage(loco_idx)
 			if float(loco["condition"]) > before:
 				loco_spark_t = 1.8
 		"throttle_quadrant":
+			flags["action_loco"] = true
 			var seq: Array[float] = [0.0, 0.45, 1.0, 1.65]
 			var next_idx: int = 0
 			for i in range(seq.size()):
@@ -1016,6 +1121,7 @@ func interact_loco_object(obj_id: String) -> void:
 			set_throttle(seq[next_idx])
 		"foghorn_pull":
 			loco_horn_pull_t = 1.6
+			flags["action_loco"] = true
 			sfx_requested.emit("horn")
 			if loco_horn_day != day:
 				loco_horn_day = day
@@ -1025,6 +1131,7 @@ func interact_loco_object(obj_id: String) -> void:
 				say("The Eternal Engine foghorn thunders across the frozen line.")
 		"headlight_switch":
 			headlight_mode = (headlight_mode + 1) % 3
+			flags["action_loco"] = true
 			sfx_requested.emit("power")
 			var labels: Array[String] = ["STANDARD", "HIGH BEAM", "AMBER FOG"]
 			say("Prow Searchlights: %s." % labels[headlight_mode])
@@ -1035,15 +1142,19 @@ func interact_loco_object(obj_id: String) -> void:
 				return
 			loco_tannoy_t = 5.5
 			loco_tannoy_cd = 20.0
+			flags["action_loco"] = true
 			res["morale"] = clampf(float(res["morale"]) + 3.0, 0.0, 100.0)
 			res["order"] = clampf(float(res["order"]) + 2.0, 0.0, 100.0)
 			sfx_requested.emit("alert")
 			say("Bridge PA: \"Hold steady, Meridian. The Engine endures.\" (+3 morale, +2 order).")
 		"nav_map":
 			loco_scan_t = 3.0
+			flags["action_loco"] = true
 			sfx_requested.emit("biome")
 			var bh: Dictionary = get_biome_hud()
-			say("World Loop: %.1f/%.0f km · %s (%s) · %s, %d°C." % [distance, GameData.GOAL_KM, bh["label"], bh["landmark_name"], weather_state["label"], int(weather_state["temp_c"])])
+			var wx_lbl: String = String(weather_state.get("label", "Snowfall"))
+			var wx_tc: int = int(weather_state.get("temp_c", -30))
+			say("World Loop: %.1f/%.0f km · %s (%s) · %s, %d°C." % [distance, GameData.GOAL_KM, bh["label"], bh["landmark_name"], wx_lbl, wx_tc])
 	state_changed.emit()
 
 
@@ -1213,6 +1324,15 @@ func tick(dt: float) -> void:
 					break
 			apply_event_choice(pick_i)
 
+	_tick_prop_cooldowns(dt)
+	if not active_inspection.is_empty():
+		var ox: float = float(active_inspection.get("origin_x", player_x))
+		var oz: float = float(active_inspection.get("origin_z", player_z))
+		var ofl: int = int(active_inspection.get("origin_floor", floor_idx))
+		if floor_idx != ofl or Vector2(player_x - ox, player_z - oz).length() > 0.55:
+			active_inspection = {}
+		else:
+			return
 	if dialogue_npc_id != "" or active_log_id != "":
 		return
 
@@ -2094,7 +2214,10 @@ func medical_prop_pos(kind: String) -> Vector2:
 func pickup_herb_crate() -> bool:
 	if carrying_crate != "":
 		sfx_requested.emit("deny")
-		say("Your hands are already full — deliver the herb crate to 08 · MED first.")
+		if carrying_crate == "herb_crate":
+			say("Your hands are already full — deliver the herb crate to 08 · MED first.")
+		else:
+			say("Your hands are already full (%s) — deliver it or press [Q] to drop." % get_carrying_display_label())
 		return false
 	if not herb_crate_ready:
 		sfx_requested.emit("deny")
@@ -2105,6 +2228,7 @@ func pickup_herb_crate() -> bool:
 			say("Herbs regrowing... next medical crate in %ds." % int(ceil(herb_crate_cd)))
 		return false
 	carrying_crate = "herb_crate"
+	carrying_label = "Herb Crate"
 	herb_crate_ready = false
 	herb_crate_cd = HERB_CRATE_REGEN
 	sfx_requested.emit("cratePickup")
@@ -2119,6 +2243,7 @@ func deliver_herb_crate() -> bool:
 		say("The supply locker is waiting for a herb crate from 07 · AGRI.")
 		return false
 	carrying_crate = ""
+	carrying_label = ""
 	res["medicine"] = clampf(float(res["medicine"]) + 12.0, 0.0, 100.0)
 	var cured_s: int = mini(4, sick)
 	sick -= cured_s

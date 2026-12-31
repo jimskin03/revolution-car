@@ -8,8 +8,8 @@ extends Node3D
 const RIBBON_SEGS: int = 160
 const RIBBON_U_MIN: float = -860.0
 const RIBBON_U_MAX: float = 1540.0
-const TERRAIN_SEGS_U: int = 84
-const TERRAIN_SEGS_Z: int = 16
+const TERRAIN_SEGS_U: int = 144
+const TERRAIN_SEGS_Z: int = 28
 const TERRAIN_HALF_W: float = 1800.0
 
 const SLEEPER_COUNT: int = 540
@@ -368,6 +368,7 @@ const WIDE_CITY_DIST_Z: float = 420.0
 const WIDE_CITY_MIN_CLEARANCE: float = 90.0
 var _wide_cities: Dictionary = {} # continent_id -> Node3D
 var _wide_city_meta: Dictionary = {} # continent_id -> {half_x, half_z, height}
+var _wide_city_mats: Dictionary = {} # continent_id -> Array[Dictionary] {mat, base_col}
 
 var _ground_base_color: Color = Color8(136, 156, 176)
 var _ground_mid_color: Color = Color8(88, 108, 128)
@@ -848,19 +849,35 @@ void vertex() {
 void fragment() {
 	float slope = clamp(1.0 - abs(v_world_nrm.y), 0.0, 1.0);
 	float strata = vnoise2(vec2(v_world_pos.x * 0.025 + v_world_pos.z * 0.025, v_world_pos.y * 0.24));
-	float strata_band = smoothstep(0.30, 0.72, sin(v_world_pos.y * 0.62 + strata * 4.2) * 0.5 + 0.5);
+	float strata_band = smoothstep(0.26, 0.74, sin(v_world_pos.y * 0.68 + strata * 4.4) * 0.5 + 0.5);
 	float v_streak = vnoise2(vec2((v_world_pos.x + v_world_pos.z) * 0.19, v_world_pos.y * 0.04));
-	float v_rib = smoothstep(0.38, 0.78, sin((v_world_pos.x + v_world_pos.z) * 0.42 + v_streak * 2.4) * 0.5 + 0.5);
-	float sastrugi = vnoise2(vec2(v_world_pos.x * 0.055, v_world_pos.z * 0.20 + sin(v_world_pos.x * 0.028) * 1.6));
-	float basin_mask = (1.0 - smoothstep(-2.0, 8.0, v_world_pos.y)) * (1.0 - smoothstep(0.08, 0.28, slope));
-	float ice_pool = smoothstep(0.42, 0.64, vnoise2(v_world_pos.xz * 0.020 + vec2(4.2, -1.8))) * basin_mask;
+	float v_rib = smoothstep(0.34, 0.78, sin((v_world_pos.x + v_world_pos.z) * 0.44 + v_streak * 2.6) * 0.5 + 0.5);
+	float sastrugi_macro = vnoise2(vec2(v_world_pos.x * 0.048, v_world_pos.z * 0.17 + sin(v_world_pos.x * 0.025) * 1.7));
+	float sastrugi_fine = vnoise2(vec2(v_world_pos.x * 0.17 + sastrugi_macro * 1.2, v_world_pos.z * 0.48));
+	float sastrugi = sastrugi_macro * 0.65 + sastrugi_fine * 0.35;
+	// Self-shadowed micro-relief gradient across wind-carved sastrugi ridges & rock crevices
+	float sastrugi_dx = vnoise2(vec2((v_world_pos.x + 0.85) * 0.048, (v_world_pos.z + 0.50) * 0.17 + sin((v_world_pos.x + 0.85) * 0.025) * 1.7)) - sastrugi_macro;
+	float micro_shade = clamp(0.5 + sastrugi_dx * 2.5, 0.0, 1.0);
+	float snow_trough_ao = mix(0.75, 1.0, smoothstep(0.16, 0.68, sastrugi) * (0.62 + 0.38 * micro_shade));
+	float rock_crevice = smoothstep(0.48, 0.12, strata_band) * smoothstep(0.46, 0.14, v_rib);
+	float cliff_ao = 1.0 - rock_crevice * 0.42;
+
+	// Confine ice_pool strictly to flat valley basins (slope < 0.06 and v_world_pos.y < 1.5)
+	float basin_mask = (1.0 - smoothstep(-0.5, 1.5, v_world_pos.y)) * (1.0 - smoothstep(0.025, 0.06, slope));
+	float ice_pool = smoothstep(0.46, 0.68, vnoise2(v_world_pos.xz * 0.018 + vec2(4.2, -1.8))) * basin_mask;
 	float deep_mask = 1.0 - smoothstep(-48.0, -14.0, v_world_pos.y);
 	float crevasse = smoothstep(0.58, 0.84, vnoise2(v_world_pos.xz * 0.075));
-	float cliff_w = smoothstep(0.20, 0.54, slope);
+	// Per-pixel geological rock-outcrop & snow-chute breakup prevents mesh-quad boundary faceting on steep walls
+	float rock_break = vnoise2(v_world_pos.xz * 0.036 + vec2(v_world_pos.y * 0.026)) * 0.60
+		+ vnoise2(v_world_pos.xz * 0.105 - vec2(v_world_pos.y * 0.055)) * 0.40;
+	float snow_chute = vnoise2(vec2((v_world_pos.x + v_world_pos.z) * 0.082, v_world_pos.y * 0.014));
+	float slope_detail = slope + (rock_break - 0.48) * 0.19 - smoothstep(0.54, 0.78, snow_chute) * 0.14;
+	float cliff_w = smoothstep(0.24, 0.54, slope_detail) * smoothstep(0.10, 0.24, slope);
 
-	vec3 snow_col = mix(u_snow_shade, u_snow_lit, smoothstep(0.35, 0.78, sastrugi));
-	vec3 cliff_col = mix(u_cliff_dark, u_cliff_light, v_rib * 0.55 + strata_band * 0.45);
-	vec3 pool_col = mix(u_pool_dark, u_pool_light, 0.5);
+	vec3 snow_shadow_tint = u_snow_shade * vec3(0.88, 0.94, 1.02);
+	vec3 snow_col = mix(snow_shadow_tint, u_snow_lit * 0.92, smoothstep(0.24, 0.78, sastrugi * 0.72 + micro_shade * 0.28));
+	vec3 cliff_col = mix(u_cliff_dark, u_cliff_light, v_rib * 0.52 + strata_band * 0.48);
+	vec3 pool_col = mix(u_pool_dark, u_pool_light, 0.52);
 	float rough = 0.88;
 	vec3 nrm_map = vec3(0.5, 0.5, 1.0);
 
@@ -869,50 +886,51 @@ void fragment() {
 		vec3 tw = pow(abs(v_world_nrm), vec3(4.0));
 		tw /= (tw.x + tw.y + tw.z + 0.0001);
 
-		vec3 s_alb = mix(tri_sample(u_snow_alb, v_world_pos, tw, 0.016), tri_sample(u_snow_alb, v_world_pos, tw, 0.041), 0.35) * mix(u_snow_shade, u_snow_lit, 0.78) * 1.08;
+		vec3 s_alb = mix(tri_sample(u_snow_alb, v_world_pos, tw, 0.016), tri_sample(u_snow_alb, v_world_pos, tw, 0.041), 0.35) * mix(snow_shadow_tint, u_snow_lit, 0.68) * 0.88;
 		vec3 s_nrm = mix(tri_sample(u_snow_nrm, v_world_pos, tw, 0.016), tri_sample(u_snow_nrm, v_world_pos, tw, 0.041), 0.40);
 		float s_rgh = tri_sample(u_snow_rgh, v_world_pos, tw, 0.024).r;
 
-		vec3 i_alb = mix(tri_sample(u_ice_alb, v_world_pos, tw, 0.014), tri_sample(u_ice_alb, v_world_pos, tw, 0.033), 0.38) * mix(u_pool_dark, u_pool_light, 0.65) * 1.42;
+		vec3 i_alb = mix(tri_sample(u_ice_alb, v_world_pos, tw, 0.014), tri_sample(u_ice_alb, v_world_pos, tw, 0.033), 0.38) * mix(u_pool_dark, u_pool_light, 0.62) * 0.96;
 		vec3 i_nrm = mix(tri_sample(u_ice_nrm, v_world_pos, tw, 0.014), tri_sample(u_ice_nrm, v_world_pos, tw, 0.033), 0.42);
 		float i_rgh = tri_sample(u_ice_rgh, v_world_pos, tw, 0.022).r;
 
-		vec3 c_alb = mix(tri_sample(u_cliff_alb, v_world_pos, tw, 0.022), tri_sample(u_cliff_alb, v_world_pos, tw, 0.052), 0.42) * mix(u_cliff_dark, u_cliff_light, 0.60) * 1.24;
+		vec3 c_alb = mix(tri_sample(u_cliff_alb, v_world_pos, tw, 0.022), tri_sample(u_cliff_alb, v_world_pos, tw, 0.052), 0.42) * mix(u_cliff_dark, u_cliff_light, 0.58) * 0.92;
 		vec3 c_nrm = mix(tri_sample(u_cliff_nrm, v_world_pos, tw, 0.022), tri_sample(u_cliff_nrm, v_world_pos, tw, 0.052), 0.42);
 		float c_rgh = tri_sample(u_cliff_rgh, v_world_pos, tw, 0.030).r;
 
-		snow_col = mix(snow_col, s_alb, 0.78);
-		pool_col = mix(pool_col, i_alb, 0.80);
-		cliff_col = mix(cliff_col, c_alb, 0.80);
+		snow_col = mix(snow_col, s_alb, 0.62);
+		pool_col = mix(pool_col, i_alb, 0.76);
+		cliff_col = mix(cliff_col, c_alb, 0.78);
 
-		float i_w = ice_pool * 0.85;
+		float i_w = ice_pool * 0.80;
 		nrm_map = mix(s_nrm, i_nrm, i_w);
 		nrm_map = mix(nrm_map, c_nrm, cliff_w);
 		rough = mix(s_rgh, i_rgh, i_w);
 		rough = mix(rough, c_rgh, cliff_w);
 	}
 
-	vec3 col = mix(v_col, snow_col, (1.0 - smoothstep(0.08, 0.36, slope)) * 0.84);
-	col = mix(col, pool_col, ice_pool * 0.86);
-	col = mix(col, cliff_col, cliff_w * 0.86);
-	col = mix(col, col * vec3(0.56, 0.62, 0.70), smoothstep(0.32, 0.64, slope) * smoothstep(0.42, 0.82, v_streak) * 0.40);
+	vec3 col = mix(v_col, snow_col, 0.88);
+	col = mix(col, pool_col, ice_pool * 0.68);
+	col = mix(col, cliff_col, cliff_w * 0.90);
+	col = mix(col, col * vec3(0.56, 0.62, 0.72), smoothstep(0.28, 0.62, slope) * smoothstep(0.40, 0.82, v_streak) * 0.42);
 	col = mix(col, mix(u_pool_dark, vec3(0.18, 0.38, 0.56), 0.55), deep_mask * crevasse * 0.58);
+	col *= mix(snow_trough_ao, cliff_ao, cliff_w);
 
-	// Subtle sub-zero wind-packed frost rim & crystalline snow micro-glint (WebGL 2 safe)
+	// Subtle sub-zero wind-packed frost rim & crystalline snow micro-glint clamped strictly below 0.90
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	float ndv = clamp(dot(normalize(v_world_nrm), view_dir), 0.0, 1.0);
 	float snow_flat = (1.0 - cliff_w) * (1.0 - ice_pool * 0.6);
-	float frost_rim = pow(1.0 - ndv, 3.0) * snow_flat * 0.11;
+	float frost_rim = pow(1.0 - ndv, 3.2) * snow_flat * 0.04;
 	float sparkle_cell = h21(floor(v_world_pos.xz * 1.45) + floor(view_dir.xz * 7.0));
-	float sparkle = smoothstep(0.986, 0.998, sparkle_cell) * snow_flat * 0.22;
+	float sparkle = smoothstep(0.989, 0.999, sparkle_cell) * snow_flat * 0.06;
 	col += u_snow_lit * (frost_rim + sparkle);
 
-	ALBEDO = clamp(col, 0.0, 1.0);
-	ROUGHNESS = clamp(mix(rough, 0.34, deep_mask * crevasse * 0.75) - sparkle * 0.35, 0.14, 0.96);
-	METALLIC = mix(mix(0.04, 0.18, ice_pool * 0.75), 0.18, deep_mask * crevasse * 0.6);
+	ALBEDO = clamp(col, vec3(0.0), vec3(0.84));
+	ROUGHNESS = clamp(mix(rough, 0.38, deep_mask * crevasse * 0.72) - sparkle * 0.20, 0.22, 0.96);
+	METALLIC = mix(mix(0.03, 0.14, ice_pool * 0.70), 0.16, deep_mask * crevasse * 0.55);
 	if (u_has_pbr > 0.5) {
 		NORMAL_MAP = nrm_map;
-		NORMAL_MAP_DEPTH = 0.62;
+		NORMAL_MAP_DEPTH = 0.78;
 	}
 }
 """
@@ -1371,17 +1389,17 @@ void fragment() {
 	}
 	vec2 suv = vec2(fract(UV.x * u_repeat_x + u_offset_x), UV.y);
 	vec4 tex = texture(u_map, suv);
-	float bottom_fade = smoothstep(0.0, 0.30, UV.y);
-	float top_fade = 1.0 - smoothstep(0.72, 1.0, UV.y);
+	float bottom_fade = smoothstep(0.04, 0.36, UV.y);
+	float top_fade = 1.0 - smoothstep(0.56, 0.94, UV.y);
 	float mask = u_is_mid > 0.5 ? tex.a : 1.0;
 	float alpha = mask * bottom_fade * top_fade * u_opacity;
 	if (alpha < 0.02) {
 		discard;
 	}
 	float lum = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
-	vec3 cold = mix(tex.rgb, vec3(lum) * vec3(0.84, 0.94, 1.05), 0.36);
-	vec3 col = mix(cold, u_fog_color, clamp(u_fog_mix + (1.0 - UV.y) * 0.24, 0.0, 0.94));
-	ALBEDO = col;
+	vec3 cold = mix(tex.rgb, vec3(lum) * vec3(0.82, 0.90, 0.98), 0.42);
+	vec3 col = mix(cold, u_fog_color, clamp(u_fog_mix + (1.0 - UV.y) * 0.30, 0.0, 0.96));
+	ALBEDO = clamp(col, vec3(0.0), vec3(0.86));
 	ALPHA = alpha;
 }
 """
@@ -1395,11 +1413,12 @@ void fragment() {
 
 
 func _ridge_noise(ang: float, salt: float) -> float:
-	var n: float = sin(ang * 3.0 + salt) * 0.46
-	n += sin(ang * 7.0 + salt * 1.7) * 0.27
-	n += sin(ang * 14.0 - salt * 0.8) * 0.16
-	n += sin(ang * 27.0 + salt * 2.4) * 0.08
-	return clampf(n * 0.52 + 0.5, 0.0, 1.0)
+	var r1: float = 1.0 - absf(sin(ang * 4.0 + salt))
+	var r2: float = 1.0 - absf(sin(ang * 9.0 - salt * 1.6))
+	var r3: float = 1.0 - absf(sin(ang * 19.0 + salt * 2.3))
+	var r4: float = 0.5 + 0.5 * sin(ang * 33.0 - salt * 0.9)
+	var crest: float = pow(r1, 1.45) * 0.50 + pow(r2, 1.65) * 0.28 + r3 * 0.15 + r4 * 0.07
+	return clampf(crest, 0.0, 1.0)
 
 
 func _add_facing_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color, toward: Vector3) -> void:
@@ -1426,13 +1445,13 @@ func _add_facing_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Co
 	st.add_vertex(c)
 
 
-# A low-poly ring of ridges. The inner face is rock where it is steep and snow on the crest.
+# Atmospheric alpine horizon ridge ring with deep grounded chasm skirts and smooth normals.
 func _build_ridge_ring(radius: float, foot_in: float, back_out: float, h_lo: float, h_hi: float, haze: float, segs: int, salt: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var fog := Color(0.78, 0.83, 0.88)
-	var snow := Color(0.88, 0.92, 0.96).lerp(fog, haze)
-	var rock := Color(0.42, 0.48, 0.56).lerp(fog, haze * 0.85)
+	var fog := Color(0.70, 0.77, 0.84)
+	var snow := Color(0.82, 0.87, 0.92).lerp(fog, haze)
+	var rock := Color(0.32, 0.38, 0.46).lerp(fog, haze * 0.85)
 	for i in range(segs):
 		var a0: float = TAU * float(i) / float(segs)
 		var a1: float = TAU * float(i + 1) / float(segs)
@@ -1440,32 +1459,41 @@ func _build_ridge_ring(radius: float, foot_in: float, back_out: float, h_lo: flo
 		var k1: float = _ridge_noise(a1, salt)
 		var h0: float = lerpf(h_lo, h_hi, k0)
 		var h1: float = lerpf(h_lo, h_hi, k1)
-		var foot0: float = -28.0 + _ridge_noise(a0, salt + 9.0) * 16.0
-		var foot1: float = -28.0 + _ridge_noise(a1, salt + 9.0) * 16.0
+		var foot0: float = -132.0 + _ridge_noise(a0, salt + 9.0) * 18.0
+		var foot1: float = -132.0 + _ridge_noise(a1, salt + 9.0) * 18.0
 		var c0: float = cos(a0)
 		var s0: float = sin(a0)
 		var c1: float = cos(a1)
 		var s1: float = sin(a1)
 		var r_foot: float = radius - foot_in
+		var r_spur: float = radius - foot_in * 0.42
 		var r_back: float = radius + back_out
+		var spur_h0: float = lerpf(foot0, h0, 0.54) + (_ridge_noise(a0 * 1.5, salt + 4.4) - 0.5) * 26.0
+		var spur_h1: float = lerpf(foot1, h1, 0.54) + (_ridge_noise(a1 * 1.5, salt + 4.4) - 0.5) * 26.0
 		var p0f := Vector3(c0 * r_foot, foot0, s0 * r_foot)
 		var p1f := Vector3(c1 * r_foot, foot1, s1 * r_foot)
+		var p0s := Vector3(c0 * r_spur, spur_h0, s0 * r_spur)
+		var p1s := Vector3(c1 * r_spur, spur_h1, s1 * r_spur)
 		var p0c := Vector3(c0 * radius, h0, s0 * radius)
 		var p1c := Vector3(c1 * radius, h1, s1 * radius)
-		var p0b := Vector3(c0 * r_back, h0 * 0.42 - 10.0, s0 * r_back)
-		var p1b := Vector3(c1 * r_back, h1 * 0.42 - 10.0, s1 * r_back)
+		var p0b := Vector3(c0 * r_back, h0 * 0.36 - 42.0, s0 * r_back)
+		var p1b := Vector3(c1 * r_back, h1 * 0.36 - 42.0, s1 * r_back)
 		var run: float = maxf(foot_in, 1.0)
-		var steep0: float = clampf((h0 - foot0) / run / 2.4, 0.0, 1.0)
-		var steep1: float = clampf((h1 - foot1) / run / 2.4, 0.0, 1.0)
-		var f0: Color = snow.lerp(rock, steep0 * 0.72)
-		var f1: Color = snow.lerp(rock, steep1 * 0.72)
+		var steep0: float = clampf((h0 - foot0) / run / 2.2, 0.0, 1.0)
+		var steep1: float = clampf((h1 - foot1) / run / 2.2, 0.0, 1.0)
+		var f0: Color = rock.lerp(snow, 0.16)
+		var f1: Color = rock.lerp(snow, 0.16)
+		var m0: Color = snow.lerp(rock, steep0 * 0.58)
+		var m1: Color = snow.lerp(rock, steep1 * 0.58)
 		var mid0 := Vector3(c0, 0.0, s0)
 		var inward0: Vector3 = -mid0
-		_add_facing_tri(st, p0f, p1f, p1c, f0, f1, snow, inward0)
-		_add_facing_tri(st, p0f, p1c, p0c, f0, snow, snow, inward0)
+		_add_facing_tri(st, p0f, p1f, p1s, f0, f1, m1, inward0)
+		_add_facing_tri(st, p0f, p1s, p0s, f0, m1, m0, inward0)
+		_add_facing_tri(st, p0s, p1s, p1c, m0, m1, snow, inward0)
+		_add_facing_tri(st, p0s, p1c, p0c, m0, snow, snow, inward0)
 		var cap_toward := Vector3.UP * 1.6 + inward0 * 0.35
-		_add_facing_tri(st, p0c, p1c, p1b, snow, snow, snow.lerp(rock, 0.18), cap_toward)
-		_add_facing_tri(st, p0c, p1b, p0b, snow, snow.lerp(rock, 0.18), snow.lerp(rock, 0.22), cap_toward)
+		_add_facing_tri(st, p0c, p1c, p1b, snow, snow, rock, cap_toward)
+		_add_facing_tri(st, p0c, p1b, p0b, snow, rock, rock, cap_toward)
 	return st.commit()
 
 
@@ -1480,15 +1508,15 @@ func _build_sky_cylinders() -> void:
 	far_mesh.top_radius = 3600.0
 	far_mesh.bottom_radius = 3600.0
 	far_mesh.height = 1330.0
-	far_mesh.radial_segments = 42
+	far_mesh.radial_segments = 48
 	far_mesh.cap_top = false
 	far_mesh.cap_bottom = false
-	_far_mat = _make_fog_cyl_shader(0.84, 3.0, false)
-	_far_mat.set_shader_parameter("u_fog_mix", 0.58)
+	_far_mat = _make_fog_cyl_shader(0.76, 3.0, false)
+	_far_mat.set_shader_parameter("u_fog_mix", 0.68)
 	_far_cyl = MeshInstance3D.new()
 	_far_cyl.mesh = far_mesh
 	_far_cyl.material_override = _far_mat
-	_far_cyl.position.y = 290.0
+	_far_cyl.position.y = 260.0
 	_far_cyl.extra_cull_margin = 5000.0
 	_far_cyl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sky_pivot.add_child(_far_cyl)
@@ -1496,25 +1524,81 @@ func _build_sky_cylinders() -> void:
 	var ridge_shader := Shader.new()
 	ridge_shader.code = """
 shader_type spatial;
-render_mode unshaded, cull_disabled, fog_disabled;
-uniform vec3 u_ridge_snow : source_color = vec3(0.84, 0.89, 0.95);
-uniform vec3 u_ridge_rock : source_color = vec3(0.38, 0.44, 0.52);
+render_mode cull_disabled, specular_disabled;
+
+uniform vec3 u_ridge_snow : source_color = vec3(0.80, 0.86, 0.92);
+uniform vec3 u_ridge_rock : source_color = vec3(0.28, 0.34, 0.42);
 uniform vec3 u_fog_color : source_color = vec3(0.42, 0.50, 0.58);
+uniform float u_fog_density = 0.0016;
+uniform vec3 u_sun_dir = vec3(0.54, 0.50, -0.68);
+
+varying vec3 v_world_pos;
+varying vec3 v_world_nrm;
+
+float rh21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+float rvnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(rh21(i), rh21(i + vec2(1.0, 0.0)), u.x),
+		mix(rh21(i + vec2(0.0, 1.0)), rh21(i + vec2(1.0, 1.0)), u.x),
+		u.y
+	);
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
 void fragment() {
-	float lum = clamp(dot(COLOR.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
-	vec3 biome_col = mix(u_ridge_rock, u_ridge_snow, smoothstep(0.42, 0.88, lum));
-	vec3 tinted = mix(COLOR.rgb, biome_col, 0.52);
-	ALBEDO = mix(tinted, u_fog_color, 0.14);
+	vec3 n = normalize(v_world_nrm);
+	float crag_n = rvnoise(v_world_pos.xz * 0.0045 + vec2(v_world_pos.y * 0.008)) * 0.65
+		+ rvnoise(v_world_pos.xz * 0.014 - vec2(v_world_pos.y * 0.018)) * 0.35;
+	float strata_n = sin(v_world_pos.y * 0.095 + crag_n * 4.2) * 0.5 + 0.5;
+	float upness = clamp(abs(n.y) + (crag_n - 0.5) * 0.34, 0.0, 1.0);
+
+	// Elevation snowline transition with wind-swept avalanche chutes & rock strata
+	float snowline = smoothstep(26.0, 148.0, v_world_pos.y + (crag_n - 0.45) * 52.0);
+	float slope_snow = smoothstep(0.18, 0.56, upness);
+	float snow_mask = clamp(snowline * (0.42 + 0.58 * slope_snow) + smoothstep(155.0, 240.0, v_world_pos.y) * 0.45, 0.0, 1.0);
+
+	vec3 rock_col = mix(u_ridge_rock * 0.64, u_ridge_rock * 1.05, strata_n * 0.55 + crag_n * 0.45);
+	vec3 snow_col = mix(u_ridge_snow * 0.74, u_ridge_snow * 0.94, crag_n);
+	vec3 surf_col = mix(rock_col, snow_col, snow_mask);
+	surf_col = mix(surf_col, COLOR.rgb * 0.92, 0.22);
+
+	// Atmospheric directional sun/sky shading relief & ridge-crest rim scatter
+	vec3 sdir = normalize(u_sun_dir);
+	float sun_wrap = clamp(dot(n, sdir) * 0.5 + 0.5, 0.0, 1.0);
+	float sky_hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+	vec3 shade_tint = mix(u_fog_color * 0.68, vec3(0.96, 0.98, 1.0), sun_wrap * 0.68 + sky_hemi * 0.32);
+	surf_col *= shade_tint;
+
+	// Smooth exponential distance + low-horizon mist blend into _current_fog_color & _far_cyl
+	float dist = length(v_world_pos - CAMERA_POSITION_WORLD);
+	float dist_haze = 1.0 - exp(-dist * max(u_fog_density, 0.0010) * 0.62);
+	float low_mist = 1.0 - smoothstep(-35.0, 68.0, v_world_pos.y);
+	float haze_f = clamp(dist_haze * 0.72 + low_mist * 0.52, 0.0, 0.94);
+
+	ALBEDO = clamp(mix(surf_col, u_fog_color * 0.92, haze_f), vec3(0.0), vec3(0.85));
+	ROUGHNESS = mix(0.92, 0.82, snow_mask);
+	METALLIC = 0.02;
 }
 """
 	_ridge_mat = ShaderMaterial.new()
 	_ridge_mat.shader = ridge_shader
 	# radius, foot run, back run, crest low, crest high, haze, segments, salt, parallax
-	# Close enough that the crests rise over the snow. Engine fog is off; distance is carried by the haze tint.
 	var layers: Array = [
-		[1140.0, 140.0, 220.0, 125.0, 410.0, 0.04, 72, 1.3, 0.00026],
-		[1580.0, 160.0, 260.0, 92.0, 310.0, 0.34, 60, 4.1, 0.00014],
-		[2080.0, 180.0, 300.0, 62.0, 220.0, 0.58, 48, 8.7, 0.00007],
+		[1360.0, 185.0, 240.0, 78.0, 248.0, 0.14, 128, 1.3, 0.00024],
+		[1820.0, 210.0, 280.0, 62.0, 198.0, 0.42, 108, 4.1, 0.00013],
+		[2340.0, 240.0, 320.0, 46.0, 154.0, 0.68, 88, 8.7, 0.00007],
 	]
 	for layer in layers:
 		var spin := Node3D.new()
@@ -1669,8 +1753,8 @@ func _spiral_massif_material() -> ShaderMaterial:
 	m.set_shader_parameter("u_flip_normals", 0.0)
 	m.set_shader_parameter("u_rock_dark", Vector3(0.18, 0.21, 0.26))
 	m.set_shader_parameter("u_rock_light", Vector3(0.38, 0.43, 0.50))
-	m.set_shader_parameter("u_snow", Vector3(0.93, 0.96, 0.99))
-	m.set_shader_parameter("u_snow_shade", Vector3(0.76, 0.84, 0.92))
+	m.set_shader_parameter("u_snow", Vector3(0.80, 0.85, 0.90))
+	m.set_shader_parameter("u_snow_shade", Vector3(0.58, 0.68, 0.80))
 	return m
 
 
@@ -1943,7 +2027,7 @@ func _build_ribbons_and_terrain() -> void:
 
 	var ballast_tex: Dictionary = MeridianProceduralTextures.get_ballast_textures()
 	var ballast_mat := StandardMaterial3D.new()
-	ballast_mat.albedo_color = Color8(186, 198, 210)
+	ballast_mat.albedo_color = Color8(164, 176, 190)
 	ballast_mat.albedo_texture = ballast_tex["albedo"]
 	ballast_mat.roughness_texture = ballast_tex["rough"]
 	ballast_mat.roughness = 0.95
@@ -2052,20 +2136,65 @@ func _build_composite_catenary_mesh() -> ArrayMesh:
 
 
 func _build_viaduct_buttress_mesh() -> ArrayMesh:
-	# Monumental stepped sloping concrete viaduct curtain wall + trapezoidal buttresses + parapets
+	# Open monumental arched concrete railway viaduct: deep tapered piers, voussoir arch ring,
+	# recessed spandrel relief pilasters, and deck parapets with full open-air sightlines into the chasm!
 	var st := _make_st()
-	# Curtain wall spanning 32.5 m between piers, sloped outward deep into chasm (y = 0..-108)
-	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -54.0, 0.0)), Vector3(32.5, 108.0, 9.6))
-	# Stepped lower batter ledge
-	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -76.0, 0.0)), Vector3(32.5, 64.0, 14.8))
-	# Protruding trapezoidal buttress piers on both sides with upper deck corbels
+	var span: float = 32.0
+	var arch_r: float = 12.2 # 24.4 m wide clear open arch window per 32 m bay!
+	var crown_y: float = -3.0
+
+	# Continuous upper viaduct deck slab, cornice ledges, and snow-capped parapet guardrails
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -1.55, 0.0)), Vector3(span + 0.4, 1.75, 8.8))
 	for side in [-1.0, 1.0]:
 		var zs: float = float(side)
-		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -54.0, zs * 7.2)), Vector3(3.8, 106.0, 5.4))
-		_st_add_box(st, Transform3D(Basis.from_euler(Vector3(zs * 0.08, 0.0, 0.0)), Vector3(0.0, -54.0, zs * 9.8)), Vector3(3.2, 106.0, 4.6))
-		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -2.2, zs * 5.2)), Vector3(4.8, 3.6, 2.2))
-		# Parapet guardrail lip along deck shoulder
-		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.05, zs * 4.55)), Vector3(32.5, 1.15, 0.68))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.75, zs * 4.52)), Vector3(span + 0.4, 0.42, 0.54))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.05, zs * 4.55)), Vector3(span + 0.4, 1.15, 0.64))
+
+	# Semicircular concrete arch ring (12 voussoir segments) + recessed spandrel wall & relief ribs
+	var arch_segs: int = 12
+	for k in range(arch_segs):
+		var a0: float = PI * float(k) / float(arch_segs)
+		var a1: float = PI * float(k + 1) / float(arch_segs)
+		var x0: float = -cos(a0) * arch_r
+		var y0: float = crown_y - arch_r * (1.0 - sin(a0))
+		var x1: float = -cos(a1) * arch_r
+		var y1: float = crown_y - arch_r * (1.0 - sin(a1))
+		var xm: float = 0.5 * (x0 + x1)
+		var ym: float = 0.5 * (y0 + y1)
+		var dx: float = x1 - x0
+		var dy: float = y1 - y0
+		var seg_len: float = maxf(0.6, sqrt(dx * dx + dy * dy)) + 0.42
+		var ang: float = atan2(dy, dx)
+		# Molded arch ring projecting proud of spandrel faces
+		_st_add_box(st, Transform3D(Basis(Vector3.BACK, ang), Vector3(xm, ym + 0.65, 0.0)), Vector3(seg_len, 1.65, 8.6))
+		# Spandrel infill between top of arch ring and underside of upper deck (-2.3)
+		var sp_top: float = -2.25
+		var sp_bot: float = ym + 1.15
+		var sp_h: float = sp_top - sp_bot
+		if sp_h > 0.32:
+			_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(xm, 0.5 * (sp_top + sp_bot), 0.0)), Vector3(absf(dx) + 0.30, sp_h, 7.8))
+			if k == 1 or k == 2 or k == 9 or k == 10:
+				# Vertical architectural spandrel pilaster ribs in the arch haunches
+				_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(xm, 0.5 * (sp_top + sp_bot), 0.0)), Vector3(0.85, sp_h + 0.25, 8.4))
+	# Central arch keystone corbel at crown
+	_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, crown_y + 0.55, 0.0)), Vector3(1.75, 2.1, 9.0))
+
+	# Deep tapered monumental concrete pier columns at x = +/- 14.25 m (join across bays into 7.5 m piers)
+	for end_s in [-1.0, 1.0]:
+		var px: float = float(end_s) * 14.25
+		# Pier capital corbel & upper pier shaft (tucked within |z| <= 4.7 m near deck to clear cliffside snowbanks)
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(px, -2.4, 0.0)), Vector3(4.0, 1.9, 9.4))
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(px, -13.5, 0.0)), Vector3(3.8, 21.0, 9.0))
+		# Springing-line impost molding at y = -15.2 m
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(px, -15.2, 0.0)), Vector3(4.3, 1.5, 9.8))
+		# Mid-level tapered batter pier column (y = -23 .. -66)
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(px, -44.5, 0.0)), Vector3(4.4, 43.0, 11.2))
+		# Deep chasm foundation plinth anchoring to y = -114 m
+		_st_add_box(st, Transform3D(Basis.IDENTITY, Vector3(px, -89.0, 0.0)), Vector3(5.2, 50.0, 14.2))
+		# Sloped exterior trapezoidal pilaster buttresses below y = -18 m
+		for side in [-1.0, 1.0]:
+			var zs: float = float(side)
+			_st_add_box(st, Transform3D(Basis.from_euler(Vector3(zs * 0.055, 0.0, 0.0)), Vector3(px, -64.0, zs * 6.4)), Vector3(2.9, 92.0, 3.4))
 	return st.commit()
 
 
@@ -2100,7 +2229,7 @@ func _build_multimesh_props() -> void:
 
 	var pier_mesh: ArrayMesh = _build_viaduct_buttress_mesh()
 	var pier_mat := StandardMaterial3D.new()
-	pier_mat.albedo_color = Color8(168, 178, 190)
+	pier_mat.albedo_color = Color8(150, 160, 174)
 	if ResourceLoader.exists("res://textures/pbr/concrete_albedo.jpg"):
 		pier_mat.albedo_texture = load("res://textures/pbr/concrete_albedo.jpg")
 		pier_mat.roughness_texture = load("res://textures/pbr/concrete_rough.jpg")
@@ -2861,33 +2990,168 @@ func _compute_local_aabb(node: Node3D) -> AABB:
 	return acc if has_box else AABB(Vector3(-1, 0, -1), Vector3(2, 2, 2))
 
 
-func _build_sculpted_promontory() -> Node3D:
+func _build_sculpted_promontory(foot_rx: float = 42.0, foot_rz: float = 42.0) -> Node3D:
 	var prom := Node3D.new()
 	prom.name = "GlacialPromontory"
-	var st_rock := _make_st()
+
+	# Footprint-adaptive snow-mantled alpine headland & drifted plinth collar embedded into slopes/chasms.
+	# Uses _terrain_mat so snowdrifts, blue snow-shadows, and rock crags match the continent terrain seamlessly!
+	var segs: int = 36
+	var rx0: float = maxf(34.0, foot_rx)
+	var rz0: float = maxf(34.0, foot_rz)
+	# Concentric rings: broad snow-covered moraine shoulders on upper rings (gentle slope < 0.16 so snow
+	# blankets the headland naturally) transitioning into craggy alpine bedrock roots deep in the chasm.
+	# [scale_mul, extra_r, base_y, crag_amp_r, crag_amp_y, back_z_shift]
+	var ring_defs: Array = [
+		[0.45, 0.0, 2.2, 1.5, 0.4, 0.0],     # 0: Inner snowbank socket burying pedestal center
+		[1.06, 6.0, 3.1, 5.5, 1.2, -2.0],    # 1: Drifted snowdrift collar rim burying GLB polygon corners!
+		[1.45, 28.0, -2.2, 12.0, 2.4, -10.0], # 2: Gentle snow-mantled upper moraine shelf
+		[1.95, 68.0, -11.5, 22.0, 4.5, -24.0], # 3: Broad snow-draped alpine spur shoulder
+		[2.45, 124.0, -44.0, 32.0, 8.5, -42.0], # 4: Flared crag & talus slope embedding into canyon flanks
+		[2.90, 185.0, -136.0, 38.0, 7.0, -58.0], # 5: Deep chasm bedrock root anchored below PolarAbyss (-110 m)
+	]
+	var n_rings: int = ring_defs.size()
+	var grid_v: Array[Vector3] = []
+	grid_v.resize(n_rings * segs)
+	for ri in range(n_rings):
+		var rd: Array = ring_defs[ri]
+		var smul: float = float(rd[0])
+		var extra_r: float = float(rd[1])
+		var y_base: float = float(rd[2])
+		var amp_r: float = float(rd[3])
+		var amp_y: float = float(rd[4])
+		var z_shift: float = float(rd[5])
+		for si in range(segs):
+			var ang: float = TAU * float(si) / float(segs)
+			var crag1: float = 1.0 - absf(sin(ang * 3.0 + 1.1))
+			var crag2: float = sin(ang * 5.0 - 0.7) * 0.6 + cos(ang * 7.0 + 2.1) * 0.4
+			var dr: float = (crag1 - 0.42) * amp_r + crag2 * amp_r * 0.48
+			var rx_cur: float = (rx0 * smul + extra_r * 1.28) + dr * 1.2
+			var rz_cur: float = (rz0 * smul + extra_r) + dr
+			var y_cur: float = y_base + (crag1 - 0.40) * amp_y + crag2 * amp_y * 0.35
+			grid_v[ri * segs + si] = Vector3(cos(ang) * rx_cur, y_cur, sin(ang) * rz_cur + z_shift)
+
+	var grid_n: Array[Vector3] = []
+	var grid_c: Array[Color] = []
+	grid_n.resize(n_rings * segs)
+	grid_c.resize(n_rings * segs)
+	var c_snow := Color(0.76, 0.83, 0.90)
+	var c_rock := Color(0.24, 0.30, 0.38)
+	for ri in range(n_rings):
+		var ri_in: int = maxi(0, ri - 1)
+		var ri_out: int = mini(n_rings - 1, ri + 1)
+		for si in range(segs):
+			var si_p: int = (si - 1 + segs) % segs
+			var si_n: int = (si + 1) % segs
+			var v_tan: Vector3 = grid_v[ri * segs + si_n] - grid_v[ri * segs + si_p]
+			var v_rad: Vector3 = grid_v[ri_out * segs + si] - grid_v[ri_in * segs + si]
+			var nrm: Vector3 = v_tan.cross(v_rad).normalized()
+			if nrm.y < 0.0:
+				nrm = -nrm
+			grid_n[ri * segs + si] = nrm
+			var slope: float = clampf(1.0 - nrm.y, 0.0, 1.0)
+			grid_c[ri * segs + si] = c_snow.lerp(c_rock, clampf((slope - 0.20) / 0.38, 0.0, 1.0) * 0.85)
+
+	var st_plinth := SurfaceTool.new()
+	st_plinth.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var center_v := Vector3(0.0, 2.0, 0.0)
+	for si in range(segs):
+		var si_n: int = (si + 1) % segs
+		st_plinth.set_normal(Vector3.UP); st_plinth.set_color(c_snow); st_plinth.add_vertex(center_v)
+		st_plinth.set_normal(grid_n[si_n]); st_plinth.set_color(grid_c[si_n]); st_plinth.add_vertex(grid_v[si_n])
+		st_plinth.set_normal(grid_n[si]); st_plinth.set_color(grid_c[si]); st_plinth.add_vertex(grid_v[si])
+	for ri in range(n_rings - 1):
+		for si in range(segs):
+			var si_n: int = (si + 1) % segs
+			var a: int = ri * segs + si
+			var b: int = ri * segs + si_n
+			var c: int = (ri + 1) * segs + si
+			var d: int = (ri + 1) * segs + si_n
+			st_plinth.set_normal(grid_n[a]); st_plinth.set_color(grid_c[a]); st_plinth.add_vertex(grid_v[a])
+			st_plinth.set_normal(grid_n[b]); st_plinth.set_color(grid_c[b]); st_plinth.add_vertex(grid_v[b])
+			st_plinth.set_normal(grid_n[d]); st_plinth.set_color(grid_c[d]); st_plinth.add_vertex(grid_v[d])
+			st_plinth.set_normal(grid_n[a]); st_plinth.set_color(grid_c[a]); st_plinth.add_vertex(grid_v[a])
+			st_plinth.set_normal(grid_n[d]); st_plinth.set_color(grid_c[d]); st_plinth.add_vertex(grid_v[d])
+			st_plinth.set_normal(grid_n[c]); st_plinth.set_color(grid_c[c]); st_plinth.add_vertex(grid_v[c])
+	var plinth_mesh: ArrayMesh = st_plinth.commit()
+	var plinth_mi := MeshInstance3D.new()
+	plinth_mi.name = "SculptedCollarPlinth"
+	plinth_mi.mesh = plinth_mesh
+	plinth_mi.material_override = _terrain_mat if _terrain_mat != null else _shared_apoc_mats["proc_snow"]
+	plinth_mi.extra_cull_margin = 800.0
+	plinth_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	prom.add_child(plinth_mi)
+
 	var st_ice := _make_st()
 	var st_rubble := _make_st()
-	# Multi-faceted layered glacial rock base
-	_st_add_prism(st_rock, Transform3D(Basis.IDENTITY, Vector3(0.0, -56.0, 0.0)), 80.0, 44.0, 112.0, 13)
-	_st_add_prism(st_rock, Transform3D(Basis.from_euler(Vector3(0.0, 0.4, 0.0)), Vector3(-18.0, -38.0, 12.0)), 44.0, 22.0, 82.0, 9)
-	_st_add_prism(st_rock, Transform3D(Basis.from_euler(Vector3(0.0, -0.3, 0.0)), Vector3(20.0, -40.0, -10.0)), 42.0, 20.0, 80.0, 8)
-	# Ring of jagged ice pressure slabs
 	for i in range(10):
 		var a: float = (float(i) / 10.0) * TAU + _seeded(float(i) * 5.7) * 0.25
-		var rad: float = 34.0 + _seeded(float(i) * 9.1) * 16.0
-		var h: float = 16.0 + _seeded(float(i) * 3.3) * 20.0
-		var xf := Transform3D(Basis.from_euler(Vector3(0.24 * cos(a), a, -0.24 * sin(a))), Vector3(cos(a) * rad, -h * 0.2, sin(a) * rad))
-		_st_add_prism(st_ice, xf, 11.0, 2.2, h, 5)
-	# Shattered concrete ruin blocks half-buried on the ledge
+		var rad_x: float = rx0 * 1.12 + 12.0 + _seeded(float(i) * 9.1) * 18.0
+		var rad_z: float = rz0 * 1.12 + 10.0 + _seeded(float(i) * 9.1) * 16.0
+		var h: float = 11.0 + _seeded(float(i) * 3.3) * 14.0
+		var xf := Transform3D(Basis.from_euler(Vector3(0.28 * cos(a), a, -0.28 * sin(a))), Vector3(cos(a) * rad_x, -2.2 - h * 0.20, sin(a) * rad_z - 4.0))
+		_st_add_prism(st_ice, xf, 8.5, 1.6, h, 5)
 	for i in range(7):
 		var a2: float = (float(i) / 7.0) * TAU + 0.3
-		var r2: float = 30.0 + _seeded(float(i) * 11.3) * 12.0
-		var xf2 := Transform3D(Basis.from_euler(Vector3(0.22, a2, -0.18)), Vector3(cos(a2) * r2, -0.6, sin(a2) * r2))
-		_st_add_box(st_rubble, xf2, Vector3(12.0, 6.5, 8.5))
-	_commit_st_mesh(prom, st_rock, "proc_stone", "Rock")
+		var r2x: float = rx0 * 1.05 + 8.0 + _seeded(float(i) * 11.3) * 14.0
+		var r2z: float = rz0 * 1.05 + 8.0 + _seeded(float(i) * 11.3) * 12.0
+		var xf2 := Transform3D(Basis.from_euler(Vector3(0.22, a2, -0.18)), Vector3(cos(a2) * r2x, 0.0, sin(a2) * r2z - 3.0))
+		_st_add_box(st_rubble, xf2, Vector3(9.5, 5.0, 7.0))
 	_commit_st_mesh(prom, st_ice, "proc_ice", "IceSlabs")
 	_commit_st_mesh(prom, st_rubble, "proc_conc", "RuinBlocks")
 	return prom
+
+
+func _sample_landmark_plinth_y(track: TrackSpline, u_center: float, dist: float, span_u: float) -> float:
+	# Multi-point footprint sampling across the sculpted plinth collar so monuments sit solidly
+	# embedded on sloped mountain flanks (zero floating downhill corners) and rise naturally as
+	# snow-mantled headlands on viaduct chasms.
+	track.eval_frame(u_center)
+	var h_c: float = track.ev_pos.y + _terrain_height_ev(track, -1.0, dist)
+	var h_in: float = track.ev_pos.y + _terrain_height_ev(track, -1.0, maxf(28.0, dist - 36.0))
+	var h_out: float = track.ev_pos.y + _terrain_height_ev(track, -1.0, dist + 36.0)
+	track.eval_frame(clampf(u_center - span_u, RIBBON_U_MIN + 20.0, RIBBON_U_MAX - 20.0))
+	var h_back: float = track.ev_pos.y + _terrain_height_ev(track, -1.0, dist)
+	track.eval_frame(clampf(u_center + span_u, RIBBON_U_MIN + 20.0, RIBBON_U_MAX - 20.0))
+	var h_fwd: float = track.ev_pos.y + _terrain_height_ev(track, -1.0, dist)
+	track.eval_frame(u_center)
+	if h_c < -32.0:
+		return maxf(-24.0, h_c + 44.0)
+	var h_low: float = minf(h_c, minf(minf(h_in, h_out), minf(h_back, h_fwd)))
+	return lerpf(h_low, h_c, 0.42) - 2.0
+
+
+func _damp_landmark_snow_materials(node: Node3D) -> void:
+	# Prevent uncalibrated 1.0 white snow materials inside landmark GLBs from clipping to #FFFFFF,
+	# while preserving emissive beacons/torches/pagoda lanterns intact.
+	var remap: Dictionary = {}
+	var stack: Array = [node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null:
+				for si in range(mi.mesh.get_surface_count()):
+					var mat: Material = mi.get_active_material(si)
+					if mat is BaseMaterial3D:
+						var bm := mat as BaseMaterial3D
+						if bm.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+							continue
+						var dup_bm: BaseMaterial3D
+						if remap.has(bm):
+							dup_bm = remap[bm] as BaseMaterial3D
+						else:
+							dup_bm = bm.duplicate() as BaseMaterial3D
+							var ac: Color = dup_bm.albedo_color
+							var max_ch: float = maxf(ac.r, maxf(ac.g, ac.b))
+							if max_ch > 0.78:
+								var scl: float = 0.78 / max_ch
+								dup_bm.albedo_color = Color(ac.r * scl, ac.g * scl, ac.b * scl, ac.a)
+							dup_bm.roughness = maxf(dup_bm.roughness, 0.72)
+							remap[bm] = dup_bm
+						mi.set_surface_override_material(si, dup_bm)
+		for ch in cur.get_children():
+			stack.append(ch)
 
 
 func _build_landmarks() -> void:
@@ -2896,11 +3160,16 @@ func _build_landmarks() -> void:
 		var wrapper := Node3D.new()
 		wrapper.name = "Landmark_%s" % cid
 		var mesh := _load_glb("res://models/biomes/%s.glb" % cfg["landmark_asset_id"])
+		_damp_landmark_snow_materials(mesh)
 		var box: AABB = _compute_local_aabb(mesh)
+		var ctr: Vector3 = box.get_center()
 		var norm: float = (float(cfg["landmark_scale"]) * 1.45) / maxf(box.size.y, 0.01)
 		mesh.scale = Vector3.ONE * norm
-		mesh.position.y = -box.position.y * norm
-		var plinth: Node3D = _build_sculpted_promontory()
+		# Center X/Z onto the sculpted snowdrift plinth collar and sink base 2.0 m into the snow socket
+		mesh.position = Vector3(-ctr.x * norm, -box.position.y * norm - 2.0, -ctr.z * norm)
+		var foot_rx: float = maxf(34.0, box.size.x * norm * 0.50)
+		var foot_rz: float = maxf(34.0, box.size.z * norm * 0.50)
+		var plinth: Node3D = _build_sculpted_promontory(foot_rx, foot_rz)
 		wrapper.add_child(plinth)
 		wrapper.add_child(mesh)
 		wrapper.visible = false
@@ -2910,7 +3179,7 @@ func _build_landmarks() -> void:
 	# Dedicated Kuala Lumpur (Malaysia) skyline landmark zone, geographically separated from Mount Fuji inside Asia
 	_asia_malaysia_landmark = Node3D.new()
 	_asia_malaysia_landmark.name = "Landmark_asia_malaysia"
-	var my_plinth: Node3D = _build_sculpted_promontory()
+	var my_plinth: Node3D = _build_sculpted_promontory(158.0, 62.0)
 	_asia_malaysia_landmark.add_child(my_plinth)
 	var my_cluster: Array = [
 		["my_petronas_twins", Vector3(-68.0, 0.0, -34.0), 94.0, 0.28],
@@ -2920,10 +3189,11 @@ func _build_landmarks() -> void:
 	]
 	for mc in my_cluster:
 		var m_node := _load_glb("res://models/biomes/%s.glb" % String(mc[0]))
+		_damp_landmark_snow_materials(m_node)
 		var m_box: AABB = _compute_local_aabb(m_node)
 		var m_norm: float = float(mc[2]) / maxf(m_box.size.y, 0.01)
 		m_node.scale = Vector3.ONE * m_norm
-		m_node.position = (mc[1] as Vector3) + Vector3(0.0, -m_box.position.y * m_norm - 3.5, 0.0)
+		m_node.position = (mc[1] as Vector3) + Vector3(0.0, -m_box.position.y * m_norm - 2.2, 0.0)
 		m_node.rotation.y = float(mc[3])
 		_asia_malaysia_landmark.add_child(m_node)
 	_asia_malaysia_landmark.visible = false
@@ -2938,8 +3208,10 @@ func _build_wide_cities() -> void:
 		var mesh := _load_glb(path)
 		var box: AABB = _compute_local_aabb(mesh)
 		var ctr: Vector3 = box.get_center()
-		# Center horizontally and ground cleanly at y = 0; preserve native Cycles AO PBR materials
+		# Center horizontally and ground cleanly at y = 0; preserve native Cycles AO PBR BaseMaterial3D
 		mesh.position = Vector3(-ctr.x, -box.position.y, -ctr.z)
+		var city_mats: Array[Dictionary] = []
+		var mat_remap: Dictionary = {}
 		var stack: Array = [mesh]
 		while not stack.is_empty():
 			var n: Node = stack.pop_back()
@@ -2947,12 +3219,27 @@ func _build_wide_cities() -> void:
 				var mi := n as MeshInstance3D
 				mi.extra_cull_margin = 1600.0
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if mi.mesh != null:
+					for si in range(mi.mesh.get_surface_count()):
+						var mat: Material = mi.get_active_material(si)
+						if mat is BaseMaterial3D:
+							var dup_bm: BaseMaterial3D
+							if mat_remap.has(mat):
+								dup_bm = mat_remap[mat] as BaseMaterial3D
+							else:
+								dup_bm = (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+								dup_bm.disable_fog = false
+								dup_bm.roughness = maxf(dup_bm.roughness, 0.64)
+								mat_remap[mat] = dup_bm
+								city_mats.append({"mat": dup_bm, "base_col": dup_bm.albedo_color})
+							mi.set_surface_override_material(si, dup_bm)
 			for ch in n.get_children():
 				stack.append(ch)
 		wrapper.add_child(mesh)
 		wrapper.visible = false
 		add_child(wrapper)
 		_wide_cities[cid] = wrapper
+		_wide_city_mats[cid] = city_mats
 		_wide_city_meta[cid] = {
 			"half_x": box.size.x * 0.5,
 			"half_z": box.size.z * 0.5,
@@ -2960,7 +3247,7 @@ func _build_wide_cities() -> void:
 		}
 
 
-func _update_wide_cities(track: TrackSpline, bid: String, lp: float) -> void:
+func _update_wide_cities(track: TrackSpline, bid: String, lp: float, fog_color: Color = Color(0.45, 0.55, 0.65), fog_density: float = 0.0016) -> void:
 	# Hide far-horizon cities inside enclosed tunnels, Avalanche Tunnel, or Spiral Descent helix
 	track.eval_frame(90.0)
 	var train_enclosed: bool = (
@@ -3023,6 +3310,18 @@ func _update_wide_cities(track: TrackSpline, bid: String, lp: float) -> void:
 		wc.position = Vector3(base_pos.x + rx * dist_z, gy, base_pos.z + rz * dist_z)
 		wc.rotation = Vector3(0.0, -base_yaw + PI, 0.0)
 		wc.visible = true
+
+		# Subtle distance aerial-perspective fog tinting on native BaseMaterial3D Cycles AO materials
+		var aerial_k: float = clampf(1.0 - exp(-dist_z * maxf(fog_density, 0.0011) * 0.55), 0.16, 0.42)
+		var haze_tint: Color = fog_color.lerp(Color(0.54, 0.64, 0.75), 0.30)
+		if _wide_city_mats.has(cid):
+			for m_entry in _wide_city_mats[cid]:
+				var bm_city: BaseMaterial3D = m_entry["mat"] as BaseMaterial3D
+				var orig_c: Color = m_entry["base_col"] as Color
+				var damped_c := Color(minf(orig_c.r, 0.86), minf(orig_c.g, 0.88), minf(orig_c.b, 0.90), orig_c.a)
+				var tinted_c: Color = (damped_c * 0.88).lerp(haze_tint * 0.84, aerial_k * 0.54)
+				tinted_c.a = orig_c.a
+				bm_city.albedo_color = tinted_c
 
 
 func _build_turbulence_vfx() -> void:
@@ -3195,7 +3494,7 @@ func _init_mesh_buffers() -> void:
 	_terr_tz_pow.resize(TERRAIN_SEGS_Z)
 	for j in range(TERRAIN_SEGS_Z):
 		var tz: float = float(j) / float(TERRAIN_SEGS_Z - 1)
-		_terr_tz_pow[j] = pow(tz, 1.85)
+		_terr_tz_pow[j] = pow(tz, 1.52)
 	_terr_idxs.resize(TERRAIN_SEGS_U * (TERRAIN_SEGS_Z - 1) * 6)
 	var t_io: int = 0
 	for i in range(TERRAIN_SEGS_U):
@@ -3211,32 +3510,66 @@ func _init_mesh_buffers() -> void:
 	_terr_arrays[Mesh.ARRAY_INDEX] = _terr_idxs
 
 
+func _ridged_fbm_crag(ws: float, abs_z: float, side: float) -> Vector2:
+	# Multi-octave band-limited ridged FBM crag relief + sweeping glacial cirque gullies
+	# (all wavelengths >= 8..28 mesh vertices to eliminate single-quad Nyquist faceting)
+	var p1a: float = ws * 0.014 + abs_z * 0.012 + side * 1.7
+	var p1b: float = ws * -0.011 + abs_z * 0.017 - side * 0.9
+	var n1: float = sin(p1a + cos(p1b) * 1.15) * 0.62 + cos(p1b - sin(p1a) * 0.85) * 0.38
+	var r1: float = 1.0 - absf(n1)
+	r1 *= r1
+
+	var p2a: float = ws * 0.029 - abs_z * 0.023 + side * 2.9
+	var p2b: float = ws * 0.022 + abs_z * 0.031 + n1 * 1.25
+	var n2: float = sin(p2a + sin(p2b) * 0.85) * 0.58 + cos(p2b) * 0.42
+	var r2: float = 1.0 - absf(n2)
+	r2 = r2 * r2 * (0.45 + 0.55 * r1)
+
+	var p3a: float = ws * 0.048 + abs_z * 0.041 - side * 1.3
+	var p3b: float = ws * -0.039 + abs_z * 0.046
+	var n3: float = sin(p3a) * 0.55 + cos(p3b + n2 * 0.9) * 0.45
+	var r3: float = (1.0 - absf(n3)) * (0.40 + 0.60 * r2)
+
+	var crag: float = r1 * 0.52 + r2 * 0.32 + r3 * 0.16
+	var g_ph: float = ws * 0.024 + sin(abs_z * 0.013 + side * 1.1) * 1.25 + side * 2.3
+	var gully: float = pow(1.0 - absf(sin(g_ph)), 2.2)
+	return Vector2(crag, gully)
+
+
 func _terrain_height_params(w_bridge: float, canyon_w: float, ws: float, cliff_side: float, cliff_height: float, valley_depth: float, side: float, abs_z: float) -> float:
 	var tz: float = clampf((abs_z - 5.2) / (TERRAIN_HALF_W - 5.2), 0.0, 1.0)
-	var ridge: float = sin(ws * 0.038 + side * 1.4 + abs_z * 0.045) * 9.0 \
-		+ cos(ws * 0.085 - abs_z * 0.072) * 4.6 \
-		+ sin(ws * 0.017 + side * 2.1) * 12.0
+	var ridge: float = sin(ws * 0.032 + side * 1.4 + abs_z * 0.036) * 9.0 \
+		+ cos(ws * 0.052 - abs_z * 0.044) * 4.6 \
+		+ sin(ws * 0.015 + side * 2.1) * 12.0
+	var cg: Vector2 = _ridged_fbm_crag(ws, abs_z, side)
+	var crag_fbm: float = cg.x
+	var gully_cut: float = cg.y
+	var near_safe: float = smoothstep(14.0, 46.0, abs_z)
+
 	var dist_mtn: float = pow(tz, 1.35) * (
-		sin(ws * 0.009 + abs_z * 0.011 + side * 1.7) * 58.0
-		+ cos(ws * 0.019 - abs_z * 0.016) * 34.0
-		+ 48.0
+		sin(ws * 0.009 + abs_z * 0.011 + side * 1.7) * 52.0
+		+ cos(ws * 0.019 - abs_z * 0.016) * 30.0
+		+ crag_fbm * 48.0
+		- gully_cut * 16.0
+		+ 34.0
 	)
 	var macro: float = _continent_macro_relief(_active_relief_from, ws, abs_z, side)
 	if _active_relief_k > 0.01 and _active_relief_from != _active_relief_to:
 		macro = lerpf(macro, _continent_macro_relief(_active_relief_to, ws, abs_z, side), _active_relief_k)
 
-	var chasm_h: float = -98.0 + ridge * 0.65 * tz + dist_mtn * 0.45
+	var chasm_h: float = -98.0 + (ridge * 0.55 + (crag_fbm - 0.35) * 18.0) * tz + dist_mtn * 0.45
 	var sm: float = cliff_side * side
 	var cliff_f: float = maxf(0.0, sm)
 	var val_f: float = maxf(0.0, -sm)
-	var cliff_h: float = pow(tz, 0.72) * cliff_height * (0.65 + 0.55 * (0.5 + 0.5 * sin(ws * 0.029)))
+	var cliff_h: float = pow(tz, 0.72) * cliff_height * (0.62 + 0.52 * (0.5 + 0.5 * sin(ws * 0.029)) + crag_fbm * 0.36 - gully_cut * 0.18)
 	var val_h: float = -pow(tz, 0.65) * valley_depth
-	var canyon_wall: float = canyon_w * pow(clampf((abs_z - 12.0) / 140.0, 0.0, 1.0), 0.58) * (78.0 + absf(ridge) * 1.2)
-	var normal_h: float = -1.05 + cliff_f * cliff_h + val_f * val_h + canyon_wall + pow(tz, 0.85) * ridge * 1.4 + dist_mtn + macro + (pow(tz, 1.25) * 16.0 if absf(sm) < 0.2 else 0.0)
-	var skyline: float = smoothstep(10.0, 42.0, normal_h) * smoothstep(0.12, 0.55, tz)
-	var jag: float = sin(ws * 0.11 + side * 3.4) * 16.0 \
-		+ sin(ws * 0.19 + abs_z * 0.012) * 9.0 \
-		+ sin(ws * 0.41 + side * 1.6) * 4.5
+	var canyon_ramp: float = pow(clampf((abs_z - 11.5) / 138.0, 0.0, 1.0), 0.58)
+	var canyon_crags: float = (crag_fbm * 32.0 - gully_cut * 14.5) * smoothstep(14.0, 56.0, abs_z)
+	var canyon_wall: float = canyon_w * (canyon_ramp * (68.0 + absf(ridge) * 0.95) + canyon_crags)
+	var flank_crags: float = near_safe * pow(tz, 0.65) * ((crag_fbm - 0.36) * 24.0 - gully_cut * 8.0)
+	var normal_h: float = -1.05 + cliff_f * cliff_h + val_f * val_h + canyon_wall + pow(tz, 0.85) * ridge * 1.25 + flank_crags + dist_mtn + macro + (pow(tz, 1.25) * 16.0 if absf(sm) < 0.2 else 0.0)
+	var skyline: float = smoothstep(10.0, 42.0, normal_h) * smoothstep(0.10, 0.52, tz)
+	var jag: float = (crag_fbm - 0.32) * 28.0 - gully_cut * 11.0 + sin(ws * 0.045 + side * 3.4) * 9.0
 	normal_h += jag * skyline
 	var edge_drop: float = clampf((abs_z - 4.8) / 18.0, 0.0, 1.0)
 	return lerpf(normal_h, chasm_h, w_bridge * pow(edge_drop, 0.55))
@@ -3492,8 +3825,8 @@ func _rebuild_terrain_side(mesh: ArrayMesh, verts: PackedVector3Array, norms: Pa
 			var h: float = _terr_h_grid[idx]
 			var slope: float = clampf(1.0 - nrm.y, 0.0, 1.0)
 			var col: Color = c_mid.lerp(c_snow, clampf((h + 6.0) / 36.0, 0.0, 1.0) * 0.72)
-			if slope > 0.14:
-				col = col.lerp(c_rock, clampf((slope - 0.14) / 0.34, 0.0, 1.0) * 0.88)
+			if slope > 0.28:
+				col = col.lerp(c_rock, clampf((slope - 0.28) / 0.42, 0.0, 1.0) * 0.35)
 			if h < -16.0:
 				col = col.lerp(c_ice, clampf((-h - 16.0) / 36.0, 0.0, 1.0) * 0.78)
 			cols[idx] = col
@@ -3531,7 +3864,7 @@ func _update_continent_props(cid: String, track: TrackSpline, scroll_m: float, z
 						hide_slot = true
 					elif is_roadside:
 						var on_viaduct: bool = _on_real_viaduct(track.ev_bridge_w, track.ev_trestle_w, _opening_viaduct_w(track.ev_world_s), track.ev_tunnel_w)
-						if on_viaduct or track.ev_bridge_w > 0.12 or track.ev_trestle_w > 0.12 or track.ev_tunnel_w > 0.18:
+						if on_viaduct or track.ev_bridge_w > 0.12 or track.ev_trestle_w > 0.12 or track.ev_tunnel_w > 0.18 or track.ev_canyon_w > 0.22:
 							hide_slot = true
 						else:
 							var th_road: float = _terrain_height_ev(track, float(sl["side"]), av_dz)
@@ -3700,6 +4033,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		_ridge_mat.set_shader_parameter("u_ridge_snow", snow_lit_cur)
 		_ridge_mat.set_shader_parameter("u_ridge_rock", cliff_light_cur)
 		_ridge_mat.set_shader_parameter("u_fog_color", Vector3(fog_color.r, fog_color.g, fog_color.b))
+		_ridge_mat.set_shader_parameter("u_fog_density", fog_density)
 	if _chasm_mat != null:
 		_chasm_mat.set_shader_parameter("u_pool_tint", pool_light_cur)
 
@@ -3953,7 +4287,7 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 			var gpos := Vector3(track.ev_pos.x + grx * gside * gdz, track.ev_pos.y + gth + float(gs_d["y_off"]), track.ev_pos.z + grz * gside * gdz)
 			gd_mm.set_instance_transform(gi, Transform3D(Basis.from_scale(Vector3.ONE * float(gs_d["scale"])), gpos))
 
-	# Monumental frozen continent landmarks on sculpted promontories
+	# Monumental frozen continent landmarks grounded with sculpted snowdrift/rock plinth collars
 	# Asia splits Japan (Mount Fuji: 0.00..0.44) and Malaysia (Kuala Lumpur skyline: 0.56..1.00) with a buffer zone between them.
 	var lp: float = float(blend["local_progress"])
 	var lm_u: float = clampf(1150.0 - lp * 1600.0, -450.0, 1180.0)
@@ -3966,30 +4300,34 @@ func update_world(gs: GameState, track: TrackSpline, t: float, cam_mode: String,
 		if is_cur:
 			var u_cur: float = clampf(1150.0 - (lp / 0.44) * 1600.0, -450.0, 1180.0) if cid == "asia" else lm_u
 			track.eval_frame(u_cur)
+			var base_pos_lm: Vector3 = track.ev_pos
+			var base_yaw_lm: float = track.ev_yaw
 			var tang: Vector3 = track.ev_tan
 			var hlen: float = maxf(0.001, Vector2(tang.x, tang.z).length())
 			var rx: float = -tang.z / hlen
 			var rz: float = tang.x / hlen
 			var dist: float = maxf(absf(float(GameData.CONTINENTS[cid]["landmark_z"])) + 60.0, 145.0)
-			var gy: float = maxf(-28.0, track.ev_pos.y + _terrain_height_ev(track, -1.0, dist))
-			lm.position = Vector3(track.ev_pos.x - rx * dist, gy - 3.0, track.ev_pos.z - rz * dist)
-			lm.rotation = Vector3(0.0, -track.ev_yaw, 0.0)
+			var gy: float = _sample_landmark_plinth_y(track, u_cur, dist, 42.0)
+			lm.position = Vector3(base_pos_lm.x - rx * dist, gy, base_pos_lm.z - rz * dist)
+			lm.rotation = Vector3(0.0, -base_yaw_lm, 0.0)
 	if _asia_malaysia_landmark != null:
 		_asia_malaysia_landmark.visible = show_asia_my
 		if show_asia_my:
 			var my_prog: float = (lp - 0.56) / 0.44
 			var my_u: float = clampf(1150.0 - my_prog * 1600.0, -450.0, 1180.0)
 			track.eval_frame(my_u)
+			var m_pos_lm: Vector3 = track.ev_pos
+			var m_yaw_lm: float = track.ev_yaw
 			var mtang: Vector3 = track.ev_tan
 			var mhlen: float = maxf(0.001, Vector2(mtang.x, mtang.z).length())
 			var mrx: float = -mtang.z / mhlen
 			var mrz: float = mtang.x / mhlen
 			var mdist: float = 195.0
-			var mgy: float = maxf(-28.0, track.ev_pos.y + _terrain_height_ev(track, -1.0, mdist))
-			_asia_malaysia_landmark.position = Vector3(track.ev_pos.x - mrx * mdist, mgy - 3.0, track.ev_pos.z - mrz * mdist)
-			_asia_malaysia_landmark.rotation = Vector3(0.0, -track.ev_yaw, 0.0)
+			var mgy: float = _sample_landmark_plinth_y(track, my_u, mdist, 110.0)
+			_asia_malaysia_landmark.position = Vector3(m_pos_lm.x - mrx * mdist, mgy, m_pos_lm.z - mrz * mdist)
+			_asia_malaysia_landmark.rotation = Vector3(0.0, -m_yaw_lm, 0.0)
 
-	_update_wide_cities(track, bid, lp)
+	_update_wide_cities(track, bid, lp, fog_color, fog_density)
 
 	# Window-visible exterior turbulence VFX (strictly outside CAR_HALF_W + 0.95)
 	var turb: float = gs.turb_intensity if gs.started else 0.0

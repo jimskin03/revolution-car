@@ -4,9 +4,24 @@ extends RefCounted
 # Modular CC0-1.0 + bespoke hero interior designer for all 10 two-deck carriages
 # of The Last Meridian. Prioritizes the Locomotive panoramic front glass windshield
 # and live Bridge Dashboard HUD, while keeping central aisles (z in [-0.95, 0.95]),
-# gangway doors (x < 1.5, x > 16.5), and ladder bays completely unobstructed.
+# gangway doors (x < 1.55, x > 16.45), and ladder bays completely unobstructed.
+# Delegates aft carriage furnishings (cars 0-4) to res://scripts/carriage_props_aft.gd
+# and forward carriage furnishings (cars 5-9, incl. loco interior) to
+# res://scripts/carriage_props_fwd.gd dynamically without hardcoded class_name deps.
+
+const AFT_PROPS_PATH: String = "res://scripts/carriage_props_aft.gd"
+const FWD_PROPS_PATH: String = "res://scripts/carriage_props_fwd.gd"
+const BESPOKE_PATH_FMT: String = "res://models/interiors/bespoke/%s.glb"
 
 var _scene_cache: Dictionary = {}
+var _bespoke_cache: Dictionary = {}
+var _shadow_tex: ImageTexture
+var _shadow_mat: StandardMaterial3D
+var _mats: Dictionary = {}
+
+var _aft_mod: RefCounted = null
+var _fwd_mod: RefCounted = null
+
 var _mat_steel_dark: StandardMaterial3D
 var _mat_steel_mid: StandardMaterial3D
 var _mat_brass: StandardMaterial3D
@@ -18,6 +33,7 @@ var _mat_clinical_runner: StandardMaterial3D
 var _mat_velvet: StandardMaterial3D
 var _wood_tex: Dictionary = {}
 var _grate_tex: Dictionary = {}
+var _steel_tex: Dictionary = {}
 var _mat_glass_clear: StandardMaterial3D
 var _mat_cyan_glow: StandardMaterial3D
 var _mat_green_glow: StandardMaterial3D
@@ -49,59 +65,134 @@ func _init(steel_dark: StandardMaterial3D, brass: StandardMaterial3D, interior_g
 
 	_wood_tex = MeridianProceduralTextures.get_wood_planks_textures()
 	_grate_tex = MeridianProceduralTextures.get_deck_grate_textures()
-	var steel_tex: Dictionary = {}
 	if ResourceLoader.exists("res://textures/pbr/steel_albedo.jpg") and ResourceLoader.exists("res://textures/pbr/steel_normal.jpg") and ResourceLoader.exists("res://textures/pbr/steel_rough.jpg"):
-		steel_tex = {
+		_steel_tex = {
 			"albedo": load("res://textures/pbr/steel_albedo.jpg"),
 			"normal": load("res://textures/pbr/steel_normal.jpg"),
 			"rough": load("res://textures/pbr/steel_rough.jpg"),
 		}
 	else:
-		steel_tex = MeridianProceduralTextures.get_brushed_steel_textures()
+		_steel_tex = MeridianProceduralTextures.get_brushed_steel_textures()
 
-	_mat_steel_mid = _mk_mat(Color(0.60, 0.67, 0.76), 0.35, 0.50)
-	_mat_steel_mid.albedo_texture = steel_tex["albedo"]
-	_mat_steel_mid.roughness_texture = steel_tex["rough"]
+	_mat_steel_mid = _mk_mat(Color(0.46, 0.52, 0.60), 0.36, 0.52)
+	_mat_steel_mid.albedo_texture = _steel_tex["albedo"]
+	_mat_steel_mid.roughness_texture = _steel_tex["rough"]
+	if _steel_tex.has("normal") and _steel_tex["normal"] != null:
+		_mat_steel_mid.normal_enabled = true
+		_mat_steel_mid.normal_texture = _steel_tex["normal"]
+		_mat_steel_mid.normal_scale = 0.42
 	_mat_steel_mid.uv1_triplanar = true
 	_mat_steel_mid.uv1_scale = Vector3(0.65, 0.65, 0.65)
 	_mat_steel_mid.uv1_triplanar_sharpness = 4.0
 
-	_mat_copper = _mk_mat(Color8(178, 98, 52), 0.84, 0.34)
-	_mat_wood_dark = _mk_mat(Color(0.68, 0.52, 0.40), 0.06, 0.60)
+	_mat_copper = _mk_mat(Color8(168, 92, 48), 0.84, 0.34)
+
+	_mat_wood_dark = _mk_mat(Color(0.46, 0.34, 0.25), 0.06, 0.62)
 	_mat_wood_dark.albedo_texture = _wood_tex["albedo"]
 	_mat_wood_dark.roughness_texture = _wood_tex["rough"]
+	if _wood_tex.has("normal") and _wood_tex["normal"] != null:
+		_mat_wood_dark.normal_enabled = true
+		_mat_wood_dark.normal_texture = _wood_tex["normal"]
+		_mat_wood_dark.normal_scale = 0.42
 	_mat_wood_dark.uv1_triplanar = true
 	_mat_wood_dark.uv1_scale = Vector3(0.65, 0.65, 0.65)
 	_mat_wood_dark.uv1_triplanar_sharpness = 4.0
 
-	_mat_wood_floor = _mk_mat(Color(0.88, 0.74, 0.58), 0.05, 0.52)
+	_mat_wood_floor = _mk_mat(Color(0.58, 0.46, 0.36), 0.05, 0.54)
 	_mat_wood_floor.albedo_texture = _wood_tex["albedo"]
 	_mat_wood_floor.roughness_texture = _wood_tex["rough"]
+	if _wood_tex.has("normal") and _wood_tex["normal"] != null:
+		_mat_wood_floor.normal_enabled = true
+		_mat_wood_floor.normal_texture = _wood_tex["normal"]
+		_mat_wood_floor.normal_scale = 0.42
 	_mat_wood_floor.uv1_triplanar = true
 	_mat_wood_floor.uv1_scale = Vector3(0.65, 0.65, 0.65)
 	_mat_wood_floor.uv1_triplanar_sharpness = 4.0
 
-	_mat_deck_grate = _mk_mat(Color(0.82, 0.88, 0.96), 0.34, 0.50)
+	_mat_deck_grate = _mk_mat(Color(0.56, 0.62, 0.70), 0.34, 0.52)
 	_mat_deck_grate.albedo_texture = _grate_tex["albedo"]
 	_mat_deck_grate.roughness_texture = _grate_tex["rough"]
+	if _grate_tex.has("normal") and _grate_tex["normal"] != null:
+		_mat_deck_grate.normal_enabled = true
+		_mat_deck_grate.normal_texture = _grate_tex["normal"]
+		_mat_deck_grate.normal_scale = 0.42
 	_mat_deck_grate.uv1_triplanar = true
 	_mat_deck_grate.uv1_scale = Vector3(0.65, 0.65, 0.65)
 	_mat_deck_grate.uv1_triplanar_sharpness = 4.0
 
-	_mat_clinical_runner = _mk_mat(Color8(46, 62, 66), 0.22, 0.52)
+	_mat_clinical_runner = _mk_mat(Color8(46, 62, 66), 0.22, 0.54)
 	_mat_clinical_runner.roughness_texture = _grate_tex["rough"]
+	if _grate_tex.has("normal") and _grate_tex["normal"] != null:
+		_mat_clinical_runner.normal_enabled = true
+		_mat_clinical_runner.normal_texture = _grate_tex["normal"]
+		_mat_clinical_runner.normal_scale = 0.42
 	_mat_clinical_runner.uv1_triplanar = true
 	_mat_clinical_runner.uv1_scale = Vector3(0.65, 0.65, 0.65)
 	_mat_clinical_runner.uv1_triplanar_sharpness = 4.0
 
-	_mat_velvet = _mk_mat(Color8(102, 26, 32), 0.04, 0.86)
+	_mat_velvet = _mk_mat(Color8(98, 24, 30), 0.04, 0.86)
 
 	_mat_cyan_glow = _mk_emissive(Color8(82, 210, 240), 1.05)
 	_mat_green_glow = _mk_emissive(Color8(92, 224, 146), 1.0)
 	_mat_amber_glow = _mk_emissive(Color8(255, 192, 92), 1.10)
-	_mat_orange_glow = _mk_emissive(Color8(255, 108, 36), 1.45)
-	_mat_grow_light = _mk_emissive(Color8(192, 244, 184), 1.05)
+	_mat_orange_glow = _mk_emissive(Color8(255, 108, 36), 1.40)
+	_mat_grow_light = _mk_emissive(Color8(186, 238, 178), 1.0)
 	_mat_red_glow = _mk_emissive(Color8(230, 74, 56), 1.15)
+
+	_mats = {
+		"steel_dark": _mat_steel_dark,
+		"steel_mid": _mat_steel_mid,
+		"brass": _mat_brass,
+		"copper": _mat_copper,
+		"wood_dark": _mat_wood_dark,
+		"wood_floor": _mat_wood_floor,
+		"deck_grate": _mat_deck_grate,
+		"clinical_runner": _mat_clinical_runner,
+		"velvet": _mat_velvet,
+		"glass_clear": _mat_glass_clear,
+		"cyan_glow": _mat_cyan_glow,
+		"green_glow": _mat_green_glow,
+		"amber_glow": _mat_amber_glow,
+		"orange_glow": _mat_orange_glow,
+		"grow_light": _mat_grow_light,
+		"red_glow": _mat_red_glow,
+	}
+
+	_init_contact_shadow_mat()
+	_ensure_prop_modules()
+
+
+func _init_contact_shadow_mat() -> void:
+	var sz: int = 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = float(sz) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx: float = (float(x) + 0.5 - half) / half
+			var dy: float = (float(y) + 0.5 - half) / half
+			var d: float = sqrt(dx * dx + dy * dy)
+			var a: float = 0.0
+			if d < 1.0:
+				a = pow(1.0 - d, 1.85) * 0.40
+			img.set_pixel(x, y, Color(0.02, 0.03, 0.05, a))
+	_shadow_tex = ImageTexture.create_from_image(img)
+	_shadow_mat = StandardMaterial3D.new()
+	_shadow_mat.albedo_texture = _shadow_tex
+	_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shadow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_shadow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+
+func _ensure_prop_modules() -> void:
+	if _aft_mod == null and ResourceLoader.exists(AFT_PROPS_PATH):
+		var aft_s: Script = load(AFT_PROPS_PATH) as Script
+		if aft_s != null and aft_s.can_instantiate():
+			_aft_mod = aft_s.new()
+	if _fwd_mod == null and ResourceLoader.exists(FWD_PROPS_PATH):
+		var fwd_s: Script = load(FWD_PROPS_PATH) as Script
+		if fwd_s != null and fwd_s.can_instantiate():
+			_fwd_mod = fwd_s.new()
 
 
 func _mk_mat(col: Color, metal: float, rough: float) -> StandardMaterial3D:
@@ -122,6 +213,161 @@ func _mk_emissive(col: Color, energy: float) -> StandardMaterial3D:
 	return m
 
 
+# ==============================================================================
+# PUBLIC SHARED BUILDER API (used by carriage_props_aft.gd & carriage_props_fwd.gd)
+# ==============================================================================
+func get_mat(mat_name: String) -> Material:
+	if _mats.has(mat_name):
+		return _mats[mat_name]
+	return _mat_steel_mid
+
+
+func add_contact_shadow(parent: Node3D, pos: Vector3, rx: float, rz: float) -> MeshInstance3D:
+	if _shadow_mat == null:
+		_init_contact_shadow_mat()
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(maxf(rx * 2.0, 0.24), maxf(rz * 2.0, 0.24))
+	mi.mesh = qm
+	mi.material_override = _shadow_mat
+	mi.position = Vector3(pos.x, pos.y + 0.016, pos.z)
+	mi.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.name = "ContactShadow"
+	parent.add_child(mi)
+	return mi
+
+
+func place_cc0(parent: Node3D, prop_id: String, pos: Vector3, target_h: float, rot_y: float = 0.0, tint: Color = Color.WHITE, strength: float = 0.0) -> Node3D:
+	var ps: PackedScene = _load_cc0(prop_id)
+	if ps == null:
+		return null
+	var inst: Node = ps.instantiate()
+	var n: Node3D = inst as Node3D if inst is Node3D else Node3D.new()
+	if not (inst is Node3D):
+		n.add_child(inst)
+	var holder := Node3D.new()
+	holder.name = prop_id
+	var bb: AABB = _local_aabb(n)
+	var s: float = target_h / maxf(bb.size.y, 0.04)
+	var ctr: Vector3 = bb.get_center()
+	n.scale = Vector3.ONE * s
+	n.position = Vector3(-ctr.x * s, -bb.position.y * s, -ctr.z * s)
+	_tint_meshes(n, tint, strength)
+	holder.position = pos
+	holder.rotation.y = rot_y
+	holder.add_child(n)
+	parent.add_child(holder)
+	if _is_deck_floor(pos.y) and target_h >= 0.30 and prop_id != "int_rug_rect":
+		var sx: float = clampf(bb.size.x * s * 0.58, 0.20, 1.85)
+		var sz: float = clampf(bb.size.z * s * 0.58, 0.20, 1.85)
+		var sh: MeshInstance3D = add_contact_shadow(holder, Vector3.ZERO, sx, sz)
+		sh.position = Vector3(0.0, 0.016, 0.0)
+	return holder
+
+
+func place_bespoke(parent: Node3D, prop_id: String, pos: Vector3, target_h: float, rot_y: float = 0.0) -> Node3D:
+	var ps: PackedScene = _load_bespoke(prop_id)
+	var holder := Node3D.new()
+	holder.name = prop_id
+	holder.position = pos
+	holder.rotation.y = rot_y
+	if ps != null:
+		var inst: Node = ps.instantiate()
+		var n: Node3D = inst as Node3D if inst is Node3D else Node3D.new()
+		if not (inst is Node3D):
+			n.add_child(inst)
+		var bb: AABB = _local_aabb(n)
+		var s: float = target_h / maxf(bb.size.y, 0.04)
+		var ctr: Vector3 = bb.get_center()
+		n.scale = Vector3.ONE * s
+		n.position = Vector3(-ctr.x * s, -bb.position.y * s, -ctr.z * s)
+		_prepare_bespoke_meshes(n)
+		holder.add_child(n)
+		parent.add_child(holder)
+		if _is_deck_floor(pos.y) and target_h >= 0.28:
+			var sx: float = clampf(bb.size.x * s * 0.62, 0.24, 1.65)
+			var sz: float = clampf(bb.size.z * s * 0.62, 0.24, 1.65)
+			var sh: MeshInstance3D = add_contact_shadow(holder, Vector3.ZERO, sx, sz)
+			sh.position = Vector3(0.0, 0.016, 0.0)
+	else:
+		_build_bespoke_placeholder(holder, prop_id, target_h)
+		parent.add_child(holder)
+		if _is_deck_floor(pos.y) and target_h >= 0.28:
+			var r_p: float = clampf(target_h * 0.34, 0.24, 0.72)
+			var sh2: MeshInstance3D = add_contact_shadow(holder, Vector3.ZERO, r_p, r_p)
+			sh2.position = Vector3(0.0, 0.016, 0.0)
+	return holder
+
+
+func add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func add_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO, segs: int = 12) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = h
+	cm.radial_segments = segs
+	mi.mesh = cm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func add_label3d(parent: Node3D, txt: String, pos: Vector3, fsize: int, col: Color, width: float = 0.0) -> Label3D:
+	var l := Label3D.new()
+	l.text = txt
+	l.font_size = fsize
+	l.pixel_size = 0.0022
+	l.modulate = col
+	l.outline_size = 0
+	l.position = pos
+	l.rotation = Vector3(0.0, -PI * 0.5, 0.0) # strictly straight, faces -X toward driver
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.shaded = false
+	l.no_depth_test = false
+	l.double_sided = true
+	if width > 0.0:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.width = width
+	parent.add_child(l)
+	return l
+
+
+func is_ladder_clear(x: float, z: float, car_idx: int) -> bool:
+	if z >= -1.65:
+		return true
+	return absf(x - GameData.ladder_local_x(car_idx)) > 1.35
+
+
+func trigger_prop_fx(prop_id: String, gs) -> void:
+	_ensure_prop_modules()
+	if _aft_mod != null and _aft_mod.has_method("trigger_prop_fx"):
+		_aft_mod.trigger_prop_fx(prop_id, gs)
+	if _fwd_mod != null and _fwd_mod.has_method("trigger_prop_fx"):
+		_fwd_mod.trigger_prop_fx(prop_id, gs)
+
+
+func _is_deck_floor(y: float) -> bool:
+	return absf(y - GameData.LOWER_Y) < 0.08 or absf(y - GameData.UPPER_Y) < 0.08
+
+
 func _load_cc0(prop_id: String) -> PackedScene:
 	if _scene_cache.has(prop_id):
 		return _scene_cache[prop_id]
@@ -130,6 +376,17 @@ func _load_cc0(prop_id: String) -> PackedScene:
 		return null
 	var ps: PackedScene = load(path) as PackedScene
 	_scene_cache[prop_id] = ps
+	return ps
+
+
+func _load_bespoke(prop_id: String) -> PackedScene:
+	if _bespoke_cache.has(prop_id):
+		return _bespoke_cache[prop_id]
+	var path: String = BESPOKE_PATH_FMT % prop_id
+	if not ResourceLoader.exists(path):
+		return null
+	var ps: PackedScene = load(path) as PackedScene
+	_bespoke_cache[prop_id] = ps
 	return ps
 
 
@@ -152,6 +409,29 @@ func _local_aabb(node: Node3D) -> AABB:
 	return acc if has_b else AABB(Vector3(-0.2, 0.0, -0.2), Vector3(0.4, 0.5, 0.4))
 
 
+func _prepare_bespoke_meshes(root: Node) -> void:
+	if root is MeshInstance3D:
+		var mi := root as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for ch in root.get_children():
+		_prepare_bespoke_meshes(ch)
+
+
+func _build_bespoke_placeholder(holder: Node3D, prop_id: String, target_h: float) -> void:
+	var h: float = maxf(target_h, 0.25)
+	var base_w: float = clampf(h * 0.48, 0.26, 0.90)
+	var accent: Material = _mat_amber_glow
+	if "water" in prop_id or "manifold" in prop_id or "holo" in prop_id:
+		accent = _mat_cyan_glow
+	elif "seed" in prop_id or "pharmacy" in prop_id or "vitals" in prop_id:
+		accent = _mat_green_glow
+	elif "brazier" in prop_id or "crucible" in prop_id or "cauldron" in prop_id:
+		accent = _mat_orange_glow
+	add_box(holder, Vector3(base_w, h * 0.14, base_w), Vector3(0.0, h * 0.07, 0.0), _mat_steel_dark)
+	add_cyl(holder, base_w * 0.32, base_w * 0.38, h * 0.72, Vector3(0.0, h * 0.50, 0.0), _mat_brass, Vector3.ZERO, 10)
+	add_cyl(holder, base_w * 0.26, base_w * 0.26, h * 0.14, Vector3(0.0, h * 0.93, 0.0), accent, Vector3.ZERO, 10)
+
+
 func _tint_meshes(root: Node, tint: Color, strength: float) -> void:
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
@@ -163,11 +443,17 @@ func _tint_meshes(root: Node, tint: Color, strength: float) -> void:
 					var nm := (orig as BaseMaterial3D).duplicate() as BaseMaterial3D
 					if strength > 0.0:
 						nm.albedo_color = nm.albedo_color.lerp(tint, strength)
-					if nm.albedo_color.get_luminance() > 0.62:
-						nm.albedo_color = Color(nm.albedo_color.r * 0.78, nm.albedo_color.g * 0.78, nm.albedo_color.b * 0.78, nm.albedo_color.a)
+					var lum: float = nm.albedo_color.get_luminance()
+					if lum > 0.56:
+						var scale_k: float = 0.56 / lum
+						nm.albedo_color = Color(nm.albedo_color.r * scale_k, nm.albedo_color.g * scale_k, nm.albedo_color.b * scale_k, nm.albedo_color.a)
 					nm.roughness = clampf(nm.roughness, 0.52, 0.88)
 					if nm.albedo_texture == null and nm.metallic < 0.35 and _wood_tex.has("rough"):
 						nm.roughness_texture = _wood_tex["rough"]
+						if _wood_tex.has("normal") and _wood_tex["normal"] != null:
+							nm.normal_enabled = true
+							nm.normal_texture = _wood_tex["normal"]
+							nm.normal_scale = 0.42
 						nm.uv1_triplanar = true
 						nm.uv1_scale = Vector3(1.2, 1.2, 1.2)
 						nm.uv1_triplanar_sharpness = 4.0
@@ -176,82 +462,25 @@ func _tint_meshes(root: Node, tint: Color, strength: float) -> void:
 		_tint_meshes(ch, tint, strength)
 
 
+# Backward-compatible private wrappers
 func _prop(parent: Node3D, prop_id: String, pos: Vector3, target_h: float, rot_y: float = 0.0, tint: Color = Color.WHITE, strength: float = 0.0) -> Node3D:
-	var ps: PackedScene = _load_cc0(prop_id)
-	if ps == null:
-		return null
-	var inst: Node = ps.instantiate()
-	var n: Node3D = inst as Node3D if inst is Node3D else Node3D.new()
-	if not (inst is Node3D):
-		n.add_child(inst)
-	var holder := Node3D.new()
-	var bb: AABB = _local_aabb(n)
-	var s: float = target_h / maxf(bb.size.y, 0.04)
-	var ctr: Vector3 = bb.get_center()
-	n.scale = Vector3.ONE * s
-	n.position = Vector3(-ctr.x * s, -bb.position.y * s, -ctr.z * s)
-	_tint_meshes(n, tint, strength)
-	holder.position = pos
-	holder.rotation.y = rot_y
-	holder.add_child(n)
-	parent.add_child(holder)
-	return holder
+	return place_cc0(parent, prop_id, pos, target_h, rot_y, tint, strength)
 
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
-	mi.material_override = mat
-	mi.position = pos
-	mi.rotation = rot
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
-	return mi
+	return add_box(parent, size, pos, mat, rot)
 
 
 func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO, segs: int = 12) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = r_top
-	cm.bottom_radius = r_bot
-	cm.height = h
-	cm.radial_segments = segs
-	mi.mesh = cm
-	mi.material_override = mat
-	mi.position = pos
-	mi.rotation = rot
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
-	return mi
+	return add_cyl(parent, r_top, r_bot, h, pos, mat, rot, segs)
 
 
 func _mk_lbl3d(parent: Node3D, txt: String, pos: Vector3, fsize: int, col: Color, width: float = 0.0) -> Label3D:
-	var l := Label3D.new()
-	l.text = txt
-	l.font_size = fsize
-	l.pixel_size = 0.0022
-	l.modulate = col
-	l.outline_size = 0
-	l.position = pos
-	l.rotation = Vector3(0.0, -PI * 0.5, 0.0) # strictly straight, faces -X toward driver
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.shaded = false
-	l.no_depth_test = false
-	l.double_sided = true
-	if width > 0.0:
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.width = width
-	parent.add_child(l)
-	return l
+	return add_label3d(parent, txt, pos, fsize, col, width)
 
 
 func _ladder_clear(x: float, z: float, car_idx: int) -> bool:
-	if z >= -1.65:
-		return true
-	return absf(x - GameData.ladder_local_x(car_idx)) > 1.35
+	return is_ladder_clear(x, z, car_idx)
 
 
 func _extrude_profile(parent: Node3D, pts: Array[Vector2], depth: float, mat: Material) -> MeshInstance3D:
@@ -260,7 +489,6 @@ func _extrude_profile(parent: Node3D, pts: Array[Vector2], depth: float, mat: Ma
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var hz: float = depth * 0.5
-	# Front (+Z) & Back (-Z) faces
 	for i in range(0, tri_idx.size(), 3):
 		var a: Vector2 = poly[tri_idx[i]]
 		var b: Vector2 = poly[tri_idx[i + 1]]
@@ -273,7 +501,6 @@ func _extrude_profile(parent: Node3D, pts: Array[Vector2], depth: float, mat: Ma
 		st.add_vertex(Vector3(c.x, c.y, -hz))
 		st.add_vertex(Vector3(b.x, b.y, -hz))
 		st.add_vertex(Vector3(a.x, a.y, -hz))
-	# Side bevel walls
 	for i in range(poly.size()):
 		var p0: Vector2 = poly[i]
 		var p1: Vector2 = poly[(i + 1) % poly.size()]
@@ -320,6 +547,7 @@ func _beam_between(parent: Node3D, p0: Vector3, p1: Vector3, thickness: float, m
 # LOCOMOTIVE PRIORITY REDESIGN (v3 Obsidian Prow + Glass Windshield + Live HUD)
 # ==============================================================================
 func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win_meshes: Array[MeshInstance3D]) -> void:
+	_ensure_prop_modules()
 	var uy: float = GameData.UPPER_Y
 	var ly: float = GameData.LOWER_Y
 	var ry: float = GameData.ROOF_Y
@@ -417,7 +645,6 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 	_box(ext_seal, Vector3(0.32, 4.45, hw * 1.92), Vector3(16.65, 2.70, 0.0), _mat_steel_dark)
 
 	# 5. Upper Deck Panoramic Command Bridge & Functional Live Dashboard HUD
-	# Curved dark-steel & brass helm desk (top y = 4.86 — strictly below windshield sill 4.98!)
 	_box(interior, Vector3(1.25, 0.80, 5.45), Vector3(16.85, uy + 0.40, 0.0), _mat_steel_dark)
 	_box(interior, Vector3(1.32, 0.06, 5.52), Vector3(16.85, uy + 0.80, 0.0), _mat_brass)
 	_box(interior, Vector3(1.05, 0.74, 1.35), Vector3(16.15, uy + 0.37, -2.55), _mat_steel_mid, Vector3(0.0, 0.42, 0.0))
@@ -474,17 +701,6 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 	_hud_wx_lbl = _mk_lbl3d(hud_root, "SNOWFALL -40°C · 40 KM/H", Vector3(-0.03, -0.37, -0.88), 24, Color("#9fd8f0"))
 	_hud_core_lbl = _mk_lbl3d(hud_root, "CORE 62% · GRID 14/16", Vector3(-0.03, -0.37, 0.94), 24, Color("#ffbe78"))
 
-	# Spacious v3 Upper Bridge furnishings
-	_prop(interior, "int_chair_captain", Vector3(14.5, uy, -0.78), 1.24, PI * 0.5)
-	_prop(interior, "int_desk_console", Vector3(12.2, uy, 2.55), 1.18, -PI * 0.5)
-	_prop(interior, "int_desk_console", Vector3(12.2, uy, -2.55), 1.18, PI * 0.5)
-	_prop(interior, "int_desk_screen", Vector3(14.6, uy, 2.52), 1.32, -PI * 0.72)
-	_prop(interior, "int_comms_rig", Vector3(4.2, uy, 2.62), 1.85, -PI * 0.5)
-	_box(interior, Vector3(3.0, 0.92, 1.24), Vector3(8.8, uy + 0.46, -2.42), _mat_steel_dark)
-	_box(interior, Vector3(2.8, 0.05, 1.06), Vector3(8.8, uy + 0.94, -2.42), _mat_cyan_glow)
-	_prop(interior, "int_chair_desk", Vector3(8.8, uy, 2.55), 1.06, -PI * 0.5)
-	_prop(interior, "int_potted_plant", Vector3(2.2, uy, 2.75), 1.35, 0.0)
-
 	# 6. Lower Deck — Eternal Engine Reactor Cathedral (scaled to 3.60m ceiling!)
 	_reactor_core_mat = StandardMaterial3D.new()
 	_reactor_core_mat.albedo_color = Color(1.0, 0.78, 0.36)
@@ -521,7 +737,25 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 			_cyl(interior, 0.23, 0.23, 0.16, Vector3(cx, ly + 0.85, cz), _mat_brass)
 			_cyl(interior, 0.23, 0.23, 0.16, Vector3(cx, ly + 1.95, cz), _mat_brass)
 
-	# Flank machinery: generators, breaker cabinets, coolant tanks & repair bench
+	# Delegate Bridge & Reactor furnishings + bespoke props to carriage_props_fwd.gd
+	_build_loco_furnishings(interior, ly, uy)
+
+
+func _build_loco_furnishings(interior: Node3D, ly: float, uy: float) -> void:
+	_ensure_prop_modules()
+	if _fwd_mod != null and _fwd_mod.has_method("build_car"):
+		_fwd_mod.build_car("loco", 9, interior, ly, uy, self)
+		return
+	# Fallback furnishings if carriage_props_fwd.gd is not yet present
+	_prop(interior, "int_chair_captain", Vector3(14.5, uy, -0.78), 1.24, PI * 0.5)
+	_prop(interior, "int_desk_console", Vector3(12.2, uy, 2.55), 1.18, -PI * 0.5)
+	_prop(interior, "int_desk_console", Vector3(12.2, uy, -2.55), 1.18, PI * 0.5)
+	_prop(interior, "int_desk_screen", Vector3(14.6, uy, 2.52), 1.32, -PI * 0.72)
+	_prop(interior, "int_comms_rig", Vector3(4.2, uy, 2.62), 1.85, -PI * 0.5)
+	_box(interior, Vector3(3.0, 0.92, 1.24), Vector3(8.8, uy + 0.46, -2.42), _mat_steel_dark)
+	_box(interior, Vector3(2.8, 0.05, 1.06), Vector3(8.8, uy + 0.94, -2.42), _mat_cyan_glow)
+	_prop(interior, "int_chair_desk", Vector3(8.8, uy, 2.55), 1.06, -PI * 0.5)
+	_prop(interior, "int_potted_plant", Vector3(2.2, uy, 2.75), 1.35, 0.0)
 	_prop(interior, "int_generator", Vector3(13.6, ly, 2.58), 1.65, -PI * 0.5)
 	_prop(interior, "int_server_barrel", Vector3(13.6, ly, -2.58), 1.75, PI * 0.5)
 	_prop(interior, "int_tank_small", Vector3(12.0, ly, -2.63), 1.55, 0.0, Color("#4a7ea0"), 0.45)
@@ -529,7 +763,6 @@ func build_loco_interior(holder: Node3D, interior: Node3D, ext_seal: Node3D, win
 	_prop(interior, "int_workbench", Vector3(2.8, ly, 2.56), 1.05, -PI * 0.5)
 	_prop(interior, "int_crate_large", Vector3(2.2, ly, -2.56), 0.78, 0.3)
 	_prop(interior, "int_barrel", Vector3(3.4, ly, -2.62), 0.85, 0.0, Color("#3a6e88"), 0.5)
-	# Ram-air cryo-condenser glowing radiator fins along forward lower walls
 	for sz in [-3.28, 3.28]:
 		_box(interior, Vector3(3.6, 0.24, 0.10), Vector3(13.4, ly + 1.55, sz), _mat_cyan_glow)
 		_box(interior, Vector3(3.6, 0.24, 0.10), Vector3(13.4, ly + 0.95, sz), _mat_cyan_glow)
@@ -574,40 +807,45 @@ func _build_deck_architecture(cid: String, ci: int, g: Node3D, ly: float, uy: fl
 
 
 func build_carriage_interior(cid: String, car_idx: int, interior: Node3D) -> void:
+	_ensure_prop_modules()
 	var ly: float = GameData.LOWER_Y
 	var uy: float = GameData.UPPER_Y
 	_build_deck_architecture(cid, car_idx, interior, ly, uy, 17.65)
+	if cid in ["rear", "security", "residential", "engineering", "industrial"]:
+		if _aft_mod != null and _aft_mod.has_method("build_car"):
+			_aft_mod.build_car(cid, car_idx, interior, ly, uy, self)
+			return
+	elif cid in ["water", "agri", "medical", "exec"]:
+		if _fwd_mod != null and _fwd_mod.has_method("build_car"):
+			_fwd_mod.build_car(cid, car_idx, interior, ly, uy, self)
+			return
+	# Fallback built-in layouts if modular prop scripts are absent
 	match cid:
-		"rear": _build_rear(car_idx, interior, ly, uy)
-		"security": _build_security(car_idx, interior, ly, uy)
-		"residential": _build_residential(car_idx, interior, ly, uy)
-		"engineering": _build_engineering(car_idx, interior, ly, uy)
-		"industrial": _build_industrial(car_idx, interior, ly, uy)
-		"water": _build_water(car_idx, interior, ly, uy)
-		"agri": _build_agri(car_idx, interior, ly, uy)
-		"medical": _build_medical(car_idx, interior, ly, uy)
-		"exec": _build_exec(car_idx, interior, ly, uy)
+		"rear": _build_rear_fallback(car_idx, interior, ly, uy)
+		"security": _build_security_fallback(car_idx, interior, ly, uy)
+		"residential": _build_residential_fallback(car_idx, interior, ly, uy)
+		"engineering": _build_engineering_fallback(car_idx, interior, ly, uy)
+		"industrial": _build_industrial_fallback(car_idx, interior, ly, uy)
+		"water": _build_water_fallback(car_idx, interior, ly, uy)
+		"agri": _build_agri_fallback(car_idx, interior, ly, uy)
+		"medical": _build_medical_fallback(car_idx, interior, ly, uy)
+		"exec": _build_exec_fallback(car_idx, interior, ly, uy)
 
 
-func _build_rear(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Lower deck: crowded metal bunks, warming braziers, crates & barrels
+func _build_rear_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	for bx in [3.4, 7.2, 11.4, 14.8]:
 		_prop(g, "int_bed_bunk", Vector3(bx, ly, 2.44), 1.85, 0.0, Color("#5a524c"), 0.5)
 		if _ladder_clear(bx, -2.5, ci):
 			_prop(g, "int_bed_bunk", Vector3(bx, ly, -2.44), 1.85, PI, Color("#5a524c"), 0.5)
 	for bx in [5.3, 13.1]:
-		# Glowing oil-drum warming brazier
 		_cyl(g, 0.28, 0.28, 0.78, Vector3(bx, ly + 0.39, 2.10), _mat_steel_dark)
 		_cyl(g, 0.23, 0.23, 0.14, Vector3(bx, ly + 0.80, 2.10), _mat_orange_glow)
 	_prop(g, "int_crate_large", Vector3(9.3, ly, 2.58), 0.72, 0.22)
 	_prop(g, "int_barrel", Vector3(10.1, ly, 2.73), 0.82, 0.0)
 	_prop(g, "int_rug_rect", Vector3(9.0, ly + 0.045, 0.0), 0.04, 0.0, Color("#5c3a32"), 0.7)
-	# Painted green-valley community mural on lower-deck aft port bulkhead (keeps x=0.0 doorway clear!)
 	_box(g, Vector3(0.05, 1.55, 2.15), Vector3(0.15, ly + 1.62, 2.32), _mat_wood_dark)
 	_box(g, Vector3(0.06, 1.42, 2.05), Vector3(0.18, ly + 1.62, 2.32), _mk_mat(Color("#4f7d52"), 0.05, 0.85))
 	_box(g, Vector3(0.07, 0.44, 2.05), Vector3(0.18, ly + 2.10, 2.32), _mk_mat(Color("#6998aa"), 0.05, 0.85))
-
-	# Upper deck: more bunks, makeshift benches, chests & cardboard boxes
 	for bx in [3.2, 6.8, 10.6, 14.4]:
 		_prop(g, "int_bed_bunk", Vector3(bx, uy, 2.44), 1.85, 0.0, Color("#564c4a"), 0.5)
 	for bx in [4.5, 9.0, 12.6]:
@@ -618,12 +856,10 @@ func _build_rear(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_lamp_floor", Vector3(8.8, uy, 2.81), 1.45, 0.0)
 
 
-func _build_security(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Lower deck: barred detention cells on -Z, checkpoint consoles & lockers on +Z
+func _build_security_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	for bx in [4.2, 8.8, 13.4]:
 		if _ladder_clear(bx, -2.6, ci):
 			_prop(g, "int_bed_single", Vector3(bx, ly, -2.58), 0.68, PI * 0.5, Color("#606a72"), 0.55)
-			# Cell steel bars facing aisle
 			for bar_i in range(5):
 				var lx: float = bx - 1.1 + float(bar_i) * 0.55
 				_cyl(g, 0.03, 0.03, 2.55, Vector3(lx, ly + 1.28, -1.68), _mat_steel_mid, Vector3.ZERO, 6)
@@ -634,8 +870,6 @@ func _build_security(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_cabinet", Vector3(13.2, ly, 2.73), 1.18, PI, Color("#36424c"), 0.55)
 	_prop(g, "int_crate_large", Vector3(14.8, ly, 2.67), 0.78, 0.0, Color("#38444e"), 0.55)
 	_box(g, Vector3(1.6, 0.14, 0.08), Vector3(9.4, ly + 2.25, 3.32), _mat_cyan_glow)
-
-	# Upper deck: briefing desks, chairs, security consoles & comms
 	for bx in [4.8, 12.6]:
 		_prop(g, "int_table", Vector3(bx, uy, 2.34), 0.80, 0.0, Color("#3e4852"), 0.5)
 		_prop(g, "int_chair_desk", Vector3(bx - 0.7, uy, 1.63), 0.95, 0.25)
@@ -646,8 +880,7 @@ func _build_security(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_box(g, Vector3(1.4, 0.12, 0.08), Vector3(4.8, uy + 2.2, 3.32), _mat_amber_glow)
 
 
-func _build_residential(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Lower deck: communal soup kitchen, dining tables, stove & cozy sofas
+func _build_residential_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	for bx in [3.8, 8.2, 12.6]:
 		_prop(g, "int_table", Vector3(bx, ly, 2.39), 0.78, 0.0)
 		_prop(g, "int_chair", Vector3(bx - 0.55, ly, 1.68), 0.86, 0.0)
@@ -661,8 +894,6 @@ func _build_residential(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_sofa", Vector3(12.2, ly, -2.53), 0.88, 0.0)
 	_prop(g, "int_lamp_floor", Vector3(14.2, ly, -2.67), 1.55, 0.0)
 	_prop(g, "int_rug_rect", Vector3(8.5, ly + 0.045, 0.0), 0.04, 0.0, Color("#6e5642"), 0.5)
-
-	# Upper deck: family beds + Ana's schoolroom with chalkboard
 	for bx in [3.2, 6.2]:
 		_prop(g, "int_bed_bunk", Vector3(bx, uy, 2.44), 1.85, 0.0)
 	_prop(g, "int_cabinet", Vector3(4.7, uy, 2.73), 0.92, PI)
@@ -671,20 +902,17 @@ func _build_residential(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		_prop(g, "int_chair", Vector3(bx, uy, 1.63), 0.84, 0.0)
 	if _ladder_clear(11.4, -2.76, ci):
 		_prop(g, "int_bookcase_open", Vector3(11.4, uy, -2.74), 1.82, 0.0)
-	# Ana's green chalkboard ("THE WORLD")
 	_box(g, Vector3(2.8, 1.32, 0.08), Vector3(14.0, uy + 1.48, -3.32), _mk_mat(Color("#243e30"), 0.05, 0.9))
 	_mk_lbl3d(g, "THE WORLD", Vector3(14.0, uy + 1.48, -3.24), 32, Color("#d8f0dc")).rotation = Vector3.ZERO
 	_prop(g, "int_plant_small", Vector3(15.2, uy, 2.73), 0.62, 0.0)
 
 
-func _build_engineering(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Lower deck: Guild workshops + spinning brass bogie-actuator flywheel rig
+func _build_engineering_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_workbench", Vector3(3.6, ly, 2.63), 1.02, -PI * 0.5)
 	_prop(g, "int_anvil_bench", Vector3(6.4, ly, 2.63), 1.02, -PI * 0.5)
 	_prop(g, "int_machine", Vector3(12.2, ly, 2.58), 1.55, PI)
 	_prop(g, "int_barrel", Vector3(14.2, ly, 2.67), 0.88, 0.0)
 	_prop(g, "int_crate_large", Vector3(15.0, ly, -2.63), 0.82, 0.15)
-	# Bogie-actuator flywheel test rig on -Z
 	var fw_base_x: float = 9.0
 	if not _ladder_clear(fw_base_x, -2.6, ci):
 		fw_base_x = 12.2
@@ -702,11 +930,8 @@ func _build_engineering(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_eng_flywheel.add_child(fw_t)
 	_box(_eng_flywheel, Vector3(0.95, 0.10, 0.10), Vector3.ZERO, _mat_copper)
 	_box(_eng_flywheel, Vector3(0.10, 0.95, 0.10), Vector3.ZERO, _mat_copper)
-	# Overhead copper steam pipes
 	for py in [ly + 2.48, uy + 2.48]:
 		_cyl(g, 0.09, 0.09, 14.5, Vector3(9.0, py, -3.24), _mat_copper, Vector3(0.0, 0.0, PI * 0.5), 10)
-
-	# Upper deck: drafting consoles, shelving, spare-parts chests & comms
 	_prop(g, "int_desk_console", Vector3(4.6, uy, 2.67), 1.12, -PI * 0.5)
 	_prop(g, "int_desk_screen", Vector3(8.6, uy, 2.67), 1.25, -PI * 0.5)
 	_prop(g, "int_chair_desk", Vector3(8.6, uy, 1.63), 0.95, 0.0)
@@ -715,12 +940,10 @@ func _build_engineering(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_chest", Vector3(4.2, uy, -2.67), 0.62, 0.0)
 
 
-func _build_industrial(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Lower deck: glowing smelting furnace, conveyor sorting line, hoppers & salvage
+func _build_industrial_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_conveyor", Vector3(5.6, ly, 2.44), 0.85, 0.0)
 	_prop(g, "int_hopper", Vector3(10.6, ly, 2.53), 1.88, 0.0)
 	_prop(g, "int_machine_win", Vector3(13.8, ly, 2.58), 1.68, PI)
-	# Glowing smelting furnace
 	_box(g, Vector3(2.4, 2.15, 1.73), Vector3(9.2, ly + 1.08, -2.58), _mat_steel_dark)
 	_box(g, Vector3(1.5, 0.95, 0.08), Vector3(9.2, ly + 0.92, -1.68), _mat_orange_glow)
 	_cyl(g, 0.24, 0.34, 0.85, Vector3(9.2, ly + 2.38, -2.58), _mat_steel_mid)
@@ -728,8 +951,6 @@ func _build_industrial(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		if _ladder_clear(bx, -2.68, ci):
 			_prop(g, "int_barrel", Vector3(bx, ly, -2.67), 0.86, 0.0)
 	_prop(g, "int_crate_large", Vector3(14.8, ly, -2.67), 0.82, 0.28)
-
-	# Upper deck: Roxy's Independent market bazaar
 	for bx in [4.2, 8.8, 13.2]:
 		_prop(g, "int_table", Vector3(bx, uy, 2.39), 0.78, 0.0, Color("#6b4a3a"), 0.45)
 		_prop(g, "int_chest", Vector3(bx - 0.65, uy + 0.78, 2.39), 0.36, 0.2)
@@ -741,8 +962,7 @@ func _build_industrial(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		_prop(g, "int_lamp_floor", Vector3(13.0, uy, -2.73), 1.48, 0.0)
 
 
-func _build_water(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Lower deck: twin glowing cyan filtration cisterns + tanks & pipes
+func _build_water_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	for cx in [5.4, 12.6]:
 		var tank_mat := StandardMaterial3D.new()
 		tank_mat.albedo_color = Color(0.24, 0.68, 0.86, 0.45)
@@ -759,8 +979,6 @@ func _build_water(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		_prop(g, "int_barrel", Vector3(12.0, ly, -2.64), 0.90, 0.0, Color("#3a7a98"), 0.55)
 		_prop(g, "int_barrel", Vector3(13.1, ly, -2.64), 0.90, 0.0, Color("#3a7a98"), 0.55)
 	_cyl(g, 0.09, 0.09, 14.2, Vector3(9.0, ly + 2.48, 3.19), _mat_cyan_glow, Vector3(0.0, 0.0, PI * 0.5), 10)
-
-	# Upper deck: membrane filter banks & lab benches
 	for bx in [3.8, 7.6, 11.4, 14.4]:
 		_prop(g, "int_tank_small", Vector3(bx, uy, 2.61), 1.48, 0.0, Color("#4e8ea8"), 0.45)
 	_prop(g, "int_desk_screen", Vector3(9.0, uy, -2.67), 1.24, PI * 0.5)
@@ -769,8 +987,7 @@ func _build_water(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		_prop(g, "int_counter", Vector3(12.8, uy, -2.73), 0.95, 0.0)
 
 
-func _build_agri(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Both decks: multi-tier glowing hydroponic planter racks + Lucia's tomato planter
+func _build_agri_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	for fl_y in [ly, uy]:
 		for bx in [3.8, 7.8, 12.2, 15.0]:
 			for side in [-1.0, 1.0]:
@@ -788,14 +1005,12 @@ func _build_agri(ci: int, g: Node3D, ly: float, uy: float) -> void:
 				_prop(g, crop_id, Vector3(bx - 0.58, fl_y + 0.61, rz), 0.56, 0.0)
 				_prop(g, crop_id, Vector3(bx + 0.58, fl_y + 0.61, rz), 0.56, PI)
 				_prop(g, "int_crop_leafs", Vector3(bx, fl_y + 1.44, rz), 0.52, 0.5)
-	# Lucia's secret spotlighted tomato plant
 	_prop(g, "int_potted_plant", Vector3(9.8, ly, 2.58), 0.95, 0.0)
 	_prop(g, "int_tomato", Vector3(9.8, ly + 0.68, 2.44), 0.24, 0.0)
 	_prop(g, "int_crate_large", Vector3(5.8, ly, 2.64), 0.68, 0.12)
 
 
-func _build_medical(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Lower deck: clinical hospital ward with aligned beds & glowing green ECG monitors
+func _build_medical_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	for bx in [3.6, 6.8, 10.4, 13.8]:
 		_prop(g, "int_bed_single", Vector3(bx, ly, 2.28), 0.72, PI, Color("#dce8e2"), 0.55)
 		_prop(g, "int_cabinet", Vector3(bx + 0.85, ly, 2.70), 0.76, PI, Color("#dce8e2"), 0.55)
@@ -806,8 +1021,6 @@ func _build_medical(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_desk", Vector3(9.0, ly, -2.58), 0.78, 0.0, Color("#d4e0dc"), 0.45)
 	_prop(g, "int_computer_screen", Vector3(9.0, ly + 0.78, -2.58), 0.42, 0.0)
 	_prop(g, "int_chair_desk", Vector3(9.0, ly, -1.68), 0.92, PI)
-
-	# Upper deck: pharmacy apothecary shelves, compounding counters & nurse station
 	for bx in [3.8, 7.2, 11.2, 14.4]:
 		_prop(g, "int_counter", Vector3(bx, uy, 2.58), 0.94, PI, Color("#d4e2dc"), 0.55)
 		_prop(g, "int_bookcase_open", Vector3(bx, uy + 0.96, 2.78), 1.32, PI, Color("#d4e2dc"), 0.55)
@@ -818,8 +1031,7 @@ func _build_medical(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_plant_small", Vector3(15.2, uy, -2.73), 0.68, 0.0)
 
 
-func _build_exec(ci: int, g: Node3D, ly: float, uy: float) -> void:
-	# Lower deck: Art-Deco salon, mahogany dining tables, brass bar & Tomas's archive
+func _build_exec_fallback(ci: int, g: Node3D, ly: float, uy: float) -> void:
 	_prop(g, "int_rug_rect", Vector3(9.0, ly + 0.045, 0.0), 0.04, 0.0, Color("#6e1f28"), 0.78)
 	_prop(g, "int_sofa", Vector3(4.2, ly, 2.44), 0.88, PI, Color("#6e2228"), 0.62)
 	_prop(g, "int_lounge_chair", Vector3(6.2, ly, 2.30), 0.84, -PI * 0.75, Color("#6e2228"), 0.62)
@@ -835,12 +1047,9 @@ func _build_exec(ci: int, g: Node3D, ly: float, uy: float) -> void:
 		_prop(g, "int_bookcase_open", Vector3(13.2, ly, -2.74), 1.98, 0.0, Color("#4c301c"), 0.45)
 	_prop(g, "int_lamp_floor", Vector3(2.8, ly, 2.78), 1.62, 0.0)
 	_prop(g, "int_lamp_floor", Vector3(15.2, ly, 2.78), 1.62, 0.0)
-
-	# Upper deck: Grand Council Chamber — polished long table with 7 empty high-back chairs
 	_box(g, Vector3(6.4, 0.14, 1.96), Vector3(9.0, uy + 0.78, 2.24), _mat_wood_dark)
 	for lx in [6.3, 11.7]:
 		_box(g, Vector3(0.24, 0.74, 1.31), Vector3(lx, uy + 0.37, 2.24), _mat_brass)
-	# 7 empty council chairs (3 along back, 2 each end)
 	for idx_c in range(5):
 		_prop(g, "int_chair_modern", Vector3(6.6 + float(idx_c) * 1.2, uy, 1.31), 1.06, 0.0, Color("#521e24"), 0.55)
 	_prop(g, "int_chair_captain", Vector3(5.35, uy, 2.24), 1.18, PI * 0.5, Color("#521e24"), 0.45)
@@ -853,7 +1062,7 @@ func _build_exec(ci: int, g: Node3D, ly: float, uy: float) -> void:
 
 
 # ==============================================================================
-# PER-FRAME LIVE UPDATES (Reactor, Bogie Flywheel, Throttle Lever, Bridge HUD)
+# PER-FRAME LIVE UPDATES (Reactor, Flywheel, Throttle Lever, Bridge HUD, Modular Props)
 # ==============================================================================
 func update_animated_interiors(gs: GameState, track: TrackSpline, dt: float, t: float) -> void:
 	if _reactor_ring_a != null:
@@ -868,6 +1077,11 @@ func update_animated_interiors(gs: GameState, track: TrackSpline, dt: float, t: 
 		_throttle_pivot.rotation.z = lerpf(_throttle_pivot.rotation.z, want_z, 0.14)
 	if _foghorn_pull != null:
 		_foghorn_pull.position.y = GameData.UPPER_Y + (2.42 if gs.loco_horn_pull_t > 0.0 else 2.65)
+
+	if _aft_mod != null and _aft_mod.has_method("update_car_animations"):
+		_aft_mod.update_car_animations(gs, dt, t)
+	if _fwd_mod != null and _fwd_mod.has_method("update_car_animations"):
+		_fwd_mod.update_car_animations(gs, dt, t)
 
 	_hud_acc += dt
 	if _hud_acc >= 0.2 and _hud_hdr_lbl != null:

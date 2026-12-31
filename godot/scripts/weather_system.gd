@@ -100,7 +100,7 @@ func _ready() -> void:
 		_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 		_env.fog_density = 0.0020
 		_env.fog_light_color = _current_fog_color
-		_env.fog_light_energy = 0.88
+		_env.fog_light_energy = 0.85
 
 	_build_aurora()
 	_build_blizzard()
@@ -245,11 +245,14 @@ void sky() {
 	if (u_has_pano > 0.5) {
 		vec2 pano_uv = vec2(atan(dir.z, dir.x) * 0.15915494 + 0.5, acos(clamp(dir.y, -1.0, 1.0)) * 0.31830988);
 		vec3 pano_col = texture(u_sky_pano, pano_uv).rgb;
-		vec3 pano_tinted = mix(pano_col, mix(u_horizon, u_mid, clamp(hc * 1.4, 0.0, 1.0)), 0.24);
-		col = mix(col, pano_tinted, 0.68);
+		vec3 pano_tinted = mix(pano_col, mix(u_horizon, u_mid, clamp(hc * 1.4, 0.0, 1.0)), 0.28);
+		col = mix(col, pano_tinted, 0.64);
 	}
 
-	COLOR = max(col, vec3(0.0));
+	// Soft-shoulder sky highlights so overcast cloud decks & moon halo never clip above 0.95 sRGB
+	col = max(col, vec3(0.0));
+	col = min(col / (vec3(1.0) + max(col - vec3(0.58), vec3(0.0)) * 0.85), vec3(0.86));
+	COLOR = col;
 }
 """
 	_sky_shader_mat = ShaderMaterial.new()
@@ -473,11 +476,11 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 
 	# Camera- and position-aware interior vs. open-air exposure blending
 	var target_int: float = 0.0
-	if gs.started:
+	if gs.started and gs.player_x >= -0.15:
 		if cam_mode == "follow":
-			target_int = 0.0 if gs.player_x < -0.15 else 1.0
+			target_int = 1.0
 		elif cam_mode == "cutaway":
-			target_int = 0.58
+			target_int = 0.75
 	if not _interior_blend_init or dt <= 0.0:
 		_interior_blend = target_int
 		_interior_blend_init = true
@@ -487,11 +490,12 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 
 	_current_fog_color = haze_c.lerp(Color8(12, 19, 28), _tunnel_dim * 0.65)
 	var enclosed_follow: bool = (gs.started and cam_mode == "follow" and gs.player_x >= -0.15)
-	var ext_mask: int = 1 if enclosed_follow else 3
-	var cut_dim: float = 0.72 if cam_mode == "cutaway" else 1.0
+	var enclosed_interior: bool = (gs.started and (cam_mode == "follow" or cam_mode == "cutaway") and gs.player_x >= -0.15)
+	var ext_mask: int = 1 if enclosed_interior else 3
 	var amb_scale: float = lerpf(light_scale, 0.96, ib)
 	if _env != null:
 		_env.fog_light_color = _current_fog_color
+		_env.fog_light_energy = 0.85
 		var base_dens: float = 0.00145
 		match gs.weather_id:
 			"whiteout": base_dens = 0.0024
@@ -503,11 +507,11 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 		var target_dens: float = minf(0.0021 if cam_mode == "fulltrain" else 0.0046, base_dens * fog_scale + _tunnel_dim * 0.0018)
 		_env.fog_density += (target_dens - _env.fog_density) * minf(1.0, dt * 2.2)
 		_env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if ib > 0.65 else Environment.REFLECTION_SOURCE_SKY
-		_env.ambient_light_color = haze_c.lightened(0.05).lerp(Color(0.50, 0.49, 0.48), ib * 0.96)
-		_env.ambient_light_energy = lerpf(0.42, 0.50, ib) * amb_scale
-		_env.tonemap_exposure = lerpf(0.88, 0.90, ib)
-		_env.glow_intensity = lerpf(0.36, 0.24, ib)
-		_env.glow_hdr_threshold = lerpf(1.06, 1.12, ib)
+		_env.ambient_light_color = haze_c.lerp(Color(0.42, 0.43, 0.46), ib)
+		_env.ambient_light_energy = lerpf(0.30, 0.36, ib) * amb_scale
+		_env.tonemap_exposure = lerpf(0.80, 0.84, ib)
+		_env.glow_intensity = lerpf(0.28, 0.18, ib)
+		_env.glow_hdr_threshold = 1.12
 
 	var c_from: String = String(blend["from"])
 	var c_to: String = String(blend["to"])
@@ -567,25 +571,25 @@ func update_weather(gs: GameState, track: TrackSpline, dt: float, t: float, cam_
 	}
 	if _sun != null:
 		var sun_tint: Color = (sun_map.get(c_from, Color(0.949, 0.969, 1.0)) as Color).lerp(sun_map.get(c_to, Color(0.949, 0.969, 1.0)) as Color, c_k)
-		var sun_energy: float = 1.16 if gs.weather_id == "clear" else (0.86 if gs.weather_id == "whiteout" else 1.04)
+		var sun_energy: float = 0.96 if gs.weather_id == "clear" else (0.74 if gs.weather_id == "whiteout" else 0.88)
 		_sun.light_cull_mask = ext_mask
 		_sun.light_color = sun_tint
-		_sun.light_energy = sun_energy * light_scale * cut_dim
+		_sun.light_energy = sun_energy * light_scale
 		_sun.shadow_opacity = lerpf(0.65, 0.82, 0.5 if cam_mode == "cutaway" else 0.0)
 	if _sky_fill != null:
 		var fill_tint: Color = (fill_map.get(c_from, Color(0.60, 0.75, 0.90)) as Color).lerp(fill_map.get(c_to, Color(0.60, 0.75, 0.90)) as Color, c_k)
-		var base_fill: float = 0.46 if gs.weather_id == "whiteout" else 0.38
+		var base_fill: float = 0.28
 		_sky_fill.light_cull_mask = ext_mask
 		_sky_fill.light_color = fill_tint
-		_sky_fill.light_energy = base_fill * light_scale * cut_dim
+		_sky_fill.light_energy = base_fill * light_scale
 	if _rim_light != null:
 		var rim_tint: Color = (rim_map.get(c_from, Color(0.72, 0.86, 0.98)) as Color).lerp(rim_map.get(c_to, Color(0.72, 0.86, 0.98)) as Color, c_k)
 		if gs.weather_id == "aurora_storm":
 			rim_tint = rim_tint.lerp(Color(0.36, 0.92, 0.74), 0.55)
-		var base_rim: float = 0.60 if gs.weather_id == "aurora_storm" else 0.46
+		var base_rim: float = 0.32
 		_rim_light.light_cull_mask = ext_mask
 		_rim_light.light_color = rim_tint
-		_rim_light.light_energy = base_rim * light_scale * cut_dim
+		_rim_light.light_energy = base_rim * light_scale
 
 	# Polar Aurora ribbons (always softly drifting overhead along forward dusk horizon)
 	_aurora_group.visible = aur_str > 0.14

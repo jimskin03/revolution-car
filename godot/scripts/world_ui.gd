@@ -150,6 +150,7 @@ var _sick_panel: PanelContainer
 var _sick_lbl: Label
 var _carry_panel: PanelContainer
 var _carry_lbl: Label
+var _carry_drop_btn: Button
 var _dlg_open_log_btn: Button
 var _dlg_role_opt: OptionButton
 
@@ -161,6 +162,14 @@ var _log_author: Label
 var _log_body: Label
 var _log_impact: Label
 var _log_telemetry: Label
+
+# Diegetic Inspection Card Modal
+var _inspection_overlay: ColorRect
+var _insp_kicker: Label
+var _insp_title: Label
+var _insp_body: Label
+var _insp_telemetry: Label
+var _insp_shown_id: String = ""
 
 # Game Over / Ending Modal
 var _over_overlay: ColorRect
@@ -339,6 +348,7 @@ void fragment() {
 	_build_event_card()
 	_build_dialogue_modal()
 	_build_log_modal()
+	_build_inspection_modal()
 	_build_over_modal()
 	_build_title_overlay()
 
@@ -602,11 +612,19 @@ func _build_hud() -> void:
 	_sick_panel.visible = false
 	row2.add_child(_sick_panel)
 
-	# Carrying badge
+	# Carrying badge + [Q] Drop button
 	_carry_panel = PanelContainer.new()
-	_carry_panel.add_theme_stylebox_override("panel", _style(Color(0.03, 0.20, 0.14, 0.85), C_EMERALD, 1, 10, 8, 2))
-	_carry_lbl = _mk_lbl("CARRYING: HERB CRATE → MED", 10, C_EMERALD)
-	_carry_panel.add_child(_carry_lbl)
+	_carry_panel.add_theme_stylebox_override("panel", _style(Color(0.03, 0.20, 0.14, 0.88), C_EMERALD, 1, 10, 8, 2))
+	var carry_hb := HBoxContainer.new()
+	carry_hb.add_theme_constant_override("separation", 6)
+	_carry_lbl = _mk_lbl("CARRYING: HERB CRATE", 10, C_EMERALD)
+	carry_hb.add_child(_carry_lbl)
+	_carry_drop_btn = _mk_btn("[Q] Drop", C_AMBER, Color(0.14, 0.10, 0.04, 0.82), 9)
+	_carry_drop_btn.add_theme_stylebox_override("normal", _style(Color(0.14, 0.10, 0.04, 0.82), C_AMBER, 1, 6, 6, 1))
+	_carry_drop_btn.add_theme_stylebox_override("hover", _style(Color(0.24, 0.16, 0.06, 0.92), C_AMBER2, 1, 6, 6, 1))
+	_carry_drop_btn.pressed.connect(func(): _sound.unlock(); _gs.drop_carried_item())
+	carry_hb.add_child(_carry_drop_btn)
+	_carry_panel.add_child(carry_hb)
 	_carry_panel.visible = false
 	row2.add_child(_carry_panel)
 
@@ -683,7 +701,7 @@ func _build_hud() -> void:
 	# Hold-to-crank progress bar shown above the prompt
 	_hold_bar_bg = ColorRect.new()
 	_hold_bar_bg.color = Color(0, 0, 0, 0.72)
-	_hold_bar_bg.size = Vector2(150, 12)
+	_hold_bar_bg.size = Vector2(180, 12)
 	_hold_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hold_bar_bg.visible = false
 	_hud_layer.add_child(_hold_bar_bg)
@@ -694,8 +712,8 @@ func _build_hud() -> void:
 	_hold_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hold_bar_bg.add_child(_hold_bar_fill)
 	_hold_bar_lbl = _mk_lbl("", 10, C_AMBER2)
-	_hold_bar_lbl.position = Vector2(0, -17)
-	_hold_bar_lbl.size = Vector2(150, 16)
+	_hold_bar_lbl.position = Vector2(-20, -17)
+	_hold_bar_lbl.size = Vector2(220, 16)
 	_hold_bar_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hold_bar_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hold_bar_bg.add_child(_hold_bar_lbl)
@@ -1167,8 +1185,11 @@ func open_dialogue(npc_id: String) -> void:
 		return
 	_gs.dialogue_npc_id = npc_id
 	_gs.active_log_id = ""
+	_gs.active_inspection = {}
 	if _log_overlay != null:
 		_log_overlay.visible = false
+	if _inspection_overlay != null:
+		_inspection_overlay.visible = false
 	_gs.flags["talk_%s" % npc_id] = true
 	_gs.counters["talks"] = int(_gs.counters["talks"]) + 1
 	_gs.sfx_requested.emit("talk")
@@ -1294,7 +1315,10 @@ func open_engineering_log(log_id: String) -> void:
 	_gs.unlock_engineering_log(log_id)
 	_gs.dialogue_npc_id = ""
 	_gs.active_log_id = log_id
+	_gs.active_inspection = {}
 	_dlg_overlay.visible = false
+	if _inspection_overlay != null:
+		_inspection_overlay.visible = false
 	_log_kicker.text = "%s · %s" % [entry["code"], String(entry["car"]).to_upper()]
 	_log_title.text = String(entry["title"])
 	_log_author.text = "Recorded by %s · %s" % [entry["author"], entry["role"]]
@@ -1305,13 +1329,123 @@ func open_engineering_log(log_id: String) -> void:
 	_gs.sfx_requested.emit("confirm")
 
 
+func _build_inspection_modal() -> void:
+	_inspection_overlay = ColorRect.new()
+	_inspection_overlay.name = "InspectionOverlay"
+	_inspection_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_inspection_overlay.color = Color(0.02, 0.04, 0.06, 0.66)
+	_inspection_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_inspection_overlay.visible = false
+	_inspection_overlay.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			close_modals()
+	)
+	_hud_layer.add_child(_inspection_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_inspection_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.name = "InspectionCard"
+	card.custom_minimum_size = Vector2(560, 0)
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.add_theme_stylebox_override("panel", _style(Color("#0c131a"), C_AMBER, 2, 8, 22, 18))
+	card.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			close_modals()
+	)
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+
+	var top_rule := ColorRect.new()
+	top_rule.custom_minimum_size = Vector2(0, 3)
+	top_rule.color = C_AMBER
+	top_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(top_rule)
+
+	var hdr := HBoxContainer.new()
+	_insp_kicker = _mk_lbl("SHIPBOARD INSPECTION", 10, C_AMBER)
+	_insp_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(_insp_kicker)
+	var tag_lbl := _mk_lbl("MERIDIAN ARCHIVE", 9, C_MUTED)
+	hdr.add_child(tag_lbl)
+	vb.add_child(hdr)
+
+	_insp_title = _mk_lbl("", 22, C_PAPER)
+	_insp_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_insp_title)
+
+	var sep := ColorRect.new()
+	sep.custom_minimum_size = Vector2(0, 1)
+	sep.color = C_LINE
+	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(sep)
+
+	_insp_body = _mk_lbl("", 13, Color("#e4dfd2"))
+	_insp_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_insp_body)
+
+	var tel_box := PanelContainer.new()
+	tel_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tel_box.add_theme_stylebox_override("panel", _style(Color(0.04, 0.11, 0.12, 0.84), C_EMERALD, 1, 5, 10, 6))
+	_insp_telemetry = _mk_lbl("", 10, C_EMERALD)
+	_insp_telemetry.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tel_box.add_child(_insp_telemetry)
+	vb.add_child(tel_box)
+
+	var close_b := _mk_btn("RETURN TO DECK · [E] / [ESC]", C_AMBER, C_AMBER, 13)
+	close_b.add_theme_color_override("font_color", C_INK)
+	close_b.add_theme_stylebox_override("normal", _style(C_AMBER, C_AMBER, 1, 6, 10, 8))
+	close_b.add_theme_stylebox_override("hover", _style(C_AMBER2, C_AMBER2, 1, 6, 10, 8))
+	close_b.pressed.connect(func(): close_modals())
+	vb.add_child(close_b)
+
+
+func _sync_inspection_modal() -> void:
+	if _inspection_overlay == null or _gs == null:
+		return
+	var info: Dictionary = _gs.active_inspection
+	if info.is_empty():
+		_inspection_overlay.visible = false
+		_insp_shown_id = ""
+		return
+	var pid: String = String(info.get("id", ""))
+	if pid != _insp_shown_id or not _inspection_overlay.visible:
+		_insp_shown_id = pid
+		_insp_kicker.text = String(info.get("kicker", "SHIPBOARD INSPECTION")).to_upper()
+		_insp_title.text = String(info.get("title", "Inspection"))
+		_insp_body.text = String(info.get("body", ""))
+		_dlg_overlay.visible = false
+		if _log_overlay != null:
+			_log_overlay.visible = false
+	_insp_telemetry.text = _gs.get_inspection_live_telemetry(String(info.get("car", "")), int(info.get("floor", -1)))
+	_inspection_overlay.visible = true
+
+
+func open_inspection_card(info: Dictionary) -> void:
+	_gs.dialogue_npc_id = ""
+	_gs.active_log_id = ""
+	_gs.active_inspection = info
+	_sync_inspection_modal()
+
+
 func close_modals() -> void:
 	_gs.dialogue_npc_id = ""
 	_gs.active_log_id = ""
+	if not _gs.active_inspection.is_empty():
+		_gs.close_inspection()
 	if _dlg_overlay != null:
 		_dlg_overlay.visible = false
 	if _log_overlay != null:
 		_log_overlay.visible = false
+	if _inspection_overlay != null:
+		_inspection_overlay.visible = false
+	_insp_shown_id = ""
 
 
 func _on_dlg_help() -> void:
@@ -1395,7 +1529,7 @@ func _fmt_clock(sec: float) -> String:
 	return "%d:%02d" % [s / 60, s % 60]
 
 
-func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool, near_rear_door: bool = false, prompt_kind: String = "") -> void:
+func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, prompt_screen_pos: Vector2, prompt_visible: bool, near_rear_door: bool = false, prompt_kind: String = "", prompt_override: String = "") -> void:
 	if _flash_timer > 0.0:
 		_flash_timer -= dt
 		if _flash_timer <= 0.0:
@@ -1452,10 +1586,14 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 		_event_timer_lbl.text = "%ds" % int(ceil(_gs.event_left))
 		_event_bar.size.x = maxf(0.0, 290.0 * clampf(_gs.event_left / 20.0, 0.0, 1.0))
 
+	_sync_inspection_modal()
+
 	# Floating prompt button
-	if prompt_visible and _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == "" and _player.camera_mode != "fulltrain":
+	if prompt_visible and _gs.started and _gs.over_reason == "" and _gs.dialogue_npc_id == "" and _gs.active_log_id == "" and _gs.active_inspection.is_empty() and _player.camera_mode != "fulltrain":
 		_prompt_btn.visible = true
-		if prompt_kind == "bulkhead_seal":
+		if prompt_override != "":
+			_prompt_btn.text = prompt_override
+		elif prompt_kind == "bulkhead_seal":
 			_prompt_btn.text = "Hold [E] Crank Bulkhead Shut"
 		elif prompt_kind == "bulkhead_open":
 			_prompt_btn.text = "Hold [E] Crank Bulkhead Open"
@@ -1471,7 +1609,7 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 			_prompt_btn.text = "Hold [E] Spin Steam Vent (-25% stress)"
 		elif prompt_kind == "med_herb":
 			if _gs.carrying_crate != "":
-				_prompt_btn.text = "[E] Already Carrying a Crate"
+				_prompt_btn.text = "[E] Already Carrying %s" % _gs.get_carrying_display_label()
 			elif _gs.herb_crate_ready:
 				_prompt_btn.text = "[E] Pick Up Herb Crate"
 			elif int(_gs.get_car("agri")["power"]) <= 0:
@@ -1493,7 +1631,8 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 			_prompt_btn.text = "[E] Log · %s" % String(near_log["short_title"])
 		else:
 			_prompt_btn.text = "[E] %s" % _gs.carriages[_gs.get_player_car_idx()]["action"]["label"]
-		_prompt_btn.position = Vector2(clampf(prompt_screen_pos.x - 65.0, 80.0, 1080.0), clampf(prompt_screen_pos.y - 36.0, 72.0, 620.0))
+		var btn_w: float = maxf(130.0, _prompt_btn.get_combined_minimum_size().x)
+		_prompt_btn.position = Vector2(clampf(prompt_screen_pos.x - btn_w * 0.5, 40.0, maxf(40.0, 1240.0 - btn_w)), clampf(prompt_screen_pos.y - 36.0, 72.0, 620.0))
 	else:
 		_prompt_btn.visible = false
 
@@ -1504,6 +1643,8 @@ func update_ui(dt: float, t: float, near_npc: Dictionary, near_log: Dictionary, 
 		_ui_acc = 0.0
 		if _log_overlay != null and _log_overlay.visible and _gs.active_log_id != "":
 			_log_telemetry.text = _gs.get_log_live_telemetry(_gs.active_log_id)
+		if _inspection_overlay != null and _inspection_overlay.visible and not _gs.active_inspection.is_empty():
+			_sync_inspection_modal()
 		refresh_hud()
 
 
@@ -1573,7 +1714,11 @@ func refresh_hud() -> void:
 			_sick_lbl.add_theme_color_override("font_color", C_RED if (full or _gs.gravely_ill > 0) else C_AMBER)
 			_sick_panel.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.62), C_RED if full else C_AMBER, 1, 10, 6, 2))
 	if _carry_panel != null:
-		_carry_panel.visible = _gs.carrying_crate == "herb_crate"
+		_carry_panel.visible = _gs.carrying_crate != ""
+		if _carry_panel.visible:
+			var carry_disp: String = _gs.carrying_label.to_upper() if _gs.carrying_label != "" else ("HERB CRATE" if _gs.carrying_crate == "herb_crate" else _gs.get_carrying_display_label().to_upper())
+			_carry_lbl.text = "CARRYING: %s" % carry_disp
+	_sync_inspection_modal()
 	_health_lbl.add_theme_color_override("font_color", C_RED if _gs.health < 25.0 else (C_AMBER if _gs.health < 60.0 else C_PAPER))
 
 	var ci_ch: int = mini(_gs.chapter_idx, GameData.CHAPTERS.size() - 1)
@@ -1764,12 +1909,15 @@ func _update_interactive_ui(t: float) -> void:
 	var holding: bool = _gs.hold_kind != "" and _prompt_btn.visible
 	_hold_bar_bg.visible = holding
 	if holding:
-		_hold_bar_bg.position = _prompt_btn.position + Vector2(_prompt_btn.size.x * 0.5 - 75.0, -24.0)
-		_hold_bar_fill.size.x = 146.0 * clampf(_gs.hold_progress, 0.0, 1.0)
+		_hold_bar_bg.position = _prompt_btn.position + Vector2(_prompt_btn.size.x * 0.5 - 90.0, -24.0)
+		_hold_bar_fill.size.x = 176.0 * clampf(_gs.hold_progress, 0.0, 1.0)
 		match _gs.hold_kind:
 			"bulkhead": _hold_bar_lbl.text = "Cranking bulkhead... %d%%" % int(round(_gs.hold_progress * 100.0))
 			"vent": _hold_bar_lbl.text = "Spinning vent wheel... %d%%" % int(round(_gs.hold_progress * 100.0))
 			"radiator": _hold_bar_lbl.text = "Purging radiator... %d%%" % int(round(_gs.hold_progress * 100.0))
+			"prop":
+				var htxt: String = _gs.hold_label if _gs.hold_label != "" else "Working"
+				_hold_bar_lbl.text = "%s... %d%%" % [htxt, int(round(_gs.hold_progress * 100.0))]
 	if _repair_panel == null:
 		return
 	_repair_panel.visible = _gs.repair_active and _gs.started and _gs.over_reason == "" and not _gs.sandbox

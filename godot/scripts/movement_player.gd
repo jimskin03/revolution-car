@@ -7,6 +7,8 @@ extends Node3D
 # and smooth non-disruptive turbulence camera sway.
 
 signal camera_mode_changed(mode: String)
+signal world_click_requested(screen_pos: Vector2)
+signal auto_walk_arrived(pending_kind: String, pending_id: String)
 
 var camera: Camera3D
 var camera_mode: String = "follow" # "follow" | "exterior" | "cutaway" | "fulltrain"
@@ -19,15 +21,23 @@ var _cam_init: bool = false
 var _manual_orbit_cd: float = 0.0
 var _smooth_target: Vector3 = Vector3.ZERO
 var _smooth_pos: Vector3 = Vector3.ZERO
+var _prev_target_loc: Vector3 = Vector3.ZERO
 
+const DRAG_THRESHOLD_PX: float = 6.0
+var _pointer_down: bool = false
+var _pointer_down_pos: Vector2 = Vector2.ZERO
+var _drag_exceeded: bool = false
 var _dragging: bool = false
 var _last_drag_pos: Vector2 = Vector2.ZERO
 var _touch_keys: Dictionary = {}
 
-# Auto-walk target when clicking a carriage in the bottom bar (replaces instant teleport)
+# Auto-walk target for bottom-bar carriage jumps & 3D click/tap-to-walk
 var _auto_walk_active: bool = false
 var _auto_walk_target_x: float = 0.0
+var _auto_walk_target_z: float = 0.0
 var _auto_walk_car_idx: int = -1
+var _auto_walk_pending_kind: String = ""
+var _auto_walk_pending_id: String = ""
 
 # Speed feel: dynamic FOV widening + subtle high-frequency rail rumble
 const BASE_FOV: float = 58.0
@@ -105,6 +115,10 @@ func zoom_by(dir: float) -> void:
 const BULKHEAD_GAP: float = 0.62
 
 
+static func _max_forward_x(floor_i: int) -> float:
+	return GameData.TRAIN_TOTAL_LEN - (2.6 if floor_i == 1 else 3.6)
+
+
 func _sealed_block(gs: GameState, prev_x: float, new_x: float) -> float:
 	# Clamp movement just short of any sealed inter-carriage bulkhead
 	var x: float = new_x
@@ -127,20 +141,60 @@ func jump_to_carriage(gs: GameState, car_idx: int) -> void:
 	var target_x: float = (float(ci) + 0.5) * GameData.CAR_LEN
 	if absf(gs.player_x - target_x) < 1.2:
 		_auto_walk_active = false
+		_auto_walk_pending_kind = ""
+		_auto_walk_pending_id = ""
 		gs.say("Already in %s." % gs.carriages[ci]["name"])
 		gs.state_changed.emit()
 		return
 	_auto_walk_active = true
 	_auto_walk_target_x = target_x
+	_auto_walk_target_z = 0.0
 	_auto_walk_car_idx = ci
+	_auto_walk_pending_kind = ""
+	_auto_walk_pending_id = ""
 	_manual_orbit_cd = 0.0
 	gs.sfx_requested.emit("confirm")
 	gs.say("Walking to %s..." % gs.carriages[ci]["name"])
 	gs.state_changed.emit()
 
 
+func walk_to_local_target(gs: GameState, target_x: float, target_z: float, pending_kind: String = "", pending_id: String = "") -> void:
+	if not gs.started or gs.over_reason != "" or gs.climb_active:
+		return
+	var door_open: bool = gs.is_rear_door_open(gs.floor_idx)
+	var min_x: float = -2.05 if door_open else 0.70
+	var tx: float = clampf(target_x, min_x, _max_forward_x(gs.floor_idx))
+	var tz: float = clampf(target_z, -GameData.WALK_HALF_Z + 0.05, GameData.WALK_HALF_Z - 0.05)
+	if tx < -0.52:
+		tz = clampf(tz, -2.05, 2.05)
+	elif tx < 0.72:
+		tz = clampf(tz, -(GameData.DOOR_HALF_Z - 0.16), GameData.DOOR_HALF_Z - 0.16)
+
+	var dist_now: float = Vector2(tx - gs.player_x, tz - gs.player_z).length()
+	if dist_now <= 0.26:
+		_auto_walk_active = false
+		_auto_walk_car_idx = -1
+		_auto_walk_pending_kind = ""
+		_auto_walk_pending_id = ""
+		gs.player_x = _sealed_block(gs, gs.player_x, tx)
+		gs.player_z = tz
+		gs.walking = false
+		gs.sprinting = false
+		gs.turning = false
+		auto_walk_arrived.emit(pending_kind, pending_id)
+		return
+
+	_auto_walk_active = true
+	_auto_walk_target_x = tx
+	_auto_walk_target_z = tz
+	_auto_walk_car_idx = -1
+	_auto_walk_pending_kind = pending_kind
+	_auto_walk_pending_id = pending_id
+	_manual_orbit_cd = 0.0
+
+
 func try_climb(gs: GameState, to_floor: int) -> void:
-	if not gs.started or gs.over_reason != "" or gs.dialogue_npc_id != "" or gs.climb_active or gs.floor_idx == to_floor:
+	if not gs.started or gs.over_reason != "" or gs.dialogue_npc_id != "" or not gs.active_inspection.is_empty() or gs.climb_active or gs.floor_idx == to_floor:
 		return
 	if gs.player_x < 0.2:
 		return
@@ -173,17 +227,36 @@ func handle_unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			_dragging = mb.pressed
-			_last_drag_pos = mb.position
+			if mb.pressed:
+				_pointer_down = true
+				_pointer_down_pos = mb.position
+				_last_drag_pos = mb.position
+				_drag_exceeded = false
+				_dragging = false
+			else:
+				var is_click: bool = _pointer_down and not _drag_exceeded and (mb.position - _pointer_down_pos).length() < DRAG_THRESHOLD_PX
+				_pointer_down = false
+				_dragging = false
+				_drag_exceeded = false
+				if is_click:
+					world_click_requested.emit(mb.position)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			zoom_by(-1.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			zoom_by(1.0)
-	elif event is InputEventMouseMotion and _dragging:
+	elif event is InputEventMouseMotion and _pointer_down:
 		var mm := event as InputEventMouseMotion
-		var rel: Vector2 = mm.position - _last_drag_pos
-		_last_drag_pos = mm.position
-		apply_look_drag(rel)
+		if not _drag_exceeded:
+			if (mm.position - _pointer_down_pos).length() >= DRAG_THRESHOLD_PX:
+				_drag_exceeded = true
+				_dragging = true
+				var init_rel: Vector2 = mm.position - _last_drag_pos
+				_last_drag_pos = mm.position
+				apply_look_drag(init_rel)
+		elif _dragging:
+			var rel: Vector2 = mm.position - _last_drag_pos
+			_last_drag_pos = mm.position
+			apply_look_drag(rel)
 
 
 func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t: float) -> void:
@@ -197,16 +270,18 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 		camera.look_at(target_w, Vector3.UP)
 		return
 
-	# Train-local locomotion when not paused/dialogue/log modal
+	# Train-local locomotion when not paused/dialogue/log/inspection modal
 	if gs.over_reason != "":
 		_auto_walk_active = false
-	if not gs.paused and gs.over_reason == "" and gs.dialogue_npc_id == "" and gs.active_log_id == "":
+	if not gs.paused and gs.over_reason == "" and gs.dialogue_npc_id == "" and gs.active_log_id == "" and gs.active_inspection.is_empty():
 		var fwd_in: float = (1.0 if (Input.is_action_pressed("move_forward") or bool(_touch_keys.get("fwd", false))) else 0.0) - (1.0 if (Input.is_action_pressed("move_back") or bool(_touch_keys.get("back", false))) else 0.0)
 		var right_in: float = (1.0 if (Input.is_action_pressed("move_right") or bool(_touch_keys.get("right", false))) else 0.0) - (1.0 if (Input.is_action_pressed("move_left") or bool(_touch_keys.get("left", false))) else 0.0)
 		var sprinting: bool = Input.is_action_pressed("sprint")
 
 		if absf(fwd_in) > 0.01 or absf(right_in) > 0.01 or gs.climb_active:
 			_auto_walk_active = false
+			_auto_walk_pending_kind = ""
+			_auto_walk_pending_id = ""
 
 		if gs.climb_active:
 			gs.climb_t += dt / 0.52
@@ -215,30 +290,64 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 			if gs.climb_t >= 1.0:
 				gs.climb_active = false
 				gs.floor_idx = gs.climb_to
+				gs.player_x = minf(gs.player_x, _max_forward_x(gs.floor_idx))
 				gs.player_z = clampf(gs.player_z + 0.38, -GameData.WALK_HALF_Z, GameData.WALK_HALF_Z)
 		elif _auto_walk_active:
 			if gs.player_x < 0.25 and _auto_walk_target_x > 0.5 and not gs.is_rear_door_open(gs.floor_idx):
 				gs.rear_door_open[clampi(gs.floor_idx, 0, 1)] = true
 			var dx: float = _auto_walk_target_x - gs.player_x
-			if absf(dx) <= 0.45:
+			var dz_final: float = _auto_walk_target_z - gs.player_z
+			var dist_2d: float = Vector2(dx, dz_final).length()
+			var arrive_eps: float = 0.42 if (_auto_walk_car_idx >= 0 and _auto_walk_pending_kind == "") else 0.24
+			if dist_2d <= arrive_eps:
 				_auto_walk_active = false
+				gs.player_x = _sealed_block(gs, gs.player_x, _auto_walk_target_x)
+				gs.player_z = _auto_walk_target_z
 				gs.walking = false
 				gs.sprinting = false
 				gs.turning = false
 				if _auto_walk_car_idx >= 0 and _auto_walk_car_idx < gs.carriages.size():
 					gs.say("Arrived at %s." % gs.carriages[_auto_walk_car_idx]["name"])
 					gs.state_changed.emit()
+				var done_kind: String = _auto_walk_pending_kind
+				var done_id: String = _auto_walk_pending_id
+				_auto_walk_car_idx = -1
+				_auto_walk_pending_kind = ""
+				_auto_walk_pending_id = ""
+				auto_walk_arrived.emit(done_kind, done_id)
 			else:
-				var tyaw_aw: float = 0.0 if dx > 0.0 else PI
-				gs.player_yaw = wrapf(gs.player_yaw + wrapf(tyaw_aw - gs.player_yaw, -PI, PI) * minf(1.0, dt * 10.0), -PI, PI)
-				gs.player_z = lerpf(gs.player_z, 0.0, minf(1.0, dt * 6.0))
-				var step_x: float = signf(dx) * minf(absf(dx), 8.4 * dt)
+				# Route through the clear central aisle (z = 0) while crossing gangways or covering long X spans,
+				# then steer directly in 2D toward (_auto_walk_target_x, _auto_walk_target_z).
+				var same_car: bool = int(floor(maxf(0.0, gs.player_x) / GameData.CAR_LEN)) == int(floor(maxf(0.0, _auto_walk_target_x) / GameData.CAR_LEN))
+				var aim_z: float = _auto_walk_target_z if (same_car and absf(dx) <= 2.4) else 0.0
+				var steer_vec := Vector2(dx, aim_z - gs.player_z)
+				var steer_len: float = steer_vec.length()
+				var step_max: float = 8.4 * dt
+				var move_vec: Vector2 = steer_vec if steer_len <= step_max else (steer_vec / maxf(steer_len, 0.0001)) * step_max
+				if steer_len > 0.005:
+					var tyaw_aw: float = atan2(move_vec.y, move_vec.x)
+					gs.player_yaw = wrapf(gs.player_yaw + wrapf(tyaw_aw - gs.player_yaw, -PI, PI) * minf(1.0, dt * 11.0), -PI, PI)
 				var door_open_aw: bool = gs.is_rear_door_open(gs.floor_idx)
 				var min_aw_x: float = -2.12 if (door_open_aw or gs.player_x < 0.35) else 0.68
 				var prev_aw_x: float = gs.player_x
-				gs.player_x = _sealed_block(gs, prev_aw_x, clampf(gs.player_x + step_x, min_aw_x, GameData.TRAIN_TOTAL_LEN - 3.6))
-				if absf(gs.player_x - prev_aw_x) < 0.0001 and absf(dx) > 0.45:
+				var next_aw_x: float = _sealed_block(gs, prev_aw_x, clampf(gs.player_x + move_vec.x, min_aw_x, _max_forward_x(gs.floor_idx)))
+				var next_aw_z: float = clampf(gs.player_z + move_vec.y, -GameData.WALK_HALF_Z, GameData.WALK_HALF_Z)
+				if next_aw_x < -0.52:
+					next_aw_z = clampf(next_aw_z, -2.05, 2.05)
+				elif next_aw_x < 0.72:
+					next_aw_z = clampf(next_aw_z, -(GameData.DOOR_HALF_Z - 0.16), GameData.DOOR_HALF_Z - 0.16)
+				else:
+					var loc_aw_x: float = fposmod(next_aw_x, GameData.CAR_LEN)
+					if next_aw_x > 3.0 and (loc_aw_x < 0.75 or loc_aw_x > GameData.CAR_LEN - 0.75):
+						next_aw_z = clampf(next_aw_z, -(GameData.DOOR_HALF_Z - 0.14), GameData.DOOR_HALF_Z - 0.14)
+				var moved_dist: float = Vector2(next_aw_x - prev_aw_x, next_aw_z - gs.player_z).length()
+				gs.player_x = next_aw_x
+				gs.player_z = next_aw_z
+				if moved_dist < 0.0001 and absf(dx) > 0.30:
 					_auto_walk_active = false
+					_auto_walk_car_idx = -1
+					_auto_walk_pending_kind = ""
+					_auto_walk_pending_id = ""
 					gs.walking = false
 					gs.sprinting = false
 				else:
@@ -279,7 +388,7 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 				var spd: float = 8.4 if sprinting else 5.4
 				var door_open_cur: bool = gs.is_rear_door_open(gs.floor_idx)
 				var min_px: float = -2.12 if (door_open_cur or gs.player_x < 0.35) else 0.68
-				var max_px_here: float = -0.42 if (not door_open_cur and gs.player_x < 0.0) else (GameData.TRAIN_TOTAL_LEN - 3.6)
+				var max_px_here: float = -0.42 if (not door_open_cur and gs.player_x < 0.0) else _max_forward_x(gs.floor_idx)
 				var wx: float = clampf(gs.player_x + vx * spd * dt, min_px, max_px_here)
 				var wz: float = clampf(gs.player_z + vz * spd * dt, -GameData.WALK_HALF_Z, GameData.WALK_HALF_Z)
 				if wx < -0.52:
@@ -364,7 +473,9 @@ func update_movement_and_camera(gs: GameState, track: TrackSpline, dt: float, t:
 
 	var wt: Vector3 = track.local_to_world(target_loc.x, target_loc.y, target_loc.z)
 	var wp: Vector3 = track.local_to_world(cam_loc.x, cam_loc.y, cam_loc.z)
-	if not _cam_init:
+	var teleported: bool = _cam_init and _prev_target_loc.distance_to(target_loc) > 1.5
+	_prev_target_loc = target_loc
+	if not _cam_init or teleported:
 		_smooth_target = wt
 		_smooth_pos = wp
 		_cam_init = true

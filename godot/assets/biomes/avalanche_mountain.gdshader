@@ -10,8 +10,8 @@ uniform float u_ao_strength = 0.0; // fragmented smart-UV AO bleeds dark rectang
 uniform float u_flip_normals = 0.0;
 uniform vec3 u_rock_dark = vec3(0.118, 0.155, 0.216);
 uniform vec3 u_rock_light = vec3(0.250, 0.318, 0.412);
-uniform vec3 u_snow = vec3(0.855, 0.902, 0.965);
-uniform vec3 u_snow_shade = vec3(0.720, 0.800, 0.900);
+uniform vec3 u_snow = vec3(0.790, 0.840, 0.895);
+uniform vec3 u_snow_shade = vec3(0.580, 0.680, 0.795);
 
 varying vec3 v_local;
 varying vec3 v_lnormal;
@@ -54,7 +54,9 @@ void fragment() {
 	vec3 n = normalize(v_lnormal);
 	float up = n.y;
 	float rock_n = fbm(v_local * 0.035) * 0.6 + fbm(v_local * 0.16) * 0.4;
-	vec3 rock = mix(u_rock_dark, u_rock_light, smoothstep(0.28, 0.74, rock_n));
+	float strata = sin(v_local.y * 0.45 + rock_n * 3.8) * 0.5 + 0.5;
+	float crevice_ao = mix(0.66, 1.0, smoothstep(0.16, 0.64, rock_n * 0.65 + strata * 0.35));
+	vec3 rock = mix(u_rock_dark, u_rock_light, smoothstep(0.26, 0.76, rock_n * 0.7 + strata * 0.3)) * crevice_ao;
 	float slope_n = fbm(v_local * 0.05);
 	float up_j = up + (slope_n - 0.5) * 0.16;
 	float snow_slope = smoothstep(0.27, 0.41, up_j);
@@ -68,10 +70,11 @@ void fragment() {
 	snow = max(snow, streak * 0.80);
 	float patch = smoothstep(0.25, 0.6, fbm(v_local * 0.03)) * 0.35 + 0.65;
 	snow = clamp(snow * patch, 0.0, 1.0);
-	vec3 snow_col = mix(u_snow, u_snow_shade, fbm(v_local * 0.12) * 0.3);
+	float sastrugi = fbm(vec3(v_local.x * 0.09, v_local.y * 0.04, v_local.z * 0.22));
+	vec3 snow_col = mix(u_snow_shade, u_snow, smoothstep(0.28, 0.76, sastrugi));
 	vec3 col = mix(rock, snow_col, snow);
 	float ao = mix(1.0, texture(u_ao, UV).r, u_use_ao * u_ao_strength);
-	ALBEDO = col * ao;
-	ROUGHNESS = mix(0.88, 0.6, snow);
-	SPECULAR = 0.2;
+	ALBEDO = clamp(col * ao, vec3(0.0), vec3(0.88));
+	ROUGHNESS = mix(0.90, 0.74, snow);
+	SPECULAR = 0.16;
 }

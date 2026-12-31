@@ -60,6 +60,13 @@ func _ready() -> void:
 		add_child(_player)
 
 
+func _exit_tree() -> void:
+	_playback = null
+	if _player != null:
+		_player.stop()
+		_player.stream = null
+
+
 func _ensure_web_audio() -> void:
 	if not _is_web:
 		return
@@ -224,6 +231,15 @@ func _ensure_web_audio() -> void:
           else if (name === 'weldMiss') { burst(0.10, 0.08, 1800, 1.5); tone('sawtooth', 240, 150, 0.12, 0.04); }
           else if (name === 'weldDone') { burst(0.22, 0.16, 3800, 1.2); tone('triangle', 210, 140, 0.15, 0.08); tone('sine', 523, 784, 0.22, 0.05); }
           else if (name === 'turbulenceSevere') { tone('sine', 54, 28, 0.95, 0.16); tone('sawtooth', 92, 46, 1.25, 0.08); burst(1.25, 0.15, 290, 0.7); tone('sine', 1880, 940, 0.95, 0.036); }
+          else if (name === 'forge') { tone('triangle', 980, 660, 0.18, 0.085); tone('sine', 1560, 1180, 0.24, 0.05); tone('triangle', 180, 95, 0.14, 0.09); burst(0.14, 0.11, 2600, 1.3); }
+          else if (name === 'bubble') { tone('sine', 360, 580, 0.11, 0.055); tone('sine', 510, 820, 0.14, 0.048); burst(0.22, 0.075, 920, 1.6); }
+          else if (name === 'gramophone') { tone('triangle', 440, 437, 0.65, 0.052); tone('sine', 554.37, 551, 0.62, 0.045); tone('sine', 659.25, 655, 0.68, 0.042); burst(0.12, 0.032, 3200, 1.1); }
+          else if (name === 'chalk') { burst(0.085, 0.085, 2900, 1.4); burst(0.05, 0.06, 1650, 1.2); tone('triangle', 640, 480, 0.045, 0.035); }
+          else if (name === 'scanner') { tone('sine', 880, 1320, 0.12, 0.052); tone('triangle', 1320, 1760, 0.16, 0.04); burst(0.04, 0.04, 3400, 1.8); }
+          else if (name === 'valve') { tone('triangle', 680, 490, 0.16, 0.052); tone('triangle', 145, 92, 0.14, 0.07); burst(0.28, 0.10, 2200, 0.8); }
+          else if (name === 'brazier') { burst(0.32, 0.11, 620, 0.85); burst(0.10, 0.08, 2800, 1.5); tone('triangle', 240, 130, 0.18, 0.055); }
+          else if (name === 'page') { burst(0.11, 0.078, 2400, 1.1); tone('triangle', 250, 165, 0.07, 0.032); }
+          else { tone('sine', 523, 660, 0.12, 0.045); }
         }
       };
     }
@@ -444,16 +460,49 @@ func play(sfx_name: String) -> void:
 			_add_tone_voice(92.0, 46.0, 1.25, 0.09, "saw")
 			_add_noise_voice(1.25, 0.17)
 			_add_tone_voice(1880.0, 940.0, 0.95, 0.045, "sine")
+		"forge":
+			_add_tone_voice(980.0, 660.0, 0.18, 0.085, "tri")
+			_add_tone_voice(1560.0, 1180.0, 0.24, 0.05, "sine")
+			_add_tone_voice(180.0, 95.0, 0.14, 0.09, "tri")
+			_add_noise_voice(0.14, 0.10)
+		"bubble":
+			_add_tone_voice(360.0, 580.0, 0.11, 0.06, "sine")
+			_add_tone_voice(510.0, 820.0, 0.14, 0.05, "sine")
+			_add_noise_voice(0.20, 0.06)
+		"gramophone":
+			_add_tone_voice(440.0, 437.0, 0.65, 0.055, "tri")
+			_add_tone_voice(554.37, 551.0, 0.62, 0.048, "sine")
+			_add_tone_voice(659.25, 655.0, 0.68, 0.045, "sine")
+			_add_noise_voice(0.10, 0.03)
+		"chalk":
+			_add_noise_voice(0.085, 0.085)
+			_add_tone_voice(640.0, 480.0, 0.045, 0.038, "tri")
+		"scanner":
+			_add_tone_voice(880.0, 1320.0, 0.12, 0.055, "sine")
+			_add_tone_voice(1320.0, 1760.0, 0.16, 0.042, "tri")
+			_add_noise_voice(0.04, 0.035)
+		"valve":
+			_add_tone_voice(680.0, 490.0, 0.16, 0.055, "tri")
+			_add_tone_voice(145.0, 92.0, 0.14, 0.072, "tri")
+			_add_noise_voice(0.26, 0.095)
+		"brazier":
+			_add_noise_voice(0.30, 0.105)
+			_add_tone_voice(240.0, 130.0, 0.18, 0.058, "tri")
+		"page":
+			_add_noise_voice(0.11, 0.078)
+			_add_tone_voice(250.0, 165.0, 0.07, 0.035, "tri")
+		_:
+			_add_tone_voice(523.0, 660.0, 0.12, 0.045, "sine")
 
 
 func _add_tone_voice(f0: float, f1: float, dur: float, gain: float, kind: String) -> void:
-	if _voices.size() > 14:
+	if _voices.size() > 20:
 		return
 	_voices.append({"type": kind, "t": 0.0, "dur": dur, "f0": f0, "f1": f1, "gain": gain, "phase": 0.0})
 
 
 func _add_noise_voice(dur: float, gain: float) -> void:
-	if _voices.size() > 14:
+	if _voices.size() > 20:
 		return
 	_voices.append({"type": "noise", "t": 0.0, "dur": dur, "f0": 0.0, "f1": 0.0, "gain": gain, "phase": 0.0})
 

@@ -13,13 +13,65 @@ var _hero_bob: float = 0.0
 var _npc_nodes: Dictionary = {} # npc_id -> {root, limbs, label}
 var _crowd_items: Array[Dictionary] = []
 var _hero_outside: bool = false
+var _contact_shadow_tex: ImageTexture
+var _contact_shadow_mat: StandardMaterial3D
+
+const MAX_CHAR_LUMINANCE: float = 0.58
+const CONTACT_SHADOW_COLOR: Color = Color(0.02, 0.03, 0.04, 0.42)
 
 
 func _ready() -> void:
+	_init_contact_shadow_mat()
 	_build_hero()
 	_build_named_npcs()
 	_build_crowd()
 	_set_mesh_layers(self, 2)
+
+
+func _init_contact_shadow_mat() -> void:
+	var sz: int = 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = float(sz) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx: float = (float(x) + 0.5 - half) / half
+			var dy: float = (float(y) + 0.5 - half) / half
+			var d: float = sqrt(dx * dx + dy * dy)
+			if d >= 1.0:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
+			else:
+				var falloff: float = pow(clampf(1.0 - smoothstep(0.06, 1.0, d), 0.0, 1.0), 1.65)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, falloff))
+	img.generate_mipmaps()
+	_contact_shadow_tex = ImageTexture.create_from_image(img)
+	_contact_shadow_mat = StandardMaterial3D.new()
+	_contact_shadow_mat.albedo_color = CONTACT_SHADOW_COLOR
+	_contact_shadow_mat.albedo_texture = _contact_shadow_tex
+	_contact_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_contact_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_contact_shadow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_contact_shadow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+
+func _attach_contact_shadow(char_root: Node3D, diameter: float = 0.78) -> MeshInstance3D:
+	var disc := MeshInstance3D.new()
+	disc.name = "ContactShadow"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(diameter, diameter)
+	disc.mesh = pm
+	disc.material_override = _contact_shadow_mat
+	disc.position = Vector3(0.0, 0.018, 0.0)
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	char_root.add_child(disc)
+	return disc
+
+
+static func _clamp_color_luminance(col: Color, max_lum: float = MAX_CHAR_LUMINANCE) -> Color:
+	var lum: float = col.get_luminance()
+	if lum > max_lum and lum > 0.0001:
+		var k: float = max_lum / lum
+		return Color(col.r * k, col.g * k, col.b * k, col.a)
+	return col
 
 
 func _set_mesh_layers(root: Node, mask: int) -> void:
@@ -90,8 +142,7 @@ func _apply_character_palette(root: Node, palette: Dictionary) -> void:
 					elif ("hair" in mname or "hat" in mname) and palette.has("hair"):
 						target_col = Color(String(palette["hair"]))
 					if target_col.r >= 0.0:
-						if target_col.get_luminance() > 0.68:
-							target_col = Color(target_col.r * 0.86, target_col.g * 0.86, target_col.b * 0.86, target_col.a)
+						target_col = _clamp_color_luminance(target_col, MAX_CHAR_LUMINANCE)
 						if orig is BaseMaterial3D:
 							var dup := (orig as BaseMaterial3D).duplicate() as BaseMaterial3D
 							dup.albedo_color = target_col
@@ -104,6 +155,35 @@ func _apply_character_palette(root: Node, palette: Dictionary) -> void:
 							fallback.roughness = 0.78
 							fallback.metallic = 0.04
 							mi.set_surface_override_material(si, fallback)
+					elif orig is BaseMaterial3D and not (orig as BaseMaterial3D).emission_enabled:
+						var bm := orig as BaseMaterial3D
+						if bm.albedo_color.get_luminance() > MAX_CHAR_LUMINANCE:
+							var cdup := bm.duplicate() as BaseMaterial3D
+							cdup.albedo_color = _clamp_color_luminance(bm.albedo_color, MAX_CHAR_LUMINANCE)
+							cdup.roughness = maxf(cdup.roughness, 0.52)
+							mi.set_surface_override_material(si, cdup)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for ch in n.get_children():
+			stack.append(ch)
+
+
+func _clamp_model_luminance(root: Node) -> void:
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if mi.mesh != null:
+				for si in range(mi.mesh.get_surface_count()):
+					var orig: Material = mi.get_active_material(si)
+					if orig is BaseMaterial3D and not (orig as BaseMaterial3D).emission_enabled:
+						var bm := orig as BaseMaterial3D
+						if bm.albedo_color.get_luminance() > MAX_CHAR_LUMINANCE:
+							var dup := bm.duplicate() as BaseMaterial3D
+							dup.albedo_color = _clamp_color_luminance(bm.albedo_color, MAX_CHAR_LUMINANCE)
+							dup.roughness = maxf(dup.roughness, 0.52)
+							mi.set_surface_override_material(si, dup)
 		for ch in n.get_children():
 			stack.append(ch)
 
@@ -129,6 +209,7 @@ func _build_hero() -> void:
 		"hair": "#2c221b",
 	})
 	_hero_node.add_child(model)
+	_attach_contact_shadow(_hero_node, 0.80)
 	_find_limbs(model, _hero_limbs)
 
 	# Compact brass-and-iron handheld storm lantern prop
@@ -140,7 +221,7 @@ func _build_hero() -> void:
 	iron_mat.metallic = 0.82
 	iron_mat.roughness = 0.44
 	var brass_mat := StandardMaterial3D.new()
-	brass_mat.albedo_color = Color8(196, 152, 76)
+	brass_mat.albedo_color = Color8(180, 140, 70)
 	brass_mat.metallic = 0.88
 	brass_mat.roughness = 0.30
 	var glass_mat := StandardMaterial3D.new()
@@ -204,8 +285,8 @@ func _build_hero() -> void:
 	cb_mat.albedo_color = Color(0.10, 0.52, 0.30)
 	cb_mat.roughness = 0.55
 	var cw_mat := StandardMaterial3D.new()
-	cw_mat.albedo_color = Color(0.93, 0.96, 0.94)
-	cw_mat.roughness = 0.5
+	cw_mat.albedo_color = Color(0.54, 0.58, 0.56)
+	cw_mat.roughness = 0.58
 	var cc_mat := StandardMaterial3D.new()
 	cc_mat.albedo_color = Color(0.55, 1.0, 0.70)
 	cc_mat.emission_enabled = true
@@ -275,6 +356,7 @@ func _build_named_npcs() -> void:
 		var model := _load_glb(character_model_path(nid))
 		_tint_character(model, String(d["coat"]), ni)
 		root.add_child(model)
+		_attach_contact_shadow(root, 0.78)
 		var limbs: Dictionary = {}
 		_find_limbs(model, limbs)
 
@@ -312,13 +394,16 @@ func _build_crowd() -> void:
 			var crowd_scale: float = float(sp["scale"])
 			if bespoke:
 				# Bespoke GLBs carry their own palette (and children are already ~0.68x),
-				# so skip the legacy coat tint and the extra child shrink.
+				# so skip the legacy coat tint and the extra child shrink, while clamping max luminance.
+				_clamp_model_luminance(model)
 				if sprite_id.begins_with("child_"):
 					crowd_scale = 1.0
 			else:
 				_tint_character(model, String(sp["coat"]), ci * 7 + si)
 			model.scale = Vector3.ONE * crowd_scale
 			root.add_child(model)
+			var shadow_d: float = 0.58 if sprite_id.begins_with("child_") else (0.76 * clampf(crowd_scale, 0.75, 1.15))
+			_attach_contact_shadow(root, shadow_d)
 			var limbs: Dictionary = {}
 			_find_limbs(model, limbs)
 			add_child(root)

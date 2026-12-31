@@ -25,10 +25,13 @@ var _headlight_mat_s: ShaderMaterial
 var _prow_spot: SpotLight3D
 var _steel_tex: Dictionary = {}
 var _concrete_tex: Dictionary = {}
+var _clinical_tex: Dictionary = {}
 var _rust_tex: Dictionary = {}
 var _wood_tex: Dictionary = {}
 var _grate_tex: Dictionary = {}
 var _steam_tex: ImageTexture
+var _ao_tex_cache: Dictionary = {}
+var _uv2_mesh_cache: Dictionary = {}
 
 var _steam_puffs: Array[Dictionary] = []
 var _mist_puffs: Array[Dictionary] = []
@@ -67,16 +70,21 @@ var _strobes: Array[Dictionary] = []
 var _loco_steam: Array[Dictionary] = []
 var _vent_cloud: Array[Dictionary] = []
 var _surv_root_built: bool = false
+var _interact_ring: Node3D
+var _interact_ring_mat: StandardMaterial3D
+var _interact_chevron: MeshInstance3D
 
 
 func _ready() -> void:
 	_interior_glass_mat = StandardMaterial3D.new()
-	_interior_glass_mat.albedo_color = Color(0.80, 0.85, 0.88, 0.08)
+	_interior_glass_mat.albedo_color = Color(0.62, 0.76, 0.88, 0.13)
+	_interior_glass_mat.albedo_texture = MeridianProceduralTextures.get_window_frost_texture()
 	_interior_glass_mat.emission_enabled = false
 	_interior_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_interior_glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_interior_glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_interior_glass_mat.roughness = 0.10
+	_interior_glass_mat.roughness = 0.18
+	_interior_glass_mat.metallic = 0.10
 
 	_bellows_mat = StandardMaterial3D.new()
 	_bellows_mat.albedo_color = Color8(14, 18, 24)
@@ -120,10 +128,11 @@ func _ready() -> void:
 		_rust_tex = _steel_tex
 	_wood_tex = MeridianProceduralTextures.get_wood_planks_textures()
 	_grate_tex = MeridianProceduralTextures.get_deck_grate_textures()
+	_clinical_tex = MeridianProceduralTextures.get_clinical_tile_textures()
 	_steam_tex = MeridianProceduralTextures.get_steam_cloud_texture()
 
 	_steel_dark_mat = StandardMaterial3D.new()
-	_steel_dark_mat.albedo_color = Color(0.48, 0.54, 0.62)
+	_steel_dark_mat.albedo_color = Color(0.42, 0.48, 0.55)
 	_steel_dark_mat.albedo_texture = _steel_tex["albedo"]
 	_steel_dark_mat.roughness_texture = _steel_tex["rough"]
 	_steel_dark_mat.uv1_triplanar = true
@@ -133,15 +142,23 @@ func _ready() -> void:
 	_steel_dark_mat.roughness = 0.52
 
 	_interiors = CarriageInteriors.new(_steel_dark_mat, _brass_mat, _interior_glass_mat)
+	# Avoid Godot 4.8 gl_compatibility + Mesa Intel Iris Xe sky-blue comb banding on
+	# untangented BoxMesh runners/posts/trim with normal_enabled = true.
+	for _mk in ["steel_mid", "wood_dark", "wood_floor", "deck_grate", "clinical_runner"]:
+		if _interiors.has_method("get_mat"):
+			var _sm := _interiors.call("get_mat", _mk) as StandardMaterial3D
+			if _sm != null:
+				_sm.normal_enabled = false
 
-	# Lean WebGL 2 light pool: 4 interior OmniLight3D + 1 Commander lantern + 1 Prow SpotLight3D
-	for i in range(4):
+	# Lean WebGL 2 light pool: 6 interior OmniLight3D (Layer 2 only) + 1 Commander lantern + 1 Prow SpotLight3D
+	for i in range(6):
 		var pl := OmniLight3D.new()
 		pl.name = "InteriorLight_%d" % i
 		pl.light_color = Color(1.0, 0.80, 0.52)
-		pl.light_energy = 1.05
-		pl.omni_range = 10.5
+		pl.light_energy = 0.66
+		pl.omni_range = 9.2
 		pl.omni_attenuation = 1.48
+		pl.light_cull_mask = 2
 		pl.shadow_enabled = false
 		add_child(pl)
 		_interior_lights.append(pl)
@@ -149,9 +166,10 @@ func _ready() -> void:
 	_lantern_light = OmniLight3D.new()
 	_lantern_light.name = "LanternLight"
 	_lantern_light.light_color = Color(1.0, 0.74, 0.38)
-	_lantern_light.light_energy = 0.55
+	_lantern_light.light_energy = 0.38
 	_lantern_light.omni_range = 4.6
 	_lantern_light.omni_attenuation = 1.65
+	_lantern_light.light_cull_mask = 3
 	_lantern_light.shadow_enabled = false
 	add_child(_lantern_light)
 
@@ -164,23 +182,103 @@ func _ready() -> void:
 	_build_brake_sparks()
 	_build_survival_props()
 	_build_medical_props()
+	_build_interact_ring()
+	_finalize_cutaway_fixtures()
+
+
+func _get_carriage_ao_tex(cid: String) -> Texture2D:
+	if _ao_tex_cache.has(cid):
+		return _ao_tex_cache[cid]
+	var ao_path: String = "res://models/carriages/%s_%s_ao.png" % [cid, cid]
+	var tex: Texture2D = null
+	if ResourceLoader.exists(ao_path):
+		tex = load(ao_path) as Texture2D
+	_ao_tex_cache[cid] = tex
+	return tex
+
+
+func _ensure_mesh_uv2_for_ao(mi: MeshInstance3D) -> void:
+	if not (mi.mesh is ArrayMesh):
+		return
+	var src := mi.mesh as ArrayMesh
+	var sc: int = src.get_surface_count()
+	if sc == 0:
+		return
+	var needs_copy: bool = false
+	for si in range(sc):
+		var fmt: int = src.surface_get_format(si)
+		if (fmt & Mesh.ARRAY_FORMAT_TEX_UV) != 0 and (fmt & Mesh.ARRAY_FORMAT_TEX_UV2) == 0:
+			needs_copy = true
+			break
+	if not needs_copy:
+		return
+	var key := src.get_rid()
+	if _uv2_mesh_cache.has(key):
+		mi.mesh = _uv2_mesh_cache[key]
+		return
+	var dst := ArrayMesh.new()
+	for si in range(sc):
+		var prim: Mesh.PrimitiveType = src.surface_get_primitive_type(si)
+		var arr: Array = src.surface_get_arrays(si)
+		if arr[Mesh.ARRAY_TEX_UV] != null and (arr[Mesh.ARRAY_TEX_UV2] == null or (arr[Mesh.ARRAY_TEX_UV2] as PackedVector2Array).is_empty()):
+			arr[Mesh.ARRAY_TEX_UV2] = arr[Mesh.ARRAY_TEX_UV]
+		dst.add_surface_from_arrays(prim, arr)
+		dst.surface_set_name(si, src.surface_get_name(si))
+		var smat: Material = src.surface_get_material(si)
+		if smat != null:
+			dst.surface_set_material(si, smat)
+	_uv2_mesh_cache[key] = dst
+	mi.mesh = dst
+
+
+func _preserve_ao_and_bind_normal(target_mat: StandardMaterial3D, src_mat: StandardMaterial3D, fallback_ao: Texture2D, norm_tex: Texture2D, norm_scale: float, has_uv1: bool, has_uv2: bool) -> void:
+	var ao_t: Texture2D = null
+	if src_mat.ao_enabled and src_mat.ao_texture != null:
+		ao_t = src_mat.ao_texture
+	elif fallback_ao != null and (has_uv1 or has_uv2):
+		ao_t = fallback_ao
+	if ao_t != null:
+		target_mat.ao_enabled = true
+		target_mat.ao_texture = ao_t
+		if target_mat.uv1_triplanar and has_uv2:
+			target_mat.ao_on_uv2 = true
+			target_mat.uv2_triplanar = false
+		else:
+			target_mat.ao_on_uv2 = src_mat.ao_on_uv2 and has_uv2
+		# Keep authored ao_light_affect (0.0 on these Cycles-baked atlases whose mean luminance is ~0.04-0.26)
+		# so baked AO softly grounds ambient corners without crushing direct interior lighting to black.
+		target_mat.ao_light_affect = src_mat.ao_light_affect
+	if norm_tex != null:
+		target_mat.normal_texture = norm_tex
+		target_mat.normal_scale = norm_scale
+		# Godot 4.8 gl_compatibility on Mesa Intel Iris Xe produces sky-blue comb-banding
+		# artifacts when normal_enabled = true on GLB carriage meshes without clean tangents
+		# (verified 12.0% blue pixels -> 0.0% when disabled). Baked bevels in albedo +
+		# roughness maps provide crisp, moire-free micro-relief on WebGL 2 / OpenGL3.
+		target_mat.normal_enabled = false
 
 
 func _enhance_carriage_steel_materials(root: Node, cid: String) -> void:
+	var fallback_ao: Texture2D = _get_carriage_ao_tex(cid)
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
 		if mi.mesh != null:
+			_ensure_mesh_uv2_for_ao(mi)
 			for si in range(mi.mesh.get_surface_count()):
 				var mat: Material = mi.get_active_material(si)
 				if mat is StandardMaterial3D:
-					var mname: String = mat.resource_name.to_lower()
+					var src_mat := mat as StandardMaterial3D
+					var mname: String = src_mat.resource_name.to_lower()
+					var fmt: int = mi.mesh.surface_get_format(si)
+					var has_uv1: bool = (fmt & Mesh.ARRAY_FORMAT_TEX_UV) != 0
+					var has_uv2: bool = (fmt & Mesh.ARRAY_FORMAT_TEX_UV2) != 0
 					# Warm sunlit golden-emerald botanical glow inside the Agri greenhouse dome
 					if cid == "agri" and ("greenhouse" in mname or "glazing" in mname or "glass" in mname):
-						var gdup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-						gdup.albedo_color = Color(0.92, 0.88, 0.58, 0.72)
+						var gdup := src_mat.duplicate() as StandardMaterial3D
+						gdup.albedo_color = Color(0.86, 0.82, 0.54, 0.68)
 						gdup.emission_enabled = true
-						gdup.emission = Color(0.96, 0.84, 0.44)
-						gdup.emission_energy_multiplier = 1.75
+						gdup.emission = Color(0.92, 0.80, 0.42)
+						gdup.emission_energy_multiplier = 0.95
 						gdup.roughness = 0.16
 						gdup.metallic = 0.12
 						gdup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -190,64 +288,81 @@ func _enhance_carriage_steel_materials(root: Node, cid: String) -> void:
 					if ("glass" in mname) or ("glazing" in mname) or ("sightgauge" in mname) or ("glow" in mname) or ("snow" in mname) or ("foliage" in mname):
 						continue
 					if ("hull" in mname) or ("steel" in mname) or ("rib" in mname):
-						var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						var dup := src_mat.duplicate() as StandardMaterial3D
 						if dup.albedo_texture == null:
 							dup.albedo_texture = _steel_tex["albedo"]
-						dup.albedo_color = Color(0.52, 0.58, 0.66)
+						dup.albedo_color = Color(0.46, 0.51, 0.58)
 						dup.roughness_texture = _steel_tex["rough"]
 						dup.uv1_triplanar = true
 						dup.uv1_scale = Vector3(0.42, 0.42, 0.42)
 						dup.uv1_triplanar_sharpness = 4.0
 						dup.roughness = clampf(dup.roughness, 0.46, 0.64)
 						dup.metallic = 0.50
+						_preserve_ao_and_bind_normal(dup, src_mat, fallback_ao, _steel_tex.get("normal") as Texture2D, 0.45, has_uv1, has_uv2)
 						mi.set_surface_override_material(si, dup)
 					elif ("trim" in mname) or ("stripe" in mname) or ("brass" in mname):
-						var tdup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						var tdup := src_mat.duplicate() as StandardMaterial3D
 						if tdup.albedo_texture == null:
 							tdup.albedo_texture = _steel_tex["albedo"]
-						tdup.albedo_color = tdup.albedo_color.lightened(0.12)
+						var tc: Color = tdup.albedo_color.lightened(0.06)
+						if tc.get_luminance() > 0.60:
+							var tk: float = 0.60 / tc.get_luminance()
+							tc = Color(tc.r * tk, tc.g * tk, tc.b * tk, tc.a)
+						tdup.albedo_color = tc
 						tdup.roughness_texture = _steel_tex["rough"]
 						tdup.uv1_triplanar = true
 						tdup.uv1_scale = Vector3(0.42, 0.42, 0.42)
 						tdup.uv1_triplanar_sharpness = 4.0
 						tdup.roughness = 0.36
 						tdup.metallic = 0.68
+						_preserve_ao_and_bind_normal(tdup, src_mat, fallback_ao, _steel_tex.get("normal") as Texture2D, 0.38, has_uv1, has_uv2)
 						mi.set_surface_override_material(si, tdup)
 					elif "inner" in mname:
-						var idup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						var idup := src_mat.duplicate() as StandardMaterial3D
 						var itex: Dictionary = _concrete_tex
 						if cid in ["exec", "residential"]:
 							itex = _wood_tex
-							idup.albedo_color = Color(0.84, 0.68, 0.54)
-							idup.roughness = 0.62
+							idup.albedo_color = Color(0.58, 0.45, 0.35)
+							idup.roughness = 0.58
 							idup.metallic = 0.05
 						elif cid in ["medical", "agri", "water"]:
-							itex = _concrete_tex
-							idup.albedo_color = Color(0.70, 0.78, 0.80)
-							idup.roughness = 0.58
-							idup.metallic = 0.06
+							itex = _clinical_tex
+							idup.albedo_color = Color(0.52, 0.58, 0.60)
+							idup.roughness = 0.54
+							idup.metallic = 0.08
 						else:
 							itex = _concrete_tex
-							idup.albedo_color = Color(0.56, 0.60, 0.66)
-							idup.roughness = 0.66
+							idup.albedo_color = Color(0.48, 0.52, 0.56)
+							idup.roughness = 0.64
 							idup.metallic = 0.12
 						idup.albedo_texture = itex["albedo"]
 						idup.roughness_texture = itex["rough"]
 						idup.uv1_triplanar = true
 						idup.uv1_scale = Vector3(0.42, 0.42, 0.42)
 						idup.uv1_triplanar_sharpness = 4.0
+						_preserve_ao_and_bind_normal(idup, src_mat, fallback_ao, itex.get("normal") as Texture2D, 0.45, has_uv1, has_uv2)
 						mi.set_surface_override_material(si, idup)
 					elif ("rawiron" in mname) or ("darkiron" in mname) or ("patchplate" in mname) or ("rust" in mname) or ("grime" in mname):
-						var rdup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						var rdup := src_mat.duplicate() as StandardMaterial3D
 						rdup.albedo_texture = _rust_tex["albedo"]
 						rdup.roughness_texture = _rust_tex["rough"]
-						rdup.albedo_color = Color(0.74, 0.66, 0.60)
+						rdup.albedo_color = Color(0.54, 0.47, 0.42)
 						rdup.uv1_triplanar = true
 						rdup.uv1_scale = Vector3(0.45, 0.45, 0.45)
 						rdup.uv1_triplanar_sharpness = 4.0
 						rdup.roughness = 0.74
 						rdup.metallic = 0.20
+						_preserve_ao_and_bind_normal(rdup, src_mat, fallback_ao, _rust_tex.get("normal") as Texture2D, 0.45, has_uv1, has_uv2)
 						mi.set_surface_override_material(si, rdup)
+					elif not src_mat.emission_enabled and src_mat.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and ("ice" not in mname):
+						# Preserve & activate Cycles AO light-affect + clamp overly bright painted trim bands
+						if (src_mat.ao_enabled and src_mat.ao_light_affect < 0.50) or src_mat.albedo_color.get_luminance() > 0.62:
+							var odup := src_mat.duplicate() as StandardMaterial3D
+							if odup.albedo_color.get_luminance() > 0.62:
+								var ok: float = 0.62 / odup.albedo_color.get_luminance()
+								odup.albedo_color = Color(odup.albedo_color.r * ok, odup.albedo_color.g * ok, odup.albedo_color.b * ok, odup.albedo_color.a)
+							_preserve_ao_and_bind_normal(odup, src_mat, fallback_ao, null, 0.0, has_uv1, has_uv2)
+							mi.set_surface_override_material(si, odup)
 	for ch in root.get_children():
 		_enhance_carriage_steel_materials(ch, cid)
 
@@ -361,7 +476,7 @@ func _build_carriage_rig(c: Dictionary, idx: int, total: int) -> void:
 	ext_win_mat.albedo_color = Color8(68, 80, 92) if is_cool else Color8(92, 68, 30)
 	ext_win_mat.emission_enabled = true
 	ext_win_mat.emission = Color8(245, 224, 178) if is_cool else Color8(255, 198, 102)
-	ext_win_mat.emission_energy_multiplier = 2.35 if int(c["power"]) > 0 else 0.08
+	ext_win_mat.emission_energy_multiplier = 1.22 if int(c["power"]) > 0 else 0.08
 	ext_win_mat.roughness = 0.20
 	ext_win_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
@@ -603,9 +718,13 @@ func _build_rear_observation_deck(holder: Node3D) -> void:
 	holder.add_child(deck_root)
 
 	var grate_mat := StandardMaterial3D.new()
-	grate_mat.albedo_color = Color(0.80, 0.86, 0.94)
+	grate_mat.albedo_color = Color(0.58, 0.64, 0.72)
 	grate_mat.albedo_texture = _grate_tex["albedo"]
 	grate_mat.roughness_texture = _grate_tex["rough"]
+	if _grate_tex.has("normal") and _grate_tex["normal"] != null:
+		grate_mat.normal_enabled = true
+		grate_mat.normal_texture = _grate_tex["normal"]
+		grate_mat.normal_scale = 0.45
 	grate_mat.uv1_triplanar = true
 	grate_mat.uv1_scale = Vector3(0.75, 0.75, 0.75)
 	grate_mat.uv1_triplanar_sharpness = 4.0
@@ -1099,11 +1218,13 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 			basis = basis * Basis(Vector3.RIGHT, roll)
 		(rig["pivot"] as Node3D).transform = Transform3D(basis, pos)
 
-	# Commander lantern light (subtle warm key light on nearby NPCs & props)
+	# Commander lantern light (subtle warm key light on nearby NPCs & props, Layer 1+2)
 	_lantern_light.global_position = lantern_pos
-	_lantern_light.light_energy = (0.55 + sin(t * 7.5) * 0.05) if (not solid_ext and gs.started) else 0.0
+	_lantern_light.light_cull_mask = 3
+	_lantern_light.light_energy = 0.38 if (not solid_ext and gs.started) else 0.0
 
-	# Pooled 4 interior OmniLight3D lights centered on active deck fore/aft + other deck + rear walkway/adjacent car
+	# Pooled 6 interior OmniLight3D lights (Layer 2 only):
+	# 3 evenly spaced along active deck, 2 along other deck (even cutaway lighting), 1 in adjacent car / rear porch
 	var active_x: float = (float(active_car) + 0.5) * GameData.CAR_LEN
 	var act_fl: int = gs.floor_idx if gs.started else 0
 	var act_fl_y: float = GameData.deck_base_y(act_fl)
@@ -1114,76 +1235,83 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 	var act_tf: float = (1.0 - turb * (0.40 if is_sev else 0.16) * (0.5 + 0.5 * sin(t * 31.0 + float(active_car) * 4.1))) if turb > 0.02 else 1.0
 	var act_lit: bool = int(act_car_d["power"]) > 0
 	var act_pwr: float = float(act_car_d["power"])
+	var act_deck_e: float = ((0.52 + act_pwr * 0.14) * act_flick * act_tf) if act_lit else 0.16
+	var oth_deck_e: float = ((0.50 + act_pwr * 0.13) * act_flick * act_tf) if act_lit else 0.16
 
 	var l_positions: Array[Vector3] = [
-		track.local_to_world(active_x - 4.6, act_fl_y + 2.50, 0.0),
-		track.local_to_world(active_x + 4.6, act_fl_y + 2.50, 0.0),
-		track.local_to_world(active_x, oth_fl_y + 2.45, 0.0),
+		track.local_to_world(active_x - 5.4, act_fl_y + 2.48, 0.0),
+		track.local_to_world(active_x, act_fl_y + 2.48, 0.0),
+		track.local_to_world(active_x + 5.4, act_fl_y + 2.48, 0.0),
+		track.local_to_world(active_x - 4.4, oth_fl_y + 2.45, 0.0),
+		track.local_to_world(active_x + 4.4, oth_fl_y + 2.45, 0.0),
 		Vector3.ZERO,
 	]
-	var l_ranges: Array[float] = [13.0, 13.0, 13.0, 13.0]
+	var l_ranges: Array[float] = [9.2, 9.2, 9.2, 9.2, 9.2, 9.2]
 	var l_energies: Array[float] = [
-		((0.88 + act_pwr * 0.24) * act_flick * act_tf) if act_lit else 0.20,
-		((0.88 + act_pwr * 0.24) * act_flick * act_tf) if act_lit else 0.20,
-		((0.72 + act_pwr * 0.20) * act_flick * act_tf) if act_lit else 0.18,
+		act_deck_e,
+		act_deck_e,
+		act_deck_e,
+		oth_deck_e,
+		oth_deck_e,
 		0.0,
 	]
-	var l_colors: Array[Color] = [act_col, act_col, act_col, act_col]
+	var l_colors: Array[Color] = [act_col, act_col, act_col, act_col, act_col, act_col]
 	# Frost tint: interior lighting turns cool blue as a carriage drops below 0°C
 	var frost_act: float = clampf(-gs.get_carriage_temp(active_car) / 15.0, 0.0, 1.0) * 0.72
 	if frost_act > 0.0:
 		var frost_col := Color(0.55, 0.74, 1.0)
-		for fi in range(3):
+		for fi in range(5):
 			l_colors[fi] = act_col.lerp(frost_col, frost_act)
 	# Interactive cold: below 5C the ceiling lights dim into a cold steel-blue with a subtle flicker
 	var cold_act: float = clampf((5.0 - gs.get_carriage_temp(active_car)) / 12.0, 0.0, 1.0) if gs.started else 0.0
 	if cold_act > 0.0:
 		var steel_blue := Color(0.46, 0.64, 0.98)
 		var flick_c: float = 1.0 - cold_act * 0.22 * (0.5 + 0.5 * sin(t * 17.0 + float(active_car))) * (0.6 + 0.4 * sin(t * 6.3))
-		for fi in range(3):
+		for fi in range(5):
 			l_colors[fi] = (l_colors[fi] as Color).lerp(steel_blue, 0.35 + 0.5 * cold_act)
 			l_energies[fi] = l_energies[fi] * lerpf(1.0, 0.62, cold_act) * flick_c
 	# Overdrive surge: warm bright ceiling light
 	if gs.started and gs.overdrive_on:
-		for fi in range(3):
-			l_energies[fi] = l_energies[fi] * 1.22
+		for fi in range(5):
+			l_energies[fi] = l_energies[fi] * 1.15
 			l_colors[fi] = (l_colors[fi] as Color).lerp(Color(1.0, 0.86, 0.62), 0.25)
 
 	if active_car == 0 and gs.started and gs.player_x < 5.5:
-		l_positions[3] = track.local_to_world(-0.45, act_fl_y + 2.55, 0.0)
-		l_ranges[3] = 8.2
-		l_colors[3] = Color("#ff9850")
-		l_energies[3] = (0.85 * act_flick * act_tf) if act_lit else 0.25
+		l_positions[5] = track.local_to_world(-0.45, act_fl_y + 2.50, 0.0)
+		l_ranges[5] = 8.2
+		l_colors[5] = Color("#ff9850")
+		l_energies[5] = (0.48 * act_flick * act_tf) if act_lit else 0.16
 	else:
 		var adj_x: float = clampf(active_x + (GameData.CAR_LEN if cos(gs.player_yaw) >= 0.0 else -GameData.CAR_LEN), 4.0, GameData.TRAIN_TOTAL_LEN - 4.0)
 		var adj_ci: int = clampi(int(floor(adj_x / GameData.CAR_LEN)), 0, gs.carriages.size() - 1)
 		var adj_c: Dictionary = gs.carriages[adj_ci]
 		var adj_flick: float = (0.65 + 0.35 * absf(sin(t * 21.0 + float(adj_ci) * 5.0))) if brownout else 1.0
 		var adj_tf: float = (1.0 - turb * (0.40 if is_sev else 0.16) * (0.5 + 0.5 * sin(t * 31.0 + float(adj_ci) * 4.1))) if turb > 0.02 else 1.0
-		l_positions[3] = track.local_to_world(adj_x, act_fl_y + 2.42, 0.0)
-		l_ranges[3] = 13.0
-		l_colors[3] = Color("#ff6848") if float(adj_c["condition"]) < 38.0 else Color(String(adj_c["glow"]))
+		l_positions[5] = track.local_to_world(adj_x, act_fl_y + 2.42, 0.0)
+		l_ranges[5] = 9.2
+		l_colors[5] = Color("#ff6848") if float(adj_c["condition"]) < 38.0 else Color(String(adj_c["glow"]))
 		var frost_adj: float = clampf(-gs.get_carriage_temp(adj_ci) / 15.0, 0.0, 1.0) * 0.72
 		if frost_adj > 0.0:
-			l_colors[3] = (l_colors[3] as Color).lerp(Color(0.55, 0.74, 1.0), frost_adj)
-		l_energies[3] = ((0.64 + float(adj_c["power"]) * 0.18) * adj_flick * adj_tf) if int(adj_c["power"]) > 0 else 0.18
+			l_colors[5] = (l_colors[5] as Color).lerp(Color(0.55, 0.74, 1.0), frost_adj)
+		l_energies[5] = ((0.44 + float(adj_c["power"]) * 0.12) * adj_flick * adj_tf) if int(adj_c["power"]) > 0 else 0.16
 
 	for i in range(_interior_lights.size()):
 		var pl: OmniLight3D = _interior_lights[i]
 		pl.global_position = l_positions[i]
+		pl.light_cull_mask = 2
 		if solid_ext:
 			pl.light_energy = 0.0
 			continue
 		pl.omni_range = l_ranges[i]
-		pl.omni_attenuation = 1.25
+		pl.omni_attenuation = 1.48
 		pl.light_color = l_colors[i]
 		pl.light_energy = l_energies[i]
 
 	# Smart Cutaway in active carriage local frame (zero diagonal artifacts on curves!)
 	var cam_local: Vector3 = track.world_to_local_at(cam_pos, active_car)
-	var hide_pos_z: bool = allow_cutaway and cam_local.z > GameData.CAR_HALF_W + 0.1
-	var hide_neg_z: bool = allow_cutaway and cam_local.z < -(GameData.CAR_HALF_W + 0.1)
-	var hide_roof: bool = allow_cutaway and cam_local.y > GameData.ROOF_Y + 0.6
+	var hide_pos_z: bool = allow_cutaway and cam_local.z > 2.2
+	var hide_neg_z: bool = allow_cutaway and cam_local.z < -2.2
+	var hide_roof: bool = allow_cutaway and cam_local.y > GameData.ROOF_Y + 0.4
 
 	for i in range(rigs.size()):
 		var rig: Dictionary = rigs[i]
@@ -1229,7 +1357,7 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 			var is_cool: bool = String(c["id"]) in ["medical", "water", "security"]
 			var emat: StandardMaterial3D = rig["ext_win_mat"]
 			emat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else (Color("#e8d4a6") if is_cool else Color("#ffb852"))
-			emat.emission_energy_multiplier = ((1.68 + float(c["power"]) * 0.30) * flick * tf) if lit else 0.05
+			emat.emission_energy_multiplier = ((1.02 + float(c["power"]) * 0.14) * flick * tf) if lit else 0.05
 
 		var lmat: StandardMaterial3D = rig["lamp_mat"]
 		lmat.emission = Color("#ff5c42") if float(c["condition"]) < 38.0 else Color(String(c["glow"]))
@@ -1397,6 +1525,203 @@ func update_train(gs: GameState, track: TrackSpline, t: float, cam_pos: Vector3,
 			var pos: Vector3 = track.ev_pos + track.ev_right * arc_z + track.ev_up * arc_y
 			sp_mm.set_instance_transform(i, Transform3D(Basis(track.ev_tan, track.ev_up, track.ev_right), pos))
 	_update_survival_props(gs, track, t, dt, cam_mode)
+	_update_interact_ring(gs, track, t, act_fl_y, solid_ext)
+
+
+func _build_interact_ring() -> void:
+	_interact_ring = Node3D.new()
+	_interact_ring.name = "InteractFloorRing"
+	_interact_ring.visible = false
+
+	_interact_ring_mat = StandardMaterial3D.new()
+	_interact_ring_mat.albedo_color = Color(0.94, 0.72, 0.28, 0.76)
+	_interact_ring_mat.emission_enabled = true
+	_interact_ring_mat.emission = Color(0.98, 0.72, 0.26)
+	_interact_ring_mat.emission_energy_multiplier = 0.85
+	_interact_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_interact_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_interact_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_interact_ring_mat.metallic = 0.65
+	_interact_ring_mat.roughness = 0.28
+
+	var outer_mi := MeshInstance3D.new()
+	outer_mi.name = "OuterTorus"
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.36
+	tm.outer_radius = 0.45
+	tm.rings = 24
+	tm.ring_segments = 10
+	outer_mi.mesh = tm
+	outer_mi.material_override = _interact_ring_mat
+	outer_mi.position = Vector3(0.0, 0.030, 0.0)
+	outer_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_interact_ring.add_child(outer_mi)
+
+	var inner_mi := MeshInstance3D.new()
+	inner_mi.name = "InnerTorus"
+	var tm2 := TorusMesh.new()
+	tm2.inner_radius = 0.21
+	tm2.outer_radius = 0.245
+	tm2.rings = 20
+	tm2.ring_segments = 8
+	inner_mi.mesh = tm2
+	inner_mi.material_override = _interact_ring_mat
+	inner_mi.position = Vector3(0.0, 0.028, 0.0)
+	inner_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_interact_ring.add_child(inner_mi)
+
+	_interact_chevron = MeshInstance3D.new()
+	_interact_chevron.name = "TargetChevron"
+	var pm := PrismMesh.new()
+	pm.size = Vector3(0.22, 0.16, 0.045)
+	_interact_chevron.mesh = pm
+	_interact_chevron.material_override = _interact_ring_mat
+	_interact_chevron.rotation.z = PI
+	_interact_chevron.position = Vector3(0.0, 0.34, 0.0)
+	_interact_chevron.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_interact_ring.add_child(_interact_chevron)
+
+	_set_mesh_layers(_interact_ring, 2)
+	add_child(_interact_ring)
+
+
+func _update_interact_ring(gs: GameState, track: TrackSpline, t: float, act_fl_y: float, solid_ext: bool) -> void:
+	if _interact_ring == null:
+		return
+	var raw_pos: Variant = gs.get("active_prop_world_pos")
+	var has_tgt: bool = (not solid_ext) and gs.started and (raw_pos is Vector3) and bool(gs.get("active_prop_has_target"))
+	_interact_ring.visible = has_tgt
+	if not has_tgt:
+		return
+	var ppos: Vector3 = raw_pos as Vector3
+	track.eval_pose(gs.player_x)
+	var ploc_y: float = (ppos - track.ev_pos).dot(track.ev_up)
+	if ploc_y > act_fl_y + 0.28 and ploc_y < act_fl_y + 3.45:
+		ppos -= track.ev_up * (ploc_y - act_fl_y)
+	var ring_basis := Basis(track.ev_tan, track.ev_up, track.ev_right)
+	_interact_ring.global_transform = Transform3D(ring_basis, ppos)
+	var pulse: float = 0.5 + 0.5 * sin(t * 4.2)
+	var scl: float = 0.94 + 0.10 * pulse
+	_interact_ring.scale = Vector3(scl, 1.0, scl)
+	_interact_ring_mat.albedo_color.a = 0.56 + 0.26 * pulse
+	_interact_ring_mat.emission_energy_multiplier = 0.65 + 0.45 * pulse
+	if _interact_chevron != null:
+		_interact_chevron.position.y = 0.30 + 0.07 * pulse
+		_interact_chevron.rotation.y = t * 1.8
+
+
+func _finalize_cutaway_fixtures() -> void:
+	# 1. Reclassify any Wall_PosZ / Wall_NegZ node whose children actually live on the opposite Z side
+	#    (e.g. rear.glb has Wall_NegZ slabs on +Z and Wall_PosZ slabs on -Z!).
+	# 2. Collect camera-side foreground mullions, wall pilasters, pipes, sconces, bellows ribs,
+	#    wall crank mounts, and radiators so cutaway view never has vertical grey pillars slicing across decks.
+	for rig in rigs:
+		var holder: Node3D = rig["holder"]
+		var walls_pos: Array[Node3D] = rig["walls_pos"]
+		var walls_neg: Array[Node3D] = rig["walls_neg"]
+		var roofs: Array[Node3D] = rig["roofs"]
+
+		var combined_walls: Array[Node3D] = []
+		for n in walls_pos:
+			combined_walls.append(n)
+		for n in walls_neg:
+			combined_walls.append(n)
+		var fixed_pos: Array[Node3D] = []
+		var fixed_neg: Array[Node3D] = []
+		for wn in combined_walls:
+			var wn_pos_count: int = 0
+			var wn_neg_count: int = 0
+			var sub_meshes: Array[MeshInstance3D] = []
+			_collect_sub_meshes(wn, sub_meshes)
+			for sm in sub_meshes:
+				var cz: float = _holder_local_aabb(holder, sm).get_center().z
+				if cz > 1.5:
+					wn_pos_count += 1
+				elif cz < -1.5:
+					wn_neg_count += 1
+			if wn_pos_count > 0 and wn_neg_count > 0:
+				# Mixed-side parent node: classify each child mesh individually by actual Z!
+				for sm in sub_meshes:
+					var cz2: float = _holder_local_aabb(holder, sm).get_center().z
+					if cz2 > 1.5:
+						fixed_pos.append(sm)
+					elif cz2 < -1.5:
+						fixed_neg.append(sm)
+			elif wn_pos_count > 0:
+				fixed_pos.append(wn)
+			elif wn_neg_count > 0:
+				fixed_neg.append(wn)
+			else:
+				if wn in walls_pos:
+					fixed_pos.append(wn)
+				else:
+					fixed_neg.append(wn)
+		walls_pos.clear()
+		walls_pos.append_array(fixed_pos)
+		walls_neg.clear()
+		walls_neg.append_array(fixed_neg)
+
+		var already: Dictionary = {}
+		for n in walls_pos:
+			already[n.get_instance_id()] = true
+		for n in walls_neg:
+			already[n.get_instance_id()] = true
+		for n in roofs:
+			already[n.get_instance_id()] = true
+		for ch in holder.get_children():
+			if ch == rig["ext_seal"] or ch.name == "RearObservationDeck":
+				continue
+			if ch is MeshInstance3D:
+				_classify_cutaway_mesh(ch as MeshInstance3D, Transform3D.IDENTITY, walls_pos, walls_neg, already)
+			elif ch.name == "InteriorExtras" or ch.name == "Snowpiercer_Loco_Armor":
+				var parent_xf: Transform3D = (ch as Node3D).transform
+				for sub in ch.get_children():
+					if already.has(sub.get_instance_id()):
+						continue
+					if sub is MeshInstance3D:
+						_classify_cutaway_mesh(sub as MeshInstance3D, parent_xf, walls_pos, walls_neg, already)
+					elif sub is Node3D:
+						var sub_n := sub as Node3D
+						var sz_val: float = (parent_xf * sub_n.transform).origin.z
+						if sz_val > 3.04:
+							walls_pos.append(sub_n)
+							already[sub_n.get_instance_id()] = true
+						elif sz_val < -3.04:
+							walls_neg.append(sub_n)
+							already[sub_n.get_instance_id()] = true
+
+
+func _collect_sub_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
+	if root is MeshInstance3D:
+		out.append(root as MeshInstance3D)
+	for ch in root.get_children():
+		_collect_sub_meshes(ch, out)
+
+
+func _holder_local_aabb(holder: Node3D, mi: MeshInstance3D) -> AABB:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = mi
+	while cur != null and cur != holder:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf * mi.mesh.get_aabb() if mi.mesh != null else AABB(xf.origin, Vector3.ZERO)
+
+
+func _classify_cutaway_mesh(mi: MeshInstance3D, parent_xf: Transform3D, walls_pos: Array[Node3D], walls_neg: Array[Node3D], already: Dictionary) -> void:
+	if already.has(mi.get_instance_id()) or mi.mesh == null:
+		return
+	var xf: Transform3D = parent_xf * mi.transform
+	var bb: AABB = xf * mi.mesh.get_aabb()
+	var cz: float = bb.position.z + bb.size.z * 0.5
+	var min_z: float = bb.position.z
+	var max_z: float = bb.position.z + bb.size.z
+	if cz > 3.04 and min_z > 2.85:
+		walls_pos.append(mi)
+		already[mi.get_instance_id()] = true
+	elif cz < -3.04 and max_z < -2.85:
+		walls_neg.append(mi)
+		already[mi.get_instance_id()] = true
 
 
 # ==============================================================================
@@ -1716,6 +2041,7 @@ func _build_loco_reactor_controls(interior: Node3D, steel: StandardMaterial3D, i
 			sl.light_color = Color("#ff3020")
 			sl.omni_range = 6.0
 			sl.light_energy = 0.0
+			sl.light_cull_mask = 2
 			sl.position = st.position
 			interior.add_child(sl)
 			_strobes.append({"mat": stm, "light": sl, "phase": float(_strobes.size()) * 0.5})
@@ -1752,6 +2078,7 @@ func _build_hazard_rig(h: Dictionary) -> Node3D:
 	light.light_color = Color("#ff5a2a")
 	light.omni_range = 5.0
 	light.light_energy = 1.6
+	light.light_cull_mask = 2
 	light.position = Vector3(0.0, 2.2, 0.3)
 	root.add_child(light)
 	var lbl := Label3D.new()
@@ -2006,7 +2333,7 @@ const TRIAGE_SEG_COUNT: int = 12
 func _med_crate_mesh(parent: Node3D, glow: StandardMaterial3D) -> void:
 	# Emerald-and-white medical herb crate with a white cross on the front
 	var body := _surv_mat(Color(0.10, 0.52, 0.30), 0.15, 0.55)
-	var white := _surv_mat(Color(0.93, 0.96, 0.94), 0.05, 0.5)
+	var white := _surv_mat(Color(0.54, 0.58, 0.56), 0.05, 0.58)
 	_add_rbox(parent, Vector3(0.78, 0.46, 0.54), Vector3(0.0, 0.23, 0.0), body)
 	_add_rbox(parent, Vector3(0.84, 0.07, 0.60), Vector3(0.0, 0.47, 0.0), white)
 	for sx in [-0.30, 0.30]:
@@ -2131,6 +2458,7 @@ func _build_medical_props() -> void:
 			_ward_light.light_color = Color("#3fdc7a")
 			_ward_light.light_energy = 0.6
 			_ward_light.omni_range = 3.5
+			_ward_light.light_cull_mask = 2
 			_ward_light.position = Vector3(0.0, 2.12, 0.2)
 			board.add_child(_ward_light)
 			_set_mesh_layers(board, 2)
@@ -2162,6 +2490,7 @@ func _build_medical_props() -> void:
 			_locker_light.light_color = Color(0.3, 1.0, 0.8)
 			_locker_light.light_energy = 0.0
 			_locker_light.omni_range = 4.0
+			_locker_light.light_cull_mask = 2
 			_locker_light.position = Vector3(0.0, 1.6, 0.8)
 			locker.add_child(_locker_light)
 			_set_mesh_layers(locker, 2)
